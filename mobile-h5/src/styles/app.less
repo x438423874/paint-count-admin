@@ -20,7 +20,20 @@ html.dark {
   position: relative;
 }
 
-::-webkit-scrollbar {
-  width: 0;
-  background: transparent;
+/* 移动端应用式隐藏滚动条：标准属性（Chrome 121+/Safari 18.2+/Firefox 64+），
+   旧内核回退放在 @supports 块内，避免支持 scrollbar-width 但不支持
+   scrollbar-color 的浏览器禁用 webkit 前缀样式 */
+* {
+  scrollbar-width: none;
+}
+
+@supports not (scrollbar-color: auto) {
+  * {
+    scrollbar-width: auto;
+  }
+
+  ::-webkit-scrollbar {
+    width: 0;
+    background: transparent;
+  }
 }

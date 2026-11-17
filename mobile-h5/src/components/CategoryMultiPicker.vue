@@ -96,7 +96,7 @@ function onConfirm() {
                     :model-value="quantities[opt.id]"
                     min="1"
                     input-width="34px"
-                    button-size="22px"
+                    button-size="24px"
                     @change="(v: string | number) => setQuantity(opt.id, v)"
                   />
                 </div>

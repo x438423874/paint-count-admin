@@ -2098,12 +2098,15 @@ onMounted(async () => {
 
 .delete-image-btn {
   position: absolute;
-  top: 4px;
-  right: 4px;
-  width: 20px;
-  height: 20px;
+  top: 0;
+  right: 0;
+  width: 28px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   background: rgba(0, 0, 0, 0.5);
-  border-radius: 10px;
+  border-radius: 0 0 0 10px;
   display: flex;
   align-items: center;
   justify-content: center;
