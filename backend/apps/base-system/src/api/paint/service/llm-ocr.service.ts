@@ -255,7 +255,7 @@ export class LlmOcrService {
           return raw.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
         return [];
       };
-      const paintLines = toStringList(parsed.paintLines);
+      let paintLines = toStringList(parsed.paintLines);
       let repairLines = toStringList(parsed.repairLines);
 
       // 分类纠偏：主模型（M3）偶发把喷漆行错放进 repairLines，按动作词提升回喷漆清单

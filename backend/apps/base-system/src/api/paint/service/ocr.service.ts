@@ -108,6 +108,71 @@ const PART_NOISE_RE = /^(喷漆|喷|维修|修复|做漆|钣金|拆装|补漆|�
 /** 明确不属于喷漆范围的硬件词：更换这类部件不需要记喷漆幅数（避免「后盖开关/天线/摄像头」混入） */
 const NON_PAINT_SUBJECT_RE = /(开关|天线|摄像头|雷达|玻璃|线束|传感器|喇叭|卡扣|螺丝)$/;
 
+/** 品牌归一化表：圆标/车系值/简写误当品牌 → 标准品牌 */
+const BRAND_NORMALIZE: Record<string, string> = {
+  BYD: '比亚迪',
+  BYD比亚迪: '比亚迪',
+  bk: '别克',
+  别克KE: '别克',
+  别克别克: '别克',
+  科鲁兹: '雪佛兰',
+  科沃兹: '雪佛兰',
+  迈锐宝XL: '雪佛兰',
+  海鸥: '比亚迪',
+};
+
+/** 已知品牌白名单：不在此列的品牌视为识别噪声，回退按车型推断 */
+const KNOWN_BRANDS = new Set([
+  '比亚迪', '别克', '雪佛兰', '现代', '大众', '丰田', '本田', '日产', '奥迪', '奔驰', '宝马',
+  '保时捷', '奇瑞', '荣威', '凯迪拉克', '五菱', '长安', '吉利', '长城', '腾势', '仰望', '方程豹',
+  '路特斯', 'Smart', 'smart', '杆牌', '小鹏', '理想', '蔚来', '问界', '极氪', '埃安', '红旗',
+]);
+
+/** 品牌归一化：圆标 BYD、车系值误当品牌（海鸥/宋PLUS DM-i）等 → 标准品牌或按车型推断 */
+function normalizeBrand(brand: string, carModel: string): string {
+  const raw = (brand || '').trim();
+  if (!raw) return inferBrandText(carModel);
+  if (BRAND_NORMALIZE[raw]) return BRAND_NORMALIZE[raw];
+  if (KNOWN_BRANDS.has(raw)) return raw;
+  return inferBrandText(carModel) || raw;
+}
+
+function inferBrandText(carModel: string): string {
+  const m = (carModel || '').trim();
+  if (!m) return '';
+  const map: Array<[string[], string]> = [
+    [['宋', '汉', '唐', '元', '秦', '海豹', '海豚', '驱逐舰', '护卫舰', '腾势', '仰望', '方程豹', 'f0', 'f3', 'e6', '王朝', '海鸥'], '比亚迪'],
+    [['凯美瑞', '汉兰达', '卡罗拉', '亚洲龙', '荣放', 'rav4', '威兰达', '雷凌', '丰田'], '丰田'],
+    [['雅阁', 'crv', '飞度', '思域', '冠道', '本田', '皓影'], '本田'],
+    [['轩逸', '天籁', '奇骏', '逍客', '日产', '骐达'], '日产'],
+    [['朗逸', '帕萨特', '迈腾', '速腾', '宝来', '大众', '途观', '探岳'], '大众'],
+    [['哈弗', 'h6', '魏', '坦克', '欧拉', '长城'], '长城'],
+    [['博越', '星越', '缤越', '帝豪', '吉利', '领克', '银河'], '吉利'],
+    [['cs', 'univ', '逸动', '长安', '深蓝', '启源'], '长安'],
+    [['宏光', '五菱'], '五菱'],
+    [['埃安', 'aion', '传祺', 'gs', '广汽'], '广汽'],
+    [['理想'], '理想'],
+    [['蔚来'], '蔚来'],
+    [['小鹏'], '小鹏'],
+    [['问界', '赛力斯'], '问界'],
+    [['极氪'], '极氪'],
+    [['宝马'], '宝马'],
+    [['奔驰', '梅赛德斯'], '奔驰'],
+    [['奥迪'], '奥迪'],
+    [['现代'], '现代'],
+    [['起亚'], '起亚'],
+    [['马自达'], '马自达'],
+    [['别克'], '别克'],
+    [['雪佛兰'], '雪佛兰'],
+    [['福特'], '福特'],
+  ];
+  const lower = m.toLowerCase();
+  for (const [keys, brand] of map) {
+    if (keys.some(k => lower.includes(k))) return brand;
+  }
+  return '';
+}
+
 /** 取用于字典匹配的部位主体：「更换新保险杠」→「保险杠」，但 rawText 保留原文；尾部数字（抄写的手写幅数）剥掉 */
 function partSubject(text: string): string {
   return text
@@ -1051,8 +1116,8 @@ export class OcrService {
       result.carModel = llmCarModel || llmCarSeries;
     }
 
-    // 2) 品牌映射
-    const llmBrand = (result.brand || '').trim();
+    // 2) 品牌映射：归一化圆标/车系值误当品牌（BYD→比亚迪、海鸥→按车型推断）
+    const llmBrand = normalizeBrand((result.brand || '').trim(), result.carModel);
     if (brandSource === 'none') {
       result.brand = '';
     } else if (brandSource === 'fixed') {
@@ -1060,7 +1125,7 @@ export class OcrService {
     } else if (brandSource === 'fromCarModel') {
       result.brand = llmBrand || this.inferBrand(result.carModel);
     } else {
-      // auto（默认）：优先OCR品牌，缺失则按车型反推
+      // auto（默认）：优先归一化后的OCR品牌，仍缺失则按车型反推
       result.brand = llmBrand || this.inferBrand(result.carModel);
     }
 

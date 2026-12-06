@@ -99,8 +99,67 @@ export class WorkOrderNoRuleService {
       return { original, valid: true, matchedRule, candidates: [] as string[] };
     }
 
-    const candidates = this.generateCandidates(original, rules, substitutions);
-    return { original, valid: false, candidates };
+    // 优先：长字面前缀吸附对齐（O→0、Z→2、B→8 这类单点误读必中）
+    const candidates = this.snapCandidates(original, rules);
+    if (candidates.length > 0) {
+      return { original, valid: false, candidates };
+    }
+
+    const fallback = this.generateCandidates(original, rules, substitutions);
+    return { original, valid: false, candidates: fallback };
+  }
+
+  /** 把正则 pattern 解析为逐位标记：字面量位 / 字符类位 */
+  private parsePatternTokens(pattern: string): Array<{ literal?: string; cls?: string }> {
+    const tokens: Array<{ literal?: string; cls?: string }> = [];
+    let i = 0;
+    while (i < pattern.length) {
+      if (pattern[i] === '[') {
+        const end = pattern.indexOf(']', i);
+        if (end < 0) return [];
+        tokens.push({ cls: pattern.slice(i, end + 1) });
+        i = end + 1;
+      } else if (pattern[i] === '\\') {
+        tokens.push({ literal: pattern[i + 1] });
+        i += 2;
+      } else {
+        tokens.push({ literal: pattern[i] });
+        i += 1;
+      }
+    }
+    return tokens;
+  }
+
+  /** 长字面前缀吸附：识别串与规则模板逐位对齐（长度必须一致），
+   *  字面位不一致的（O 被读成 0、Z 被读成 2 等）直接吸附为规则字符，至多容忍 3 位。 */
+  private snapCandidates(orderNo: string, rules: OrderNoRule[]): string[] {
+    const upper = orderNo.trim().toUpperCase();
+    const results = new Set<string>();
+    for (const rule of rules) {
+      const tokens = this.parsePatternTokens(rule.pattern);
+      if (tokens.length !== upper.length) continue;
+      let mismatch = 0;
+      let broken = false;
+      const chars = upper.split('');
+      for (let i = 0; i < tokens.length; i++) {
+        const t = tokens[i];
+        if (t.literal !== undefined) {
+          if (chars[i] !== t.literal) {
+            chars[i] = t.literal;
+            mismatch++;
+          }
+        } else if (t.cls && !new RegExp(`^${t.cls}$`).test(chars[i])) {
+          broken = true;
+          break;
+        }
+      }
+      if (broken || mismatch === 0 || mismatch > 3) continue;
+      const candidate = chars.join('');
+      if (this.validate(candidate, rules).valid) {
+        results.add(candidate);
+      }
+    }
+    return Array.from(results);
   }
 
   private generateCandidates(orderNo: string, rules: OrderNoRule[], substitutions: Record<string, string[]>): string[] {
@@ -112,8 +171,8 @@ export class WorkOrderNoRuleService {
       if (substitutions[orderNo[i]]?.length) ambiguousPositions.push(i);
     }
 
-    // 如果歧义位置太多，只处理前 5 个，避免组合爆炸
-    const positions = ambiguousPositions.slice(0, 5);
+    // 如果歧义位置太多，只处理前 8 个，避免组合爆炸
+    const positions = ambiguousPositions.slice(0, 8);
     if (positions.length === 0) return [];
 
     // 生成所有替换组合（最多 2^5 = 32 种）
