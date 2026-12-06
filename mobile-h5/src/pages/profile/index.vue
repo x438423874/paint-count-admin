@@ -178,6 +178,12 @@ function clearCache() {
         </div>
         <span class="quick-text">操作日志</span>
       </div>
+      <div v-if="allowCreate" class="quick-item" @click="router.push({ name: 'OcrAlias' })">
+        <div class="quick-icon teal">
+          <van-icon name="bookmark-o" size="22" color="#fff" />
+        </div>
+        <span class="quick-text">部位映射</span>
+      </div>
     </div>
 
     <!-- 设置列表 -->
@@ -194,7 +200,7 @@ function clearCache() {
 
     <!-- 退出登录 -->
     <div class="logout-section">
-      <van-button block round plain type="danger" @click="handleLogout">
+      <van-button round plain block type="danger" @click="handleLogout">
         退出登录
       </van-button>
     </div>
@@ -203,7 +209,9 @@ function clearCache() {
 
     <!-- 编辑资料 -->
     <van-popup v-model:show="editPopup.show" position="bottom" round style="padding: 20px">
-      <div class="popup-title">编辑资料</div>
+      <div class="popup-title">
+        编辑资料
+      </div>
       <van-form @submit="submitProfile">
         <van-cell-group inset>
           <van-field v-model="editForm.realName" label="姓名" placeholder="请输入姓名" :maxlength="30" />
@@ -211,7 +219,7 @@ function clearCache() {
           <van-field v-model="editForm.email" label="邮箱" placeholder="请输入邮箱" />
         </van-cell-group>
         <div style="margin: 16px">
-          <van-button block round type="primary" :loading="editPopup.submitting" native-type="submit">
+          <van-button round block type="primary" :loading="editPopup.submitting" native-type="submit">
             保存
           </van-button>
         </div>
@@ -220,7 +228,9 @@ function clearCache() {
 
     <!-- 修改密码 -->
     <van-popup v-model:show="pwdPopup.show" position="bottom" round style="padding: 20px">
-      <div class="popup-title">修改密码</div>
+      <div class="popup-title">
+        修改密码
+      </div>
       <van-form @submit="submitPassword">
         <van-cell-group inset>
           <van-field v-model="pwdForm.oldPassword" label="旧密码" placeholder="请输入旧密码" type="password" required />
@@ -228,7 +238,7 @@ function clearCache() {
           <van-field v-model="pwdForm.confirmPassword" label="确认密码" placeholder="再次输入新密码" type="password" required />
         </van-cell-group>
         <div style="margin: 16px">
-          <van-button block round type="primary" :loading="pwdPopup.submitting" native-type="submit">
+          <van-button round block type="primary" :loading="pwdPopup.submitting" native-type="submit">
             确认修改
           </van-button>
         </div>
@@ -349,6 +359,10 @@ function clearCache() {
 
 .quick-icon.gray {
   background: #6b778c;
+}
+
+.quick-icon.teal {
+  background: #13c2c2;
 }
 
 .quick-text {

@@ -189,6 +189,15 @@ export const generatedRoutes: GeneratedRoute[] = [
         }
       },
       {
+        name: 'paint_ocr-alias',
+        path: '/paint/ocr-alias',
+        component: 'view.paint_ocr-alias',
+        meta: {
+          title: 'paint_ocr-alias',
+          i18nKey: 'route.paint_ocr-alias'
+        }
+      },
+      {
         name: 'paint_pending-image',
         path: '/paint/pending-image',
         component: 'view.paint_pending-image',

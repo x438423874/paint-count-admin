@@ -1,33 +1,38 @@
 <script setup lang="ts">
+import type { OrderNoRule, WorkOrderLogRow,
+} from '@/api/paint'
 import {
   auditWorkOrder,
   deleteWorkOrder,
   deleteWorkOrderImage,
   fetchOrderNoRules,
-  fetchWorkOrderLogs,
-  type WorkOrderLogRow,
   fetchVehicleByPlate,
+  fetchWorkOrderLogs,
+  getCategoryFrequency,
   getShopCategoriesWithStandard,
   getSpecialPaintList,
   getWorkOrderDetail,
   ocrRecognizeImage,
   setAbnormal,
   settleWorkOrder,
+  submitOcrCorrection,
   unauditWorkOrder,
   unsettleWorkOrder,
   updateWorkOrder,
   uploadWorkOrderImage,
+
 } from '@/api/paint'
 import type { CreateWorkOrderItemDto, PaintSpecialPaint, PaintStandard, PaintVehicle, PaintWorkOrder } from '@/api/types/paint'
-import type { OrderNoRule } from '@/api/paint'
 import { compressImage } from '@/utils/image-compress'
 import { resolveImageUrl } from '@/utils/image-url'
 import { phoneRegex, plateNumberRegex } from '@/utils/validators'
 import { computeItemPaintCount, computeTotalPaintCount, formatAutoPaintCount, getPaintDecimalLength, normalizeOverridePaintCount } from '@/utils/paint-count'
 import { applyOcrFields } from '@/utils/ocr-fields'
 import { fetchImageAsFile, uploadCompressed } from '@/composables/useImageUpload'
-import { canAbnormal, canAudit, canDelete, canEdit, canSettle } from '@/utils/permission'
-import { getMyScopeCached, earliestTenureDate } from '@/utils/tenure'
+import CategoryMultiPicker from '@/components/CategoryMultiPicker.vue'
+import AddPartPicker from '@/components/AddPartPicker.vue'
+import { canAbnormal, canAudit, canDelete, canEdit, canSettle, isSuperAdmin } from '@/utils/permission'
+import { earliestTenureDate, getMyScopeCached } from '@/utils/tenure'
 import { analyzeOrderNoErrors } from '@/utils/order-no-rule'
 import { useShopOptions } from '@/composables/useShopOptions'
 import { orderStatusClass, orderStatusIcon, orderStatusLabel } from '@/constants/order-status'
@@ -63,7 +68,7 @@ const viewOnly = computed(() => !!(order.value as any)?._viewOnly)
 const customerMasked = computed(() => !!(order.value as any)?._customerMasked)
 const readOnly = computed(() => sealed.value || viewOnly.value)
 const readOnlyNotice = computed(() =>
-  sealed.value ? '该结算月份已封单，工单不可审核、结算或修改' : '该工单不在您的在岗期间内，仅可查看'
+  sealed.value ? '该结算月份已封单，工单不可审核、结算或修改' : '该工单不在您的在岗期间内，仅可查看',
 )
 
 const moreActions = computed(() => {
@@ -77,7 +82,8 @@ const moreActions = computed(() => {
   }
   if (s && isAuditedStatus(s) && allowAudit) {
     list.push({ name: '取消审核', color: 'var(--color-warning)' })
-    if (allowAbnormal) list.push({ name: '标记异常', color: 'var(--color-warning)' })
+    if (allowAbnormal)
+      list.push({ name: '标记异常', color: 'var(--color-warning)' })
   }
   if (s && isUnauditedStatus(s) && allowDelete) {
     list.push({ name: '删除', color: 'var(--color-danger)' })
@@ -173,7 +179,11 @@ const editStandards = ref<PaintStandard[]>([])
 const specialPaints = ref<PaintSpecialPaint[]>([])
 const showCategoryPicker = ref(false)
 const editingItemIndex = ref(-1)
-// 多选弹层
+// 添加部位：OCR 识别 / 手动选择双入口工作台
+const showAddPartPicker = ref(false)
+/** L3 门店历史频次：categoryId -> 出现次数，打开工作台时加载 */
+const partFrequencies = ref<Record<string, number>>({})
+// 旧版手动多选弹层（与新 OCR 工作台并存，部分用户习惯原方式）
 const showCategoryMultiPicker = ref(false)
 const categoryColumns = computed(() => {
   const currentItem = editForm.items[editingItemIndex.value]
@@ -197,6 +207,36 @@ const editImages = computed(() => {
   if (!order.value?.images)
     return []
   return order.value.images.filter(img => !editPendingDeleteIds.value.includes(img.id))
+})
+
+/** 传给添加部位工作台的参照图：已存图用缩略图预览、原图 URL 供 OCR；待上传图用 blob 预览与 File */
+const pickerImages = computed(() => [
+  ...editImages.value.map(img => ({
+    key: img.id,
+    previewUrl: resolveImageUrl(img.thumbnailUrl || img.url),
+    source: resolveImageUrl(img.url) as string | File,
+    label: '已上传',
+  })),
+  ...editPendingUploads.value.map((item, i) => ({
+    key: `pending-${i}`,
+    previewUrl: item.previewUrl,
+    source: item.file as string | File,
+    label: '待上传',
+  })),
+])
+
+const editSelectedCategoryIds = computed(() =>
+  editForm.items.map(i => i.categoryId).filter(Boolean) as string[])
+
+// 旧版多选弹层可勾选的部位（排除已选）
+const categoryMultiOptions = computed(() => {
+  const selectedIds = new Set(editForm.items.map(i => i.categoryId).filter(Boolean) as string[])
+  return editStandards.value
+    .filter(s => !selectedIds.has(s.categoryId))
+    .map(s => ({
+      id: s.categoryId,
+      label: `${s.category?.name || s.alias || s.categoryId} (${Number(s.coefficient).toFixed(1)}幅)`,
+    }))
 })
 
 function getShopName(shopId: string) {
@@ -780,41 +820,77 @@ function onEditQuantityChange(index: number) {
   }
 }
 
-function addEditItem() {
+/** 添加项目前的公共校验：标准已加载且还有未选部位 */
+function ensureAddItemReady(): boolean {
   if (editStandards.value.length === 0) {
     showNotify({ type: 'warning', message: '部位标准加载中，请稍后重试' })
-    return
+    return false
   }
   const selectedIds = new Set(editForm.items.map(i => i.categoryId).filter(Boolean) as string[])
   const hasUnselected = editStandards.value.some(s => !selectedIds.has(s.categoryId))
   if (!hasUnselected) {
     showNotify({ type: 'warning', message: '所有部位已选择' })
-    return
+    return false
   }
-  // 打开多选弹层（勾选状态由组件内部管理，打开时自动重置）
+  return true
+}
+
+/** 旧入口：手动多选弹层 */
+function openManualAdd() {
+  if (!ensureAddItemReady())
+    return
   showCategoryMultiPicker.value = true
 }
 
-// 多选弹层可勾选的部位（排除已选）
-const categoryMultiOptions = computed(() => {
-  const selectedIds = new Set(editForm.items.map(i => i.categoryId).filter(Boolean) as string[])
-  return editStandards.value
-    .filter(s => !selectedIds.has(s.categoryId))
-    .map(s => ({
-      id: s.categoryId,
-      label: `${s.category?.name || s.alias || s.categoryId} (${Number(s.coefficient).toFixed(1)}幅)`,
-    }))
-})
+/** 新入口：OCR 识别 / 手动选择工作台 */
+function openOcrAdd() {
+  if (!ensureAddItemReady())
+    return
+  void loadPartFrequencies(order.value?.shopId)
+  showAddPartPicker.value = true
+}
 
-function onCategoryMultiConfirm(selections: Array<{ id: string, quantity: number }>) {
-  for (const { id: categoryId, quantity } of selections) {
-    // 防御：跳过已被选中的部位
-    if (editForm.items.some(i => i.categoryId === categoryId))
+/** L3：打开工作台时加载一次门店频次；失败静默，退回模板顺序 */
+async function loadPartFrequencies(shopId?: string) {
+  if (!shopId || Object.keys(partFrequencies.value).length > 0)
+    return
+  try {
+    partFrequencies.value = await getCategoryFrequency(shopId)
+  }
+  catch {
+    partFrequencies.value = {}
+  }
+}
+
+/** L5：人工为图上原文选定参考部位，写入学习表，下次同写法自动落到该部位；失败不影响本次录入 */
+async function onPartCorrection(payload: { rawText: string, categoryId: string }) {
+  const shopId = order.value?.shopId
+  if (!shopId)
+    return
+  try {
+    await submitOcrCorrection({ shopId, ...payload })
+    showNotify({ type: 'success', message: `本店已记住「${payload.rawText}」，下次自动按此匹配` })
+  }
+  catch {
+    showNotify({ type: 'warning', message: '本次已录入，但本店历史映射未保存，下次可能仍需重选' })
+  }
+}
+
+function onCategoryMultiConfirm(selections: Array<{ id: string, quantity: number, newPartQuantity?: number }>) {
+  for (const { id: categoryId, quantity, newPartQuantity } of selections) {
+    // 同一系统部位被多条原文共用（如「后保险杠皮（下）」与「后牌照饰板」都归保险杠下段）：
+    // 数量合并到已有项，而不是跳过丢掉
+    const existing = editForm.items.find(i => i.categoryId === categoryId)
+    if (existing) {
+      existing.quantity = Math.min(99, existing.quantity + quantity)
+      existing.newPartQuantity = Math.max(existing.newPartQuantity || 0, Number(newPartQuantity) || 0)
       continue
+    }
     editForm.items.push({
       categoryId,
       quantity,
-      newPartQuantity: 0,
+      // OCR 识别到「更换新保险杠」时自动带出新件数（本店该部位有 0.1 加成）
+      newPartQuantity: Math.min(quantity, Math.max(0, Number(newPartQuantity) || 0)),
     })
   }
 }
@@ -1121,7 +1197,8 @@ onMounted(async () => {
   ensureShops()
   loadDetail()
   const hire = earliestTenureDate(await getMyScopeCached())
-  if (hire) tenureMinDate.value = hire
+  if (hire)
+    tenureMinDate.value = hire
 })
 </script>
 
@@ -1152,7 +1229,9 @@ onMounted(async () => {
         <div class="status-left">
           <van-icon :name="orderStatusIcon(order.status)" size="20" color="#fff" />
           <span class="status-text">{{ orderStatusLabel(order.status) }}</span>
-          <van-tag v-if="order.isAdjustment" type="warning" size="medium">调整单</van-tag>
+          <van-tag v-if="order.isAdjustment" type="warning" size="medium">
+            调整单
+          </van-tag>
         </div>
         <span class="order-no">{{ order.orderNo }}</span>
       </div>
@@ -1264,12 +1343,12 @@ onMounted(async () => {
           />
           <van-field v-model="editForm.carModel" label="车型" placeholder="请输入车型" />
           <van-field
-              v-model="editForm.vin"
-              label="车架号"
-              placeholder="请输入车架号(VIN)"
-              :error-message="ocrVinCorrectionMsg"
-              @update:model-value="ocrVinCorrectionMsg = ''"
-            />
+            v-model="editForm.vin"
+            label="车架号"
+            placeholder="请输入车架号(VIN)"
+            :error-message="ocrVinCorrectionMsg"
+            @update:model-value="ocrVinCorrectionMsg = ''"
+          />
           <van-notice-bar v-if="ocrVinCorrectionMsg" left-icon="warning-o" :text="ocrVinCorrectionMsg" background="var(--color-warning-bg)" color="var(--color-warning)" style="margin: 0 16px 8px;" />
           <van-field v-model="editForm.brand" label="品牌" placeholder="请输入品牌" />
           <van-cell title="工单日期" :value="editForm.orderDate || '请选择日期'" is-link @click="showEditDatePicker = true" />
@@ -1390,9 +1469,15 @@ onMounted(async () => {
               />
             </div>
           </div>
-          <div class="add-item-btn" @click="addEditItem">
-            <van-icon name="add-o" />
-            <span>添加项目</span>
+          <div class="add-item-row">
+            <div class="add-item-btn" @click="openManualAdd">
+              <van-icon name="add-o" />
+              <span>添加项目</span>
+            </div>
+            <div class="add-item-btn ocr" @click="openOcrAdd">
+              <van-icon name="scan" />
+              <span>OCR 添加</span>
+            </div>
           </div>
         </div>
 
@@ -1461,7 +1546,6 @@ onMounted(async () => {
         </div>
       </div>
 
-
       <!-- 操作按钮 -->
       <div class="action-bar">
         <template v-if="isEditing">
@@ -1517,9 +1601,13 @@ onMounted(async () => {
       <!-- 操作记录弹层（从更多操作进入） -->
       <van-popup v-model:show="showLogSheet" position="bottom" round :style="{ maxHeight: '70vh' }">
         <div class="log-sheet">
-          <div class="log-sheet-title">操作记录</div>
+          <div class="log-sheet-title">
+            操作记录
+          </div>
           <div v-if="logsLoading" class="log-sheet-loading">
-            <van-loading size="20">加载中...</van-loading>
+            <van-loading size="20">
+              加载中...
+            </van-loading>
           </div>
           <div v-else-if="orderLogs.length" class="order-log-list log-sheet-list">
             <div v-for="log in orderLogs" :key="log.id" class="order-log-row">
@@ -1549,11 +1637,24 @@ onMounted(async () => {
       @confirm="onCategoryConfirm"
     />
 
-    <!-- 分类多选弹层（添加部位） -->
+    <!-- 旧版多选弹层（手动添加项目） -->
     <CategoryMultiPicker
       v-model:show="showCategoryMultiPicker"
       :options="categoryMultiOptions"
       @confirm="onCategoryMultiConfirm"
+    />
+
+    <!-- 添加部位：OCR 识别 / 手动选择双入口，图片常驻不被遮挡 -->
+    <AddPartPicker
+      v-model:show="showAddPartPicker"
+      :standards="editStandards"
+      :selected-ids="editSelectedCategoryIds"
+      :images="pickerImages"
+      :shop-id="order?.shopId || ''"
+      :frequencies="partFrequencies"
+      :can-ocr="isSuperAdmin()"
+      @confirm="onCategoryMultiConfirm"
+      @correction="onPartCorrection"
     />
 
     <!-- 特殊车漆选择器（编辑模式） -->
@@ -1961,7 +2062,13 @@ onMounted(async () => {
   text-align: center;
 }
 
+.add-item-row {
+  display: flex;
+  gap: 10px;
+}
+
 .add-item-btn {
+  flex: 1;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1972,6 +2079,10 @@ onMounted(async () => {
   color: var(--color-primary);
   font-size: 13px;
   cursor: pointer;
+
+  &.ocr {
+    color: var(--color-success);
+  }
 }
 
 .total-bar {
@@ -2076,12 +2187,10 @@ onMounted(async () => {
   }
 }
 
-
 .section-action {
   font-size: 12px;
   color: var(--color-primary, #1989fa);
 }
-
 
 .image-item {
   position: relative;

@@ -183,6 +183,7 @@ const local: App.I18n.Schema = {
     'paint_scheduled-task': '定时任务',
     'paint_pending-image': '图片池',
     paint_seal: '封单管理',
+    'paint_ocr-alias': 'OCR 部位映射',
     paint_adjustment: '幅数调整单'
   },
   page: {

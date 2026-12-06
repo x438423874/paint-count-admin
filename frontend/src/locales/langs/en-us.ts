@@ -183,6 +183,7 @@ const local: App.I18n.Schema = {
     'paint_scheduled-task': 'Scheduled Tasks',
     'paint_pending-image': 'Pending Image',
     paint_seal: 'Seal Management',
+    'paint_ocr-alias': 'OCR Part Mapping',
     paint_adjustment: 'Paint Adjustment'
   },
   page: {

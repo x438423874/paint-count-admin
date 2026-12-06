@@ -8,3 +8,4 @@ export * from './pending-image';
 export * from './seal';
 export * from './scheduled';
 export * from './user-shop';
+export * from './ocr-alias';

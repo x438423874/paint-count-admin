@@ -1,0 +1,811 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>车漆管家 · H5 工单编辑优化视觉稿</title>
+<style>
+:root{
+  --color-primary:#2563eb;
+  --color-info:#2080f0;
+  --color-success:#52c41a;
+  --color-warning:#faad14;
+  --color-error:#f5222d;
+  --color-success-bg:#f6ffed;
+  --color-warning-bg:#fffbe6;
+  --color-error-bg:#fff1f0;
+  --color-info-bg:#e6f4ff;
+  --color-bg:#f5f7fa;
+  --color-surface:#ffffff;
+  --color-border:#f0f0f0;
+  --neutral-100:#f5f5f5;
+  --neutral-200:#e8e8e8;
+  --text-primary:#1f1f1f;
+  --text-regular:#333333;
+  --text-secondary:#666666;
+  --text-tertiary:#999999;
+  --text-invert:#ffffff;
+  --radius-sm:6px;
+  --radius-md:10px;
+  --radius-lg:16px;
+  --shadow-card:0 2px 12px rgba(0,0,0,.06);
+  --space-xs:4px;
+  --space-sm:8px;
+  --space-md:12px;
+  --space-lg:16px;
+  --img-h:45%;
+}
+html.dark{
+  --color-bg:#1a1a1a;
+  --color-surface:#232323;
+  --color-border:#333333;
+  --neutral-100:#2a2a2a;
+  --neutral-200:#383838;
+  --color-success-bg:rgba(82,196,26,.16);
+  --color-warning-bg:rgba(250,173,20,.16);
+  --color-error-bg:rgba(245,34,45,.16);
+  --color-info-bg:rgba(32,128,240,.16);
+  --text-primary:#e6e6e6;
+  --text-regular:#cccccc;
+  --text-secondary:#a0a0a0;
+  --text-tertiary:#8c8c8c;
+}
+*{box-sizing:border-box}
+body{margin:0;padding:24px 20px 40px;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;background:#eef1f6;color:var(--text-primary);-webkit-font-smoothing:antialiased}
+.page-head{max-width:1360px;margin:0 auto 14px}
+.page-head h1{margin:0 0 6px;font-size:22px;font-weight:600}
+.page-head p{margin:0;font-size:13px;color:var(--text-secondary);line-height:1.7}
+.toolbar{max-width:1360px;margin:0 auto 18px;display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 12px;background:var(--color-surface);border:1px solid var(--color-border);border-radius:var(--radius-md);box-shadow:var(--shadow-card)}
+.toolbar .group{display:flex;align-items:center;gap:6px}
+.toolbar .tag{font-size:12px;color:var(--text-tertiary);margin-right:4px}
+button{font-family:inherit;cursor:pointer}
+.tbtn{font-size:13px;padding:6px 12px;border:1px solid var(--color-border);border-radius:var(--radius-sm);background:var(--color-surface);color:var(--text-regular)}
+.tbtn:hover{border-color:var(--color-primary);color:var(--color-primary)}
+.tbtn.on{background:var(--color-info-bg);border-color:var(--color-primary);color:var(--color-primary)}
+.stage{max-width:1360px;margin:0 auto;display:flex;flex-wrap:wrap;gap:22px;align-items:flex-start}
+.phone-wrap{width:316px}
+.phone-label{display:flex;align-items:center;gap:8px;margin-bottom:10px;font-size:13px;font-weight:600}
+.badge{font-size:11px;font-weight:400;padding:2px 7px;border-radius:20px}
+.badge.bad{background:var(--color-error-bg);color:var(--color-error)}
+.badge.good{background:var(--color-info-bg);color:var(--color-primary)}
+.phone{width:300px;height:640px;border:8px solid #20242c;border-radius:30px;overflow:hidden;position:relative;background:var(--color-bg);display:flex;flex-direction:column;box-shadow:0 18px 40px rgba(0,0,0,.14)}
+.statusbar{height:24px;flex:0 0 24px;display:flex;align-items:center;justify-content:space-between;padding:0 14px;font-size:11px;color:var(--text-regular);background:var(--color-surface)}
+.dots{display:flex;gap:3px;align-items:center}
+.dots i{display:block;width:4px;height:8px;background:var(--text-tertiary);border-radius:1px}
+.dots i:nth-child(2){height:6px}.dots i:nth-child(3){height:4px}
+.navbar{height:40px;flex:0 0 40px;display:flex;align-items:center;justify-content:space-between;padding:0 14px;background:var(--color-surface);border-bottom:1px solid var(--color-border);font-size:15px;font-weight:600}
+.navbar .side{font-size:13px;font-weight:400;color:var(--color-primary)}
+.screen{flex:1;min-height:0;position:relative;display:flex;flex-direction:column;overflow:hidden}
+
+/* 现状屏 */
+.scroll-body{flex:1;min-height:0;overflow-y:auto;padding-bottom:56px}
+.status-banner{height:44px;display:flex;align-items:center;justify-content:space-between;padding:0 14px;background:var(--color-warning);color:#fff;font-size:13px}
+.card{margin:10px;background:var(--color-surface);border-radius:var(--radius-md);padding:10px;box-shadow:var(--shadow-card)}
+.card-title{font-size:13px;font-weight:600;margin-bottom:8px}
+.mini-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px;font-size:11px;color:var(--text-secondary)}
+.mini-grid b{display:block;font-size:12px;color:var(--text-regular);font-weight:500;margin-top:2px}
+.line-row{display:flex;justify-content:space-between;font-size:11px;padding:6px 8px;background:var(--color-bg);border-radius:var(--radius-sm);margin-bottom:5px;color:var(--text-regular)}
+.img-thumb-row{display:flex;gap:6px}
+.img-thumb{width:48px;height:48px;border-radius:var(--radius-sm);background:var(--neutral-100);border:1px solid var(--color-border)}
+.popup-mask{position:absolute;inset:0;background:rgba(0,0,0,.45)}
+.popup-sheet{position:absolute;left:0;right:0;bottom:0;height:52%;background:var(--color-surface);border-radius:16px 16px 0 0;padding:12px;display:flex;flex-direction:column}
+.popup-title{font-size:14px;font-weight:600;margin-bottom:9px}
+.opt-row{display:flex;align-items:center;gap:8px;padding:8px;border:1px solid var(--color-border);border-radius:var(--radius-sm);margin-bottom:6px;font-size:12px}
+.cbx{width:14px;height:14px;border:1px solid var(--neutral-200);border-radius:3px}
+.popup-foot{margin-top:auto;display:flex;gap:8px}
+.popup-foot span{flex:1;text-align:center;padding:8px;border-radius:var(--radius-sm);font-size:12px;border:1px solid var(--color-border)}
+.popup-foot span.primary{background:var(--color-primary);color:#fff;border-color:var(--color-primary)}
+.old-action{position:absolute;bottom:0;left:0;right:0;height:48px;display:flex;align-items:center;gap:8px;padding:0 10px;background:var(--color-surface);border-top:1px solid var(--color-border);font-size:12px}
+.old-action span{flex:1;text-align:center;padding:7px;border:1px solid var(--color-border);border-radius:var(--radius-sm)}
+
+/* 工作台 */
+.workbench{flex:1;min-height:0;display:flex;flex-direction:column}
+.img-pane{height:var(--img-h);min-height:150px;flex:0 0 auto;display:flex;flex-direction:column;background:var(--color-surface);border-bottom:1px solid var(--color-border);transition:height .22s ease}
+.img-toolbar{height:34px;flex:0 0 34px;display:flex;align-items:center;gap:6px;padding:0 10px;font-size:11px;color:var(--text-secondary)}
+.img-toolbar .count{font-weight:600;color:var(--text-regular)}
+.img-toolbar .zoom{margin-left:auto;display:flex;gap:4px}
+.zbtn{width:22px;height:20px;border:1px solid var(--color-border);border-radius:4px;background:var(--color-bg);font-size:11px;color:var(--text-regular);line-height:18px;text-align:center;padding:0}
+.ocr-btn{margin-left:6px;font-size:11px;color:var(--color-primary);border:1px solid var(--color-primary);border-radius:4px;padding:2px 6px;background:var(--color-info-bg)}
+.img-view{flex:1;min-height:0;position:relative;display:flex;align-items:center;justify-content:center;background:var(--neutral-100);overflow:hidden}
+.paper{position:relative;width:72%;height:86%;background:#fff;border:1px solid #e3e6ea;box-shadow:0 3px 10px rgba(0,0,0,.12);padding:9px 10px;overflow:hidden}
+.paper .p-title{font-size:9px;font-weight:700;color:#333;text-align:center;margin-bottom:7px;letter-spacing:1px}
+.paper .p-meta{display:flex;justify-content:space-between;font-size:7px;color:#666;border-bottom:1px solid #ddd;padding-bottom:4px;margin-bottom:6px}
+.paper .p-line{height:5px;background:#eceef1;border-radius:2px;margin-bottom:5px}
+.paper .p-line.short{width:62%}
+.paper .p-row{display:flex;gap:5px;margin-bottom:5px}
+.paper .p-row i{display:block;height:5px;background:#eceef1;border-radius:2px;flex:1}
+.paper .stamp{position:absolute;right:12px;bottom:12px;width:36px;height:36px;border:2px solid rgba(245,34,45,.45);border-radius:50%;color:rgba(245,34,45,.55);font-size:7px;display:flex;align-items:center;justify-content:center;text-align:center;line-height:1.2}
+.ocr-box{position:absolute;left:20%;top:40%;padding:3px 7px;border:1.5px dashed var(--color-primary);border-radius:5px;background:rgba(37,99,235,.12);color:var(--color-primary);font-size:10px;font-weight:600;pointer-events:none}
+.ocr-hint{position:absolute;right:8px;bottom:8px;font-size:10px;color:#fff;background:rgba(31,41,55,.72);padding:3px 7px;border-radius:12px}
+.filmstrip{height:48px;flex:0 0 48px;display:flex;align-items:center;gap:6px;padding:0 10px;overflow-x:auto;border-top:1px solid var(--color-border)}
+.thumb{width:36px;height:36px;flex:0 0 36px;border-radius:5px;background:#fff;border:1px solid var(--color-border);padding:3px;overflow:hidden}
+.thumb i{display:block;height:3px;background:#e8eaed;border-radius:1px;margin-bottom:2px}
+.thumb i:first-child{height:4px;background:#cfd6df}
+.thumb.on{border:2px solid var(--color-primary);background:var(--color-info-bg)}
+.divider{height:12px;flex:0 0 12px;display:flex;align-items:center;justify-content:center;background:var(--color-bg);border-bottom:1px solid var(--color-border);color:var(--text-tertiary);font-size:10px;letter-spacing:2px}
+.form-pane{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:10px}
+.form-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;font-size:13px;font-weight:600}
+.form-head small{font-size:11px;font-weight:400;color:var(--text-tertiary)}
+.current-hint{display:flex;align-items:center;gap:6px;background:var(--color-info-bg);color:var(--color-primary);font-size:11px;padding:6px 8px;border-radius:var(--radius-sm);margin-bottom:8px}
+.item-card{position:relative;background:var(--color-surface);border:1px solid var(--color-border);border-radius:var(--radius-md);padding:8px 9px;margin-bottom:7px;cursor:pointer}
+.item-card.on{border-color:var(--color-primary);background:var(--color-info-bg)}
+.item-card.on:before{content:"";position:absolute;left:0;top:8px;bottom:8px;width:3px;border-radius:0 3px 3px 0;background:var(--color-primary)}
+.item-top{display:flex;align-items:center;justify-content:space-between;margin-bottom:7px}
+.item-name{font-size:13px;font-weight:600}
+.item-card.on .item-name{color:var(--color-primary)}
+.source-tag{font-size:10px;color:var(--text-tertiary);background:var(--color-bg);border-radius:10px;padding:2px 6px}
+.item-controls{display:flex;align-items:center;gap:10px;font-size:11px;color:var(--text-secondary)}
+.ctrl{display:flex;align-items:center;gap:5px}
+.stepper{display:flex;align-items:center;border:1px solid var(--color-border);border-radius:5px;overflow:hidden;background:var(--color-surface)}
+.stepper b{width:20px;text-align:center;font-size:11px;padding:3px 0;color:var(--text-regular)}
+.stepper span{width:20px;text-align:center;font-size:12px;color:var(--text-secondary);background:var(--color-bg);padding:3px 0}
+.count-val{font-weight:600;color:var(--color-primary);font-size:12px}
+.add-btn{width:100%;padding:9px;border:1px dashed var(--color-primary);border-radius:var(--radius-md);background:transparent;color:var(--color-primary);font-size:12px;margin-top:2px}
+.inline-picker{display:none;margin-top:9px;background:var(--color-surface);border:1px solid var(--color-border);border-radius:var(--radius-md);padding:9px}
+.inline-picker.show{display:block}
+.picker-title{display:flex;justify-content:space-between;font-size:12px;font-weight:600;margin-bottom:8px}
+.picker-title small{font-weight:400;color:var(--text-tertiary)}
+.search{width:100%;padding:6px 8px;border:1px solid var(--color-border);border-radius:var(--radius-sm);background:var(--color-bg);font-size:11px;color:var(--text-regular);margin-bottom:8px}
+.chip-row{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:9px}
+.chip{font-size:11px;padding:5px 9px;border:1px solid var(--color-border);border-radius:16px;background:var(--color-bg);color:var(--text-regular)}
+.chip.on{background:var(--color-info-bg);border-color:var(--color-primary);color:var(--color-primary)}
+.chip.disabled{opacity:.45;text-decoration:line-through}
+.picker-foot{display:flex;gap:8px}
+.picker-foot button{flex:1;padding:7px;border-radius:var(--radius-sm);font-size:12px;border:1px solid var(--color-border);background:var(--color-surface);color:var(--text-regular)}
+.picker-foot button.primary{background:var(--color-primary);border-color:var(--color-primary);color:#fff}
+.action-bar{height:54px;flex:0 0 54px;display:flex;align-items:center;gap:8px;padding:0 10px;background:var(--color-surface);border-top:1px solid var(--color-border)}
+.action-bar button{flex:1;padding:9px;border-radius:var(--radius-sm);font-size:13px;border:1px solid var(--color-border);background:var(--color-surface);color:var(--text-regular)}
+.action-bar button.primary{background:var(--color-primary);border-color:var(--color-primary);color:#fff}
+
+/* 推荐方案：全屏图 + 图上 OCR 标签 + 无遮罩浮层 */
+.rec-stage{flex:1;min-height:0;display:flex;flex-direction:column;position:relative}
+.rec-toolbar{height:34px;flex:0 0 34px;display:flex;align-items:center;gap:6px;padding:0 10px;font-size:11px;color:var(--text-secondary);background:var(--color-surface)}
+.rec-toolbar b{color:var(--text-regular);font-weight:600}
+.rec-toolbar .ok{margin-left:auto;font-size:10px;color:var(--color-success);background:var(--color-success-bg);padding:2px 6px;border-radius:10px}
+.rec-view{flex:1;min-height:0;position:relative;display:flex;align-items:center;justify-content:center;background:var(--neutral-100);overflow:hidden}
+.rec-view .paper{width:80%;height:88%}
+.ocr-tag{position:absolute;font-family:inherit;font-size:11px;padding:5px 8px;border:1.5px solid var(--color-primary);border-radius:5px;background:var(--color-info-bg);color:var(--color-primary);cursor:pointer;box-shadow:0 2px 6px rgba(0,0,0,.1)}
+.ocr-tag.on{border-color:var(--color-success);background:var(--color-success-bg);color:var(--color-success)}
+.rec-float{height:70px;flex:0 0 70px;background:var(--color-surface);border-top:1px solid var(--color-border);display:flex;flex-direction:column;transition:height .22s ease;box-shadow:0 -4px 14px rgba(0,0,0,.06)}
+.rec-float.open{height:210px;flex-basis:210px}
+.float-handle{width:100%;text-align:left;font-family:inherit;font-size:12px;padding:10px 12px;border:0;background:transparent;color:var(--text-regular)}
+.float-handle b{color:var(--color-primary)}
+.float-handle .toggle{float:right;color:var(--text-tertiary)}
+.float-body{flex:1;min-height:0;overflow-y:auto;padding:0 12px 10px}
+.cand-title{font-size:11px;color:var(--text-tertiary);margin-bottom:7px}
+.cand-row{display:flex;justify-content:space-between;align-items:center;font-size:12px;padding:7px 9px;border:1px solid var(--color-border);border-radius:var(--radius-sm);margin-bottom:5px;background:var(--color-bg);cursor:pointer}
+.cand-row.on{border-color:var(--color-success);background:var(--color-success-bg);color:var(--color-success)}
+.cand-row small{font-size:10px;color:var(--text-tertiary)}
+.manual-add{font-size:11px;color:var(--color-primary);padding:6px 0}
+
+/* 添加部位：OCR / 手动 双入口 */
+.entry-float{height:300px;flex-basis:300px}
+.entry-float.collapsed{height:70px;flex-basis:70px}
+.entry-float.collapsed .float-body{display:none}
+.entry-tabs{display:flex;gap:8px;padding:0 12px 8px}
+.entry-tab{flex:1;min-height:44px;font-size:12px;font-weight:600;border:1px solid var(--color-border);border-radius:var(--radius-sm);background:var(--color-bg);color:var(--text-secondary);display:flex;align-items:center;justify-content:center;gap:5px}
+.entry-tab.on{border-color:var(--color-primary);background:var(--color-info-bg);color:var(--color-primary)}
+.entry-tab .ic{font-size:14px;font-weight:400}
+.entry-pane{display:none}
+.entry-pane.on{display:block}
+.warn-strip{display:flex;gap:6px;align-items:flex-start;font-size:10px;line-height:1.5;color:var(--color-warning);background:var(--color-warning-bg);border:1px solid rgba(250,173,20,.35);border-radius:var(--radius-sm);padding:6px 8px;margin-bottom:8px}
+.ocr-run{width:100%;min-height:36px;font-size:12px;font-weight:600;border:1px dashed var(--color-primary);border-radius:var(--radius-sm);background:var(--color-info-bg);color:var(--color-primary);margin-bottom:8px}
+.ocr-run:hover{background:var(--color-primary);color:#fff}
+.search-box{width:100%;height:36px;border:1px solid var(--color-border);border-radius:var(--radius-sm);background:var(--color-bg);color:var(--text-regular);font-size:12px;padding:0 10px;margin-bottom:8px;outline:none}
+.search-box:focus{border-color:var(--color-primary)}
+.search-box::placeholder{color:var(--text-tertiary)}
+.chip-title{font-size:10px;color:var(--text-tertiary);margin-bottom:6px}
+.chip-grid{display:flex;flex-wrap:wrap;gap:6px}
+.chip{min-height:32px;padding:5px 10px;font-size:11px;border:1px solid var(--color-border);border-radius:16px;background:var(--color-bg);color:var(--text-regular)}
+.chip.on{border-color:var(--color-success);background:var(--color-success-bg);color:var(--color-success)}
+.chip-all{width:100%;min-height:36px;margin-top:8px;font-size:11px;border:1px solid var(--color-border);border-radius:var(--radius-sm);background:var(--color-surface);color:var(--color-primary)}
+.src-tip{font-size:10px;color:var(--text-tertiary);margin-top:8px;line-height:1.5}
+
+/* 模糊部位 · 历史映射学习 */
+.parse-strip{border:1px solid var(--color-border);border-radius:var(--radius-sm);background:var(--color-bg);padding:8px 9px;margin-bottom:9px}
+.parse-raw{font-size:11px;font-weight:600;color:var(--text-primary);margin-bottom:6px;word-break:break-all}
+.parse-raw span{color:var(--color-primary)}
+.parse-kv{display:flex;flex-wrap:wrap;gap:5px}
+.parse-kv i{font-style:normal;font-size:10px;padding:2px 6px;border-radius:4px;background:var(--color-surface);border:1px solid var(--color-border);color:var(--text-secondary)}
+.parse-kv i.hl{background:var(--color-info-bg);border-color:var(--color-primary);color:var(--color-primary)}
+.ambig-card{display:block;width:100%;text-align:left;font-family:inherit;font-size:12px;border:1px solid var(--color-border);border-radius:var(--radius-sm);background:var(--color-bg);color:var(--text-regular);padding:8px 9px;margin-bottom:6px}
+.ambig-card.on{border-color:var(--color-success);background:var(--color-success-bg)}
+.ambig-top{display:flex;justify-content:space-between;align-items:center;gap:6px}
+.ambig-name{font-weight:600;font-size:12px}
+.ambig-card.on .ambig-name{color:var(--color-success)}
+.ambig-meta{display:block;margin-top:4px;font-size:10px;color:var(--text-tertiary);line-height:1.5}
+.learn-tag{display:inline-block;font-size:9px;padding:1px 5px;border-radius:3px;background:var(--color-info-bg);color:var(--color-primary);margin-right:4px}
+.ambig-best{border-color:var(--color-primary);background:var(--color-info-bg)}
+
+/* 实测依据 */
+.evidence{max-width:1360px;margin:26px auto 0;background:var(--color-surface);border:1px solid var(--color-border);border-radius:var(--radius-md);padding:16px;box-shadow:var(--shadow-card)}
+.evidence h2{margin:0 0 4px;font-size:15px;font-weight:600}
+.evidence .sub{margin:0 0 12px;font-size:12px;color:var(--text-secondary);line-height:1.7}
+.ev-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px}
+.ev-card{border:1px solid var(--color-border);border-radius:var(--radius-sm);padding:11px;background:var(--color-bg)}
+.ev-card h4{margin:0 0 8px;font-size:12px;font-weight:600}
+.ev-card p{margin:0;font-size:11px;line-height:1.7;color:var(--text-secondary)}
+.ev-num{font-size:20px;font-weight:700;color:var(--color-error);letter-spacing:-.5px}
+.ev-card.ok .ev-num{color:var(--color-success)}
+.ev-rule{margin-top:12px;padding:10px 12px;border-left:3px solid var(--color-primary);background:var(--color-info-bg);border-radius:0 var(--radius-sm) var(--radius-sm) 0;font-size:12px;line-height:1.8;color:var(--text-regular)}
+.ev-rule b{color:var(--color-primary)}
+
+.compare{max-width:1360px;margin:26px auto 0;background:var(--color-surface);border:1px solid var(--color-border);border-radius:var(--radius-md);padding:16px;box-shadow:var(--shadow-card);overflow-x:auto}
+.compare h2{margin:0 0 12px;font-size:15px;font-weight:600}
+.compare table{width:100%;min-width:760px;border-collapse:collapse;font-size:12px;color:var(--text-regular)}
+.compare th,.compare td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--color-border);vertical-align:top}
+.compare th{font-weight:600;color:var(--text-primary);background:var(--color-bg)}
+.compare tr.best td{background:var(--color-info-bg);color:var(--color-primary)}
+.compare td:first-child{white-space:nowrap;font-weight:600}
+
+/* 规格区 */
+.spec{max-width:1360px;margin:28px auto 0;display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}
+.spec-card{background:var(--color-surface);border:1px solid var(--color-border);border-radius:var(--radius-md);padding:14px;box-shadow:var(--shadow-card)}
+.spec-card h3{margin:0 0 10px;font-size:13px;font-weight:600}
+.swatches{display:flex;flex-wrap:wrap;gap:8px}
+.sw{width:52px;text-align:center;font-size:10px;color:var(--text-tertiary)}
+.sw i{display:block;height:30px;border-radius:var(--radius-sm);border:1px solid rgba(0,0,0,.06);margin-bottom:4px}
+.kv{display:flex;justify-content:space-between;font-size:12px;padding:5px 0;border-bottom:1px dashed var(--color-border);color:var(--text-secondary)}
+.kv:last-child{border-bottom:0}
+.kv b{color:var(--text-regular);font-weight:500}
+.note{max-width:1360px;margin:14px auto 0;font-size:12px;color:var(--text-secondary);line-height:1.8}
+</style>
+</head>
+<body>
+<div class="page-head">
+  <h1>车漆管家 · H5 工单编辑优化视觉稿</h1>
+  <p>按 mobile-h5 现有设计令牌绘制（#2563EB / 圆角 6·10·16 / 间距 4·8·12·16）。六屏依次为：现状问题、上下分屏、内联选部位、<strong>推荐方案「全屏图 + OCR 候选点选」</strong>、<strong>「添加部位」OCR / 手动双入口</strong>、<strong>模糊部位的历史映射学习</strong>。项目实测：OCR 读字很准，但部位召回仅 17–35%，最终版 v5 还发现幻觉 ≈33% 与非喷漆项混入，所以手动选择必须是并列主入口；而「左后杠 → 前后杠半喷」这类模糊写法，靠的是门店历史频次与校正回写，不是换更强的模型。可切换明暗与分屏比例，点击缩略图、部位行、图上标签、双入口 Tab、常用部位 chip 与歧义候选体验交互。</p>
+</div>
+
+<div class="toolbar">
+  <div class="group"><span class="tag">主题</span><button class="tbtn on" id="themeBtn">浅色</button></div>
+  <div class="group"><span class="tag">分屏比例</span>
+    <button class="tbtn ratio-btn" data-h="60%">图大 60%</button>
+    <button class="tbtn ratio-btn on" data-h="45%">均衡 45%</button>
+    <button class="tbtn ratio-btn" data-h="32%">表大 32%</button>
+  </div>
+  <div class="group"><span class="tag">说明</span><span class="tag">上栏高度用 dvh 实现，避免 iOS 地址栏跳动</span></div>
+</div>
+
+<main class="stage">
+  <section class="phone-wrap">
+    <div class="phone-label">现状：弹层遮住图片 <span class="badge bad">问题</span></div>
+    <div class="phone">
+      <div class="statusbar"><span>9:41</span><span class="dots"><i></i><i></i><i></i> ▪</span></div>
+      <div class="navbar"><span>‹ 工单详情</span><span class="side">⋯</span></div>
+      <div class="screen">
+        <div class="scroll-body">
+          <div class="status-banner"><span>待审核</span><span>RO2026120501</span></div>
+          <div class="card">
+            <div class="card-title">基本信息</div>
+            <div class="mini-grid"><span>车牌号<b>粤E·D12345</b></span><span>车型<b>比亚迪 汉 EV</b></span><span>客户<b>陈先生</b></span><span>结算月<b>2026-12</b></span></div>
+          </div>
+          <div class="card">
+            <div class="card-title">喷漆项目</div>
+            <div class="line-row"><span>左前门</span><span>1 × 1.0 幅</span></div>
+            <div class="line-row"><span>右前门</span><span>1 × 1.0 幅</span></div>
+            <div class="line-row"><span>前保险杠</span><span>1 × 1.5 幅</span></div>
+          </div>
+          <div class="card">
+            <div class="card-title">工单图片</div>
+            <div class="img-thumb-row"><div class="img-thumb"></div><div class="img-thumb"></div><div class="img-thumb"></div></div>
+          </div>
+        </div>
+        <div class="popup-mask"></div>
+        <div class="popup-sheet">
+          <div class="popup-title">选择部位（可多选）</div>
+          <div class="opt-row"><span class="cbx"></span>左后门（1.0幅）</div>
+          <div class="opt-row"><span class="cbx"></span>后盖（1.0幅）</div>
+          <div class="opt-row"><span class="cbx"></span>引擎盖（1.5幅）</div>
+          <div class="popup-foot"><span>取消</span><span class="primary">确定</span></div>
+        </div>
+        <div class="old-action"><span>取消</span><span>保存</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="phone-wrap">
+    <div class="phone-label">优化后：对照录入 <span class="badge good">主屏</span></div>
+    <div class="phone optimized">
+      <div class="statusbar"><span>9:41</span><span class="dots"><i></i><i></i><i></i> ▪</span></div>
+      <div class="navbar"><span>‹ 对照录入</span><span class="side">完成</span></div>
+      <div class="screen">
+        <div class="workbench">
+          <div class="img-pane">
+            <div class="img-toolbar">
+              <span class="count" data-count>工单图片 2 / 5</span>
+              <span class="zoom"><button class="zbtn">−</button><button class="zbtn">+</button></span>
+              <span class="ocr-btn">识别此图</span>
+            </div>
+            <div class="img-view">
+              <div class="paper">
+                <div class="p-title">喷 漆 维 修 工 单</div>
+                <div class="p-meta"><span>工单号 RO2026120501</span><span>2026-12-05</span></div>
+                <div class="p-line"></div><div class="p-line short"></div>
+                <div class="p-row"><i></i><i></i><i></i></div>
+                <div class="p-row"><i></i><i></i><i></i></div>
+                <div class="p-row"><i></i><i></i><i></i></div>
+                <div class="p-line short"></div>
+                <div class="stamp">施工专用章</div>
+              </div>
+              <div class="ocr-box">左前门 · 1.0 幅</div>
+              <div class="ocr-hint">已关联第 2 行</div>
+            </div>
+            <div class="filmstrip" data-strip>
+              <div class="thumb"><i></i><i></i><i></i><i></i></div>
+              <div class="thumb on"><i></i><i></i><i></i><i></i></div>
+              <div class="thumb"><i></i><i></i><i></i><i></i></div>
+              <div class="thumb"><i></i><i></i><i></i><i></i></div>
+              <div class="thumb"><i></i><i></i><i></i><i></i></div>
+            </div>
+          </div>
+          <div class="divider">⋯ 拖动调整 ⋯</div>
+          <div class="form-pane">
+            <div class="form-head"><span>喷漆项目</span><small>共 3 行 · 总幅数 3.5</small></div>
+            <div class="current-hint">◉ <span data-hint>正在核对第 2 行 · 图 2/5</span></div>
+            <div class="item-card" data-row="1">
+              <div class="item-top"><span class="item-name">左前门</span><span class="source-tag">图 1</span></div>
+              <div class="item-controls"><span class="ctrl">数量 <span class="stepper"><span>−</span><b>1</b><span>+</span></span></span><span>幅数 <b class="count-val">1.0</b></span></div>
+            </div>
+            <div class="item-card on" data-row="2">
+              <div class="item-top"><span class="item-name">右前门</span><span class="source-tag">图 2</span></div>
+              <div class="item-controls"><span class="ctrl">数量 <span class="stepper"><span>−</span><b>1</b><span>+</span></span></span><span>幅数 <b class="count-val">1.0</b></span></div>
+            </div>
+            <div class="item-card" data-row="3">
+              <div class="item-top"><span class="item-name">前保险杠</span><span class="source-tag">图 2</span></div>
+              <div class="item-controls"><span class="ctrl">数量 <span class="stepper"><span>−</span><b>1</b><span>+</span></span></span><span>幅数 <b class="count-val">1.5</b></span></div>
+            </div>
+            <button class="add-btn" id="addBtn">＋ 添加部位（内联展开，不弹层）</button>
+            <div class="inline-picker" id="inlinePicker">
+              <div class="picker-title"><span>选择部位</span><small>已选 2</small></div>
+              <input class="search" placeholder="搜索部位名称" readonly>
+              <div class="chip-row"><span class="chip on">左后门</span><span class="chip on">后盖</span><span class="chip">引擎盖</span><span class="chip disabled">左前门</span></div>
+              <div class="picker-foot"><button>取消</button><button class="primary">确定（2）</button></div>
+            </div>
+          </div>
+          <div class="action-bar"><button>取消</button><button class="primary">保存</button></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="phone-wrap">
+    <div class="phone-label">优化后：选部位展开态 <span class="badge good">图不被遮挡</span></div>
+    <div class="phone optimized">
+      <div class="statusbar"><span>9:41</span><span class="dots"><i></i><i></i><i></i> ▪</span></div>
+      <div class="navbar"><span>‹ 对照录入</span><span class="side">完成</span></div>
+      <div class="screen">
+        <div class="workbench">
+          <div class="img-pane">
+            <div class="img-toolbar">
+              <span class="count" data-count>工单图片 2 / 5</span>
+              <span class="zoom"><button class="zbtn">−</button><button class="zbtn">+</button></span>
+              <span class="ocr-btn">识别此图</span>
+            </div>
+            <div class="img-view">
+              <div class="paper">
+                <div class="p-title">喷 漆 维 修 工 单</div>
+                <div class="p-meta"><span>工单号 RO2026120501</span><span>2026-12-05</span></div>
+                <div class="p-line"></div><div class="p-line short"></div>
+                <div class="p-row"><i></i><i></i><i></i></div>
+                <div class="p-row"><i></i><i></i><i></i></div>
+                <div class="p-line short"></div>
+                <div class="stamp">施工专用章</div>
+              </div>
+              <div class="ocr-box">前保险杠 · 1.5 幅</div>
+            </div>
+            <div class="filmstrip" data-strip>
+              <div class="thumb"><i></i><i></i><i></i><i></i></div>
+              <div class="thumb on"><i></i><i></i><i></i><i></i></div>
+              <div class="thumb"><i></i><i></i><i></i><i></i></div>
+              <div class="thumb"><i></i><i></i><i></i><i></i></div>
+              <div class="thumb"><i></i><i></i><i></i><i></i></div>
+            </div>
+          </div>
+          <div class="divider">⋯ 拖动调整 ⋯</div>
+          <div class="form-pane">
+            <div class="inline-picker show">
+              <div class="picker-title"><span>选择部位（可多选）</span><small>已选 2</small></div>
+              <input class="search" placeholder="搜索部位名称" readonly>
+              <div class="chip-row">
+                <span class="chip on">左后门</span><span class="chip on">后盖</span><span class="chip">引擎盖</span>
+                <span class="chip">右后门</span><span class="chip">车顶</span><span class="chip disabled">左前门 · 已选</span>
+              </div>
+              <div class="kv"><span>左后门</span><b>1.0 幅 / 数量 1</b></div>
+              <div class="kv"><span>后盖</span><b>1.0 幅 / 数量 1</b></div>
+              <div class="picker-foot" style="margin-top:10px"><button>取消</button><button class="primary">确定（2）</button></div>
+            </div>
+            <div class="item-card" style="margin-top:10px"><div class="item-top"><span class="item-name">前保险杠</span><span class="source-tag">图 2</span></div><div class="item-controls"><span>幅数 <b class="count-val">1.5</b></span><span>上栏图片始终可见</span></div></div>
+          </div>
+          <div class="action-bar"><button>取消</button><button class="primary">保存</button></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="phone-wrap">
+    <div class="phone-label">推荐：全屏图 + 候选点选 <span class="badge good">最优</span></div>
+    <div class="phone">
+      <div class="statusbar"><span>9:41</span><span class="dots"><i></i><i></i><i></i> ▪</span></div>
+      <div class="navbar"><span>‹ 核对部位</span><span class="side">完成</span></div>
+      <div class="screen">
+        <div class="rec-stage">
+          <div class="rec-toolbar"><b>工单图片 1 / 1</b><span>· 双指放大 · 拖动平移</span><span class="ok">已识别 3 项</span></div>
+          <div class="rec-view">
+            <div class="paper">
+              <div class="p-title">喷 漆 维 修 工 单</div>
+              <div class="p-meta"><span>工单号 RO2026120501</span><span>2026-12-05</span></div>
+              <div class="p-line"></div><div class="p-line short"></div>
+              <div class="p-row"><i></i><i></i><i></i></div>
+              <div class="p-row"><i></i><i></i><i></i></div>
+              <div class="p-row"><i></i><i></i><i></i></div>
+              <div class="p-line short"></div>
+              <div class="stamp">施工专用章</div>
+            </div>
+            <button class="ocr-tag" data-n="左前门" data-c="1" style="left:7%;top:27%">左前门 1.0 ＋</button>
+            <button class="ocr-tag" data-n="前保险杠" data-c="1.5" style="left:39%;top:45%">前保险杠 1.5 ＋</button>
+            <button class="ocr-tag" data-n="右后门" data-c="1" style="left:14%;top:62%">右后门 1.0 ＋</button>
+          </div>
+          <div class="rec-float" id="recFloat">
+            <button class="float-handle" id="floatHandle">⋯ 已选 <b id="selCount">0</b> 项 · <b id="selSum">0.0</b> 幅 <span class="toggle">展开 ⌃</span></button>
+            <div class="float-body">
+              <div class="cand-title">OCR 候选 · 点图上标签或此处加入</div>
+              <div class="cand-row" data-n="左前门" data-c="1"><span>左前门 → 左前门</span><small>1.0 幅</small></div>
+              <div class="cand-row" data-n="前保险杠" data-c="1.5"><span>前杠 → 前保险杠（别名）</span><small>1.5 幅</small></div>
+              <div class="cand-row" data-n="右后门" data-c="1"><span>右后门 → 右后门</span><small>1.0 幅</small></div>
+              <div class="manual-add">＋ 添加部位 → OCR 识别 / 手动选择（见右侧双入口屏）</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="phone-wrap" id="screen5">
+    <div class="phone-label">添加部位 · 双入口 <span class="badge good">你提的需求</span></div>
+    <div class="phone">
+      <div class="statusbar"><span>9:41</span><span class="dots"><i></i><i></i><i></i> ▪</span></div>
+      <div class="navbar"><span>‹ 添加部位</span><span class="side">完成</span></div>
+      <div class="screen">
+        <div class="rec-stage">
+          <div class="rec-toolbar"><b>工单图片 1 / 1</b><span>· 图片始终可见，无遮罩</span><span class="ok" id="entryOk">已选 0 项</span></div>
+          <div class="rec-view">
+            <div class="paper">
+              <div class="p-title">喷 漆 维 修 工 单</div>
+              <div class="p-meta"><span>工单号 RO2026120501</span><span>2026-12-05</span></div>
+              <div class="p-line"></div><div class="p-line short"></div>
+              <div class="p-row"><i></i><i></i><i></i></div>
+              <div class="p-row"><i></i><i></i><i></i></div>
+              <div class="p-line short"></div>
+              <div class="stamp">施工专用章</div>
+            </div>
+            <button class="ocr-tag" data-e="左前门" data-c="1" style="left:8%;top:30%">左前门 1.0 ＋</button>
+            <button class="ocr-tag" data-e="前保险杠" data-c="1.5" style="left:40%;top:50%">前保险杠 1.5 ＋</button>
+          </div>
+          <div class="rec-float entry-float" id="entryFloat">
+            <button class="float-handle" id="entryHandle">＋ 添加部位 · 已选 <b id="entrySelCount">0</b> 项 · <b id="entrySelSum">0.0</b> 幅 <span class="toggle">收起 ⌄</span></button>
+            <div class="float-body">
+              <div class="entry-tabs" id="entryTabs">
+                <button class="entry-tab on" data-pane="ocr"><span class="ic">⌁</span> OCR 识别部位</button>
+                <button class="entry-tab" data-pane="manual"><span class="ic">☰</span> 手动选择部位</button>
+              </div>
+
+              <div class="entry-pane on" id="paneOcr">
+                <div class="warn-strip"><span>⚠</span><span>识别仅供辅助：三店实测召回 17–35%，另有幻觉与非喷漆项混入。请对照图片逐项确认，勿一键全选。</span></div>
+                <button class="ocr-run" id="ocrRun">⌁ 识别当前图片（重新识别）</button>
+                <div class="cand-title">候选 · 图上原文 → 系统部位 → 系数</div>
+                <div class="cand-row" data-e="左前门" data-c="1"><span>左前门 → 左前门</span><small>1.0 幅</small></div>
+                <div class="cand-row" data-e="前保险杠" data-c="1.5"><span>前杠 → 前保险杠（别名）</span><small>1.5 幅</small></div>
+                <div class="cand-row" data-e="右后门" data-c="1"><span>右后门 → 右后门</span><small>1.0 幅</small></div>
+                <p class="src-tip">没找到要的部位？切到「手动选择部位」，两条路进同一清单。</p>
+              </div>
+
+              <div class="entry-pane" id="paneManual">
+                <input class="search-box" id="partSearch" placeholder="搜索部位名 / 拼音，如 前杠、jigai" />
+                <div class="chip-title">本店常用 · 按近 30 天频次排序</div>
+                <div class="chip-grid" id="chipGrid">
+                  <button class="chip" data-e="前保险杠" data-c="1.5">前保险杠 1.5</button>
+                  <button class="chip" data-e="左前门" data-c="1">左前门 1.0</button>
+                  <button class="chip" data-e="右前门" data-c="1">右前门 1.0</button>
+                  <button class="chip" data-e="机盖" data-c="1.5">机盖 1.5</button>
+                  <button class="chip" data-e="后保险杠" data-c="1.5">后保险杠 1.5</button>
+                  <button class="chip" data-e="左后门" data-c="1">左后门 1.0</button>
+                  <button class="chip" data-e="右后叶" data-c="1">右后叶 1.0</button>
+                  <button class="chip" data-e="左前叶" data-c="1">左前叶 1.0</button>
+                </div>
+                <button class="chip-all">查看全部 45 项部位 →</button>
+                <p class="src-tip">手动添加的行不带「OCR 建议」角标，与识别结果合并到同一清单；常用部位快捷条来自后端 V3 §2.7 的 L3 频次先验。</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="phone-wrap" id="screen6">
+    <div class="phone-label">模糊部位 · 学习历史记录 <span class="badge good">关键场景</span></div>
+    <div class="phone">
+      <div class="statusbar"><span>9:41</span><span class="dots"><i></i><i></i><i></i> ▪</span></div>
+      <div class="navbar"><span>‹ 确认部位</span><span class="side">完成</span></div>
+      <div class="screen">
+        <div class="rec-stage">
+          <div class="rec-toolbar"><b>工单图片 1 / 1</b><span>· 图上写「左后杠」</span><span class="ok">第 3 行待确认</span></div>
+          <div class="rec-view">
+            <div class="paper">
+              <div class="p-title">喷 漆 维 修 工 单</div>
+              <div class="p-meta"><span>工单号 RO2026120501</span><span>2026-12-05</span></div>
+              <div class="p-line"></div><div class="p-line short"></div>
+              <div class="p-row"><i></i><i></i><i></i></div>
+              <div class="p-row"><i></i><i></i><i></i></div>
+              <div class="p-line short"></div>
+              <div class="stamp">施工专用章</div>
+            </div>
+            <div class="ocr-box" style="left:11%;top:46%">左后杠</div>
+          </div>
+          <div class="rec-float entry-float" id="ambigFloat">
+            <button class="float-handle" id="ambigHandle">⋯ 正在确认第 3 行 · <b id="ambigSel">未选择</b> <span class="toggle">收起 ⌄</span></button>
+            <div class="float-body">
+              <div class="parse-strip">
+                <div class="parse-raw">图上原文：<span>喷漆_后保险杠皮（左）_半喷</span></div>
+                <div class="parse-kv"><i>动作 喷漆</i><i>主体 后杠</i><i>方位 左（本店忽略）</i><i class="hl">程度 半喷</i></div>
+              </div>
+              <div class="cand-title">3 个候选 · 按本店历史频次排序，不按模型置信度</div>
+              <button class="ambig-card ambig-best" data-a="前后杠半喷"><span class="ambig-top"><span class="ambig-name">前后杠半喷</span><small>1.0 幅</small></span><span class="ambig-meta"><span class="learn-tag">历史映射</span>本店近 30 天 12 次这样选 · 已确认 8 次 · 来自 paint_work_order_item</span></button>
+              <button class="ambig-card" data-a="前后杠"><span class="ambig-top"><span class="ambig-name">前后杠</span><small>1.5 幅</small></span><span class="ambig-meta"><span class="learn-tag">别名命中</span>后杠 / 保险杠皮 → 前后杠；但图上写了「半喷」，系数不同</span></button>
+              <button class="ambig-card" data-a="后保险杠下段"><span class="ambig-top"><span class="ambig-name">后保险杠下段</span><small>0.5 幅</small></span><span class="ambig-meta"><span class="learn-tag">歧义</span>与 top1 分差 &lt; 0.1，交人工判断，不自动采纳</span></button>
+              <p class="src-tip">采用后自动回写「左后杠 → 前后杠半喷」到门店别名学习库（confirmCount +1，满 3 次升为正式别名），下次同写法直接置顶。半喷 / 里外 / 内侧 是不同系数，系统不会自动升档。</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<section class="compare">
+  <h2>四种方案对比（375×812 视口）</h2>
+  <table>
+    <thead><tr><th>方案</th><th>图片可读面积</th><th>每部位操作</th><th>改动量</th><th>适用与风险</th></tr></thead>
+    <tbody>
+      <tr><td>C 上下分屏</td><td>主图区约 283px 高，小字压到约 4.4px，不可读</td><td>看图 → 找行 → 翻 45 项下拉，3 步</td><td>中：新全屏层 + 锁 body 滚动</td><td>放大就侵占下栏，自相矛盾；降级为手动兜底开关</td></tr>
+      <tr><td>B 全屏图 + 无遮罩浮层</td><td>约 700px，可双指放大</td><td>看图 → 拉开抽屉 → 选，2 步</td><td>小：Vant van-floating-panel，overlay=false</td><td>抽屉按需占屏，图片永不被遮罩变暗</td></tr>
+      <tr><td>A 图上 OCR 标签点选</td><td>全屏，识别框直接可点</td><td>点一下 = 选中并录入，1 步</td><td>中：复用 llm-ocr / 候选匹配 / rawText</td><td>与后端 V3「辅助录入」一致；召回 17–35% + v5 幻觉 ≈33%，只能做加速器，必须人工兜底</td></tr>
+      <tr><td>D 逐项确认向导</td><td>全屏 + 高亮当前框</td><td>确认 / 换部位 / 跳过，1 步每行</td><td>小–中：基于 A 的候选队列</td><td>批量 10 行不错位；不适合临时改单</td></tr>
+      <tr class="best"><td>推荐 A + B + D</td><td>全屏</td><td>1 步为主，手动补漏</td><td>中</td><td>C 保留为顶部「对照模式」开关；按图片类型分流</td></tr>
+      <tr class="best"><td>+ 添加部位双入口</td><td>全屏不变</td><td>OCR 与手动并列切换，各自 1 步</td><td>小–中：浮层内分段控件</td><td>召回率不足时手动是主路径而非异常分支；两条路合并到同一清单</td></tr>
+      <tr class="best"><td>+ 历史映射学习</td><td>全屏不变</td><td>模糊写法直接给 top3 历史候选，1 步采用</td><td>中–大：需 L3 频次 + L5 学习表 + 校正接口</td><td>「左后杠 → 前后杠半喷」靠样本而非模型；每次人工改选都在喂养系统</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section class="evidence">
+  <h2>OCR 实测数据 → 为什么「手动选择」必须是并列入口，而不是藏在兜底里</h2>
+  <p class="sub">数据来自 <code>backend/docs/ocr-auto-select-part-xunrui-dec-plan-v3.md</code>（2026-09-08 三店各 10 单实跑）、<code>ocr-category-matching-plan-v4.md</code>（结构化解析实证）与最终版 <code>ocr-category-matching-plan-v5.md</code>（19 张真实工单 × 双模式实测，取代 v1~v4）；别名学习闭环见 <code>ocr-category-matching-plan.md</code> L3 / L5。</p>
+  <div class="ev-grid">
+    <div class="ev-card ok">
+      <h4>① 读文字：准</h4>
+      <div class="ev-num">高</div>
+      <p>v5 模式 A（强制原样照抄、禁止归一）：31 行 / 7 行 / 6 行的工单都完整输出，配件码、括号方位都读对。结论：模型做 OCR 很准。</p>
+    </div>
+    <div class="ev-card">
+      <h4>② 选部位：召回崩塌</h4>
+      <div class="ev-num">17–35%</div>
+      <p>FSXR 17.4%、HX 27.5%、ST 34.6%；精确率 61–75%。即使精确率做到 100%，人工仍要补 65–83% 的部位。V3 门限设为 P1 ≥60% / P2 ≥80%，尚未达成。</p>
+    </div>
+    <div class="ev-card">
+      <h4>③ 账面 90% 是假象</h4>
+      <div class="ev-num">幻觉 ≈33%</div>
+      <p>v5：HX 大单图上 31 行、输出 18 项，≥6 项图上根本没有且全部「匹配成功」；另有非喷漆项（更换/修复/机修）普遍混入、喷漆项全漏的样本。后果是<b>幅数虚高</b>。</p>
+    </div>
+    <div class="ev-card ok">
+      <h4>④ 根因与出路</h4>
+      <div class="ev-num">分工</div>
+      <p>让模型「理解/归一」会脑补。v5 定为 LLM 只输出原文，归一化 / 过滤 / 匹配收回后端确定性代码 + 别名词典 + 人工校正回写。</p>
+    </div>
+    <div class="ev-card">
+      <h4>⑤ 模糊部位 ≠ 识别问题</h4>
+      <div class="ev-num">11 个变体</div>
+      <p>「左后杠」→「前后杠半喷」不是认错字，是<b>动作 + 主体 + 方位 + 程度</b>的业务归一：系统部位表里带「半喷/里外/内侧/全喷」后缀的有 11 个，基础部位各有 2~3 个变体、系数不同。V3 实测 LLM 把「机盖」擅自升成「机盖里外」。</p>
+    </div>
+    <div class="ev-card ok">
+      <h4>⑥ 换模型能救吗</h4>
+      <div class="ev-num">只能救读字</div>
+      <p>2026 年通用 VLM（Qwen2.5-VL 72B / Gemini / GPT-5.6 等）文本提取已很强，DocVQA 达 96%；但基准测的是「读字与结构化」，手写、bbox 定位仍弱，且没有任何基准测「左后杠该记几幅」。业务归一得靠规则 + 历史样本。</p>
+    </div>
+  </div>
+  <div class="ev-rule">
+    <b>由此产生的六条界面约束：</b>① 双入口并列，默认不假装识别完整；② OCR 候选<b>禁止一键全选</b>，逐项确认并显示「图上原文 → 系统部位 → 系数」，人一眼能纠偏别名与粒度（如「机盖」被升级成「机盖里外」）；③ 手动侧给本店常用部位快捷条 + 45 项搜索，让它和 OCR 一样快；④ 两路产出的行进<b>同一清单</b>，OCR 行带「建议」来源角标，可混用、可逐条删改；⑤ 歧义时按<b>本店历史频次</b>排 top3 候选（不按模型置信度），并展示「上次这样选了什么 / 确认过几次」；⑥ 每次人工改选都<b>回写一条「原文 → 最终部位」样本</b>，命中满 3 次升为正式别名——手动选择同时是教学入口，越用越准。
+  </div>
+</section>
+
+<section class="spec">
+  <div class="spec-card">
+    <h3>色板（取自 var.less）</h3>
+    <div class="swatches">
+      <div class="sw"><i style="background:#2563eb"></i>主色</div>
+      <div class="sw"><i style="background:#52c41a"></i>成功</div>
+      <div class="sw"><i style="background:#faad14"></i>警告</div>
+      <div class="sw"><i style="background:#f5222d"></i>错误</div>
+      <div class="sw"><i style="background:#e6f4ff"></i>信息底</div>
+      <div class="sw"><i style="background:#f5f7fa"></i>页面底</div>
+    </div>
+  </div>
+  <div class="spec-card">
+    <h3>排版与形状</h3>
+    <div class="kv"><span>标题 / 部位名</span><b>15px / 13px · 600</b></div>
+    <div class="kv"><span>正文 / 辅助</span><b>13px / 11–12px</b></div>
+    <div class="kv"><span>圆角</span><b>卡片 10px · 控件 6px · 弹层 16px</b></div>
+    <div class="kv"><span>间距阶梯</span><b>4 / 8 / 12 / 16 px</b></div>
+    <div class="kv"><span>阴影</span><b>0 2px 12px rgba(0,0,0,.06)</b></div>
+  </div>
+  <div class="spec-card">
+    <h3>布局与状态</h3>
+    <div class="kv"><span>上栏图片区</span><b>45dvh（32% / 45% / 60% 可调）</b></div>
+    <div class="kv"><span>当前行</span><b>主色浅底 + 1px 边框 + 左侧 3px 竖条</b></div>
+    <div class="kv"><span>图 ↔ 行</span><b>sourceImageId 角标 + OCR 框高亮</b></div>
+    <div class="kv"><span>触控目标</span><b>≥ 44px</b></div>
+    <div class="kv"><span>暗色</span><b>html.dark 令牌自动映射</b></div>
+  </div>
+</section>
+<p class="note">说明：本文件为静态视觉稿，非业务代码，未改动项目任何源文件。图片内容为示意占位，实际接入时使用 thumbnailUrl（胶片条）与 resolveImageUrl（主图）。明暗切换、分屏比例、缩略图切换、部位行高亮、添加部位展开、OCR/手动双入口切换、常用部位筛选、歧义候选单选均可点击体验。第 5、6 屏的后端能力（L3 频次先验、L5 校正闭环、PaintOcrCategoryAlias 学习表、ocr-correction 接口）目前只存在于 <code>backend/docs</code> 方案文档中，尚未落地为可调用接口。</p>
+
+<script>
+(function () {
+  var root = document.documentElement;
+  var themeBtn = document.getElementById('themeBtn');
+  themeBtn.addEventListener('click', function () {
+    var dark = root.classList.toggle('dark');
+    themeBtn.textContent = dark ? '深色' : '浅色';
+    themeBtn.classList.toggle('on', !dark);
+  });
+
+  document.querySelectorAll('.ratio-btn').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      root.style.setProperty('--img-h', btn.dataset.h);
+      document.querySelectorAll('.ratio-btn').forEach(function (b) { b.classList.remove('on'); });
+      btn.classList.add('on');
+    });
+  });
+
+  document.querySelectorAll('[data-strip]').forEach(function (strip) {
+    var phone = strip.closest('.phone');
+    strip.querySelectorAll('.thumb').forEach(function (thumb, index) {
+      thumb.addEventListener('click', function () {
+        strip.querySelectorAll('.thumb').forEach(function (t) { t.classList.remove('on'); });
+        thumb.classList.add('on');
+        phone.querySelectorAll('[data-count]').forEach(function (el) {
+          el.textContent = '工单图片 ' + (index + 1) + ' / 5';
+        });
+      });
+    });
+  });
+
+  document.querySelectorAll('.item-card[data-row]').forEach(function (card) {
+    card.addEventListener('click', function () {
+      var pane = card.closest('.form-pane');
+      pane.querySelectorAll('.item-card[data-row]').forEach(function (c) { c.classList.remove('on'); });
+      card.classList.add('on');
+      var hint = pane.querySelector('[data-hint]');
+      if (hint) hint.textContent = '正在核对第 ' + card.dataset.row + ' 行 · 图 2/5';
+    });
+  });
+
+  var addBtn = document.getElementById('addBtn');
+  addBtn.addEventListener('click', function () {
+    var picker = document.getElementById('inlinePicker');
+    picker.classList.toggle('show');
+    addBtn.textContent = picker.classList.contains('show') ? '收起部位选择' : '＋ 添加部位（内联展开，不弹层）';
+    picker.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  });
+
+  var selected = {};
+  var recFloat = document.getElementById('recFloat');
+  var floatHandle = document.getElementById('floatHandle');
+  var ocrTags = document.querySelectorAll('.ocr-tag[data-n]');
+  var candRows = document.querySelectorAll('.cand-row[data-n]');
+  function renderRec() {
+    var names = Object.keys(selected);
+    var total = names.reduce(function (a, n) { return a + selected[n]; }, 0);
+    document.getElementById('selCount').textContent = names.length;
+    document.getElementById('selSum').textContent = total.toFixed(1);
+    ocrTags.forEach(function (t) {
+      var on = !!selected[t.dataset.n];
+      t.classList.toggle('on', on);
+      t.textContent = on ? t.dataset.n + ' 已加入' : t.dataset.n + ' ' + Number(t.dataset.c).toFixed(1) + ' ＋';
+    });
+    candRows.forEach(function (r) { r.classList.toggle('on', !!selected[r.dataset.n]); });
+  }
+  function toggleRec(n, c) {
+    if (!n) return;
+    if (selected[n]) delete selected[n]; else selected[n] = c;
+    renderRec();
+  }
+  ocrTags.forEach(function (t) { t.addEventListener('click', function () { toggleRec(t.dataset.n, Number(t.dataset.c)); }); });
+  candRows.forEach(function (r) { r.addEventListener('click', function () { toggleRec(r.dataset.n, Number(r.dataset.c)); }); });
+  floatHandle.addEventListener('click', function () {
+    var open = recFloat.classList.toggle('open');
+    floatHandle.querySelector('.toggle').textContent = open ? '收起 ⌄' : '展开 ⌃';
+  });
+  renderRec();
+
+  /* 第 5 屏：添加部位 —— OCR / 手动双入口，两条路写入同一清单 */
+  var entrySel = {};
+  var entryItems = document.querySelectorAll('[data-e]');
+  var entryFloat = document.getElementById('entryFloat');
+  var entryHandle = document.getElementById('entryHandle');
+
+  function renderEntry() {
+    var names = Object.keys(entrySel);
+    var total = names.reduce(function (a, n) { return a + entrySel[n]; }, 0);
+    document.getElementById('entrySelCount').textContent = names.length;
+    document.getElementById('entrySelSum').textContent = total.toFixed(1);
+    document.getElementById('entryOk').textContent = '已选 ' + names.length + ' 项';
+    entryItems.forEach(function (el) {
+      var on = !!entrySel[el.dataset.e];
+      el.classList.toggle('on', on);
+      if (el.classList.contains('ocr-tag')) {
+        el.textContent = on ? el.dataset.e + ' 已加入' : el.dataset.e + ' ' + Number(el.dataset.c).toFixed(1) + ' ＋';
+      }
+    });
+  }
+  function toggleEntry(n, c) {
+    if (!n) return;
+    if (entrySel[n]) delete entrySel[n]; else entrySel[n] = c;
+    renderEntry();
+  }
+  entryItems.forEach(function (el) {
+    el.addEventListener('click', function () { toggleEntry(el.dataset.e, Number(el.dataset.c)); });
+  });
+
+  document.querySelectorAll('.entry-tab').forEach(function (tab) {
+    tab.addEventListener('click', function () {
+      document.querySelectorAll('.entry-tab').forEach(function (t) { t.classList.remove('on'); });
+      tab.classList.add('on');
+      document.getElementById('paneOcr').classList.toggle('on', tab.dataset.pane === 'ocr');
+      document.getElementById('paneManual').classList.toggle('on', tab.dataset.pane === 'manual');
+    });
+  });
+
+  var ocrRun = document.getElementById('ocrRun');
+  ocrRun.addEventListener('click', function () {
+    ocrRun.textContent = '识别中…';
+    setTimeout(function () { ocrRun.textContent = '⌁ 已输出 3 条候选 · 请逐项确认'; }, 600);
+  });
+
+  var partSearch = document.getElementById('partSearch');
+  partSearch.addEventListener('input', function () {
+    var q = partSearch.value.trim();
+    document.querySelectorAll('#chipGrid .chip').forEach(function (chip) {
+      chip.style.display = !q || chip.dataset.e.indexOf(q) >= 0 ? '' : 'none';
+    });
+  });
+
+  entryHandle.addEventListener('click', function () {
+    var collapsed = entryFloat.classList.toggle('collapsed');
+    entryHandle.querySelector('.toggle').textContent = collapsed ? '展开 ⌃' : '收起 ⌄';
+  });
+
+  renderEntry();
+
+  /* 第 6 屏：模糊部位 —— 按本店历史频次排的候选，单选 + 采用即回写 */
+  var ambigCards = document.querySelectorAll('.ambig-card');
+  var ambigFloat = document.getElementById('ambigFloat');
+  var ambigHandle = document.getElementById('ambigHandle');
+  var ambigSel = document.getElementById('ambigSel');
+  ambigCards.forEach(function (card) {
+    card.addEventListener('click', function () {
+      var already = card.classList.contains('on');
+      ambigCards.forEach(function (c) { c.classList.remove('on'); });
+      if (!already) card.classList.add('on');
+      ambigSel.textContent = already ? '未选择' : '已选 ' + card.dataset.a;
+    });
+  });
+  ambigHandle.addEventListener('click', function () {
+    var collapsed = ambigFloat.classList.toggle('collapsed');
+    ambigHandle.querySelector('.toggle').textContent = collapsed ? '展开 ⌃' : '收起 ⌄';
+  });
+})();
+</script>
+</body>
+</html>

@@ -172,11 +172,32 @@ export function ocrRecognizeImage(file: File, shopId?: string, ocrMode: OcrMode 
       quantity: number
       newPartQuantity: number
       matched: boolean
+      matchSource?: string
+      replacement?: boolean
+      newPartAddition?: number
+      suggestions?: {
+        categoryId: string
+        name: string
+        score: number
+        reason: string
+      }[]
     }[]
   }>('/paint/work-order/ocr', formData, {
     headers: { 'Content-Type': 'multipart/form-data' },
     timeout: 120000,
   })
+}
+
+/** L3：门店历史部位频次，用于常用部位排序与歧义候选排序 */
+export function getCategoryFrequency(shopId: string) {
+  return request.get<Record<string, number>>('/paint/work-order/category-frequency', {
+    params: { shopId },
+  })
+}
+
+/** L5：人工把图上原文改判为正确部位，写入学习表供下次识别优先命中 */
+export function submitOcrCorrection(data: { shopId: string, rawText: string, categoryId: string }) {
+  return request.post('/paint/work-order/ocr-correction', data)
 }
 
 export function uploadWorkOrderImage(orderId: string, file: File, imageType: string = 'BEFORE', thumbnail?: File) {
@@ -208,8 +229,10 @@ export function getShopCategoriesWithStandard(shopId: string) {
 
 export function getSpecialPaintList(activeOnly = true, templateId?: string) {
   const params: Record<string, string> = {}
-  if (activeOnly) params.activeOnly = 'true'
-  if (templateId) params.templateId = templateId
+  if (activeOnly)
+    params.activeOnly = 'true'
+  if (templateId)
+    params.templateId = templateId
   return request.get<PaintSpecialPaint[]>('/paint/standard-template/special-paints', {
     params,
   })
@@ -438,4 +461,39 @@ export function fetchWorkOrderLogPage(params: { shopId?: string, action?: string
 /** 某工单的操作流水 */
 export function fetchWorkOrderLogs(orderId: string) {
   return request.get<WorkOrderLogRow[]>(`/paint/work-order-log/by-order/${orderId}`)
+}
+
+// ==================== OCR 部位映射（门店专属称呼 → 系统部位） ====================
+
+export interface OcrAliasRow {
+  id: string
+  shopId: string
+  shopName: string
+  rawText: string
+  categoryId: string
+  categoryName: string
+  hitCount: number
+  confirmCount: number
+  status: string
+  updatedAt: string
+}
+
+/** 门店映射分页（超管全店，门店用户限本店） */
+export function fetchOcrAliasPage(params: { shopId?: string, keyword?: string, current?: number, size?: number }) {
+  return request.get<{ records: OcrAliasRow[], total: number, current: number, size: number }>('/paint/ocr-alias/page', { params })
+}
+
+/** 新增/覆盖门店映射（超管或本店管理员） */
+export function upsertOcrAlias(data: { shopId: string, rawText: string, categoryId: string }) {
+  return request.post<OcrAliasRow>('/paint/ocr-alias', data)
+}
+
+/** 更新映射 */
+export function updateOcrAlias(id: string, data: { rawText?: string, categoryId?: string }) {
+  return request.put<OcrAliasRow>(`/paint/ocr-alias/${id}`, data)
+}
+
+/** 删除映射 */
+export function deleteOcrAlias(id: string) {
+  return request.delete(`/paint/ocr-alias/${id}`)
 }

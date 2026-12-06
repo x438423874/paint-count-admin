@@ -13,6 +13,7 @@ import { PaintStandardTemplateService } from './service/paint-standard-template.
 import { PaintCategoryService } from './service/paint-category.service';
 import { PaintSpecialPaintService } from './service/paint-special-paint.service';
 import { OcrService } from './service/ocr.service';
+import { PaintOcrLearningService } from './service/paint-ocr-learning.service';
 import { LlmOcrService } from './service/llm-ocr.service';
 import { WorkOrderExcelService } from './service/work-order-excel.service';
 import { WorkOrderLogService } from './service/work-order-log.service';
@@ -36,6 +37,7 @@ import { UserShopController } from './user-shop/rest/user-shop.controller';
 import { PendingImageController } from './pending-image/rest/pending-image.controller';
 import { UploadsController } from './upload-access/rest/uploads.controller';
 import { WorkOrderLogController } from './work-order-log/rest/work-order-log.controller';
+import { OcrAliasController } from './ocr-alias/rest/ocr-alias.controller';
 
 @Module({
   imports: [PrismaModule],
@@ -52,6 +54,7 @@ import { WorkOrderLogController } from './work-order-log/rest/work-order-log.con
     PendingImageController,
     UploadsController,
     WorkOrderLogController,
+    OcrAliasController,
   ],
   providers: [
     PaintImageService,
@@ -70,6 +73,7 @@ import { WorkOrderLogController } from './work-order-log/rest/work-order-log.con
     PaintCategoryService,
     PaintSpecialPaintService,
     OcrService,
+    PaintOcrLearningService,
     LlmOcrService,
     WorkOrderExcelService,
     WorkOrderNoRuleService,
@@ -93,6 +97,7 @@ import { WorkOrderLogController } from './work-order-log/rest/work-order-log.con
     PaintCategoryService,
     PaintSpecialPaintService,
     OcrService,
+    PaintOcrLearningService,
     LlmOcrService,
     WorkOrderExcelService,
     WorkOrderNoRuleService,

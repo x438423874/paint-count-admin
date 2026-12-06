@@ -459,6 +459,23 @@ model PaintWorkOrderItem {
   @@map("paint_work_order_item")
 }
 
+/// OCR 部位别名学习表：人工把图上原文改判为正确部位后回写，下次识别优先命中
+model PaintOcrCategoryAlias {
+  id           String   @id @default(cuid())
+  shopId       String   @map("shop_id") @db.VarChar(30)
+  rawText      String   @map("raw_text") @db.VarChar(100)
+  categoryId   String   @map("category_id") @db.VarChar(30)
+  hitCount     Int      @default(1) @map("hit_count")
+  confirmCount Int      @default(0) @map("confirm_count")
+  status       String   @default("CONFIRMED") @db.VarChar(20)
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  @@unique([shopId, rawText])
+  @@index([shopId, status])
+  @@map("paint_ocr_category_alias")
+}
+
 // 工单图片
 model PaintWorkOrderImage {
   id           String         @id @default(cuid())

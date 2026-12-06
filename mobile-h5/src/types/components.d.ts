@@ -11,6 +11,7 @@ export {}
 /* prettier-ignore */
 declare module 'vue' {
   export interface GlobalComponents {
+    AddPartPicker: typeof import('./../components/AddPartPicker.vue')['default']
     AppEmpty: typeof import('./../components/AppEmpty.vue')['default']
     AppLoading: typeof import('./../components/AppLoading.vue')['default']
     CategoryMultiPicker: typeof import('./../components/CategoryMultiPicker.vue')['default']

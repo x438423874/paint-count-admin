@@ -30,6 +30,7 @@ export const views: Record<LastLevelRouteKey, RouteComponent | (() => Promise<Ro
   manage_user: () => import("@/views/manage/user/index.vue"),
   paint_adjustment: () => import("@/views/paint/adjustment/index.vue"),
   paint_category: () => import("@/views/paint/category/index.vue"),
+  "paint_ocr-alias": () => import("@/views/paint/ocr-alias/index.vue"),
   "paint_pending-image": () => import("@/views/paint/pending-image/index.vue"),
   "paint_scheduled-task": () => import("@/views/paint/scheduled-task/index.vue"),
   paint_seal: () => import("@/views/paint/seal/index.vue"),

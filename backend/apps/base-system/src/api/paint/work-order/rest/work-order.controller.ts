@@ -10,6 +10,7 @@ import { AuthenticatedRequest } from '@lib/infra/guard/auth-request.type';
 import { ApiRes } from '@lib/infra/rest/res.response';
 
 import { OcrService } from '../../service/ocr.service';
+import { PaintOcrLearningService } from '../../service/paint-ocr-learning.service';
 import { UserShopService } from '../../service/user-shop.service';
 import { maskCustomerName, maskPhone } from '../../service/customer-masking.util';
 import { WorkOrderAuditService } from '../../service/work-order-audit.service';
@@ -34,6 +35,7 @@ export class WorkOrderController {
     private readonly mergeService: WorkOrderMergeService,
     private readonly settlementService: WorkOrderSettlementService,
     private readonly ocrService: OcrService,
+    private readonly ocrLearningService: PaintOcrLearningService,
     private readonly excelService: WorkOrderExcelService,
     private readonly noRuleService: WorkOrderNoRuleService,
     private readonly reconcileService: WorkOrderReconcileService,
@@ -951,6 +953,29 @@ export class WorkOrderController {
     if (!Array.isArray(body.rules)) throw new BadRequestException('rules 必须是数组');
     await this.userShopService.assertShopOnDuty(req.user.uid, body.shopId);
     await this.noRuleService.saveRules(body.shopId, body.rules);
+    return ApiRes.ok();
+  }
+
+  @Get('category-frequency')
+  @ApiOperation({ summary: '获取门店部位历史频次（L3 常用部位排序与歧义消解）' })
+  async categoryFrequency(@Query('shopId') shopId: string, @Request() req: AuthenticatedRequest) {
+    if (!shopId) throw new BadRequestException('请指定门店');
+    await this.userShopService.assertShopAccess(req.user.uid, shopId);
+    return ApiRes.success(await this.ocrLearningService.getFrequencies(shopId));
+  }
+
+  @Post('ocr-correction')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: '记录 OCR 部位人工改判（图上原文 → 系统部位，学习闭环）' })
+  async ocrCorrection(
+    @Body() body: { shopId: string; rawText: string; categoryId: string },
+    @Request() req: AuthenticatedRequest,
+  ) {
+    if (!body?.shopId || !body?.rawText || !body?.categoryId) {
+      throw new BadRequestException('参数不完整');
+    }
+    await this.userShopService.assertShopOnDuty(req.user.uid, body.shopId);
+    await this.ocrLearningService.recordCorrection(body.shopId, body.rawText, body.categoryId);
     return ApiRes.ok();
   }
 

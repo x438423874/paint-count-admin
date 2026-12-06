@@ -52,6 +52,13 @@ declare module 'vue-router/auto-routes' {
       Record<never, never>,
       | never
     >,
+    'OcrAlias': RouteRecordInfo<
+      'OcrAlias',
+      '/ocr-alias',
+      Record<never, never>,
+      Record<never, never>,
+      | never
+    >,
     'PendingImage': RouteRecordInfo<
       'PendingImage',
       '/pending-image',
@@ -154,6 +161,14 @@ declare module 'vue-router/auto-routes' {
     'src/pages/login/index.vue': {
       routes:
         | 'Login'
+      views:
+        | never
+      pathParamNames:
+        | never
+    }
+    'src/pages/ocr-alias/index.vue': {
+      routes:
+        | 'OcrAlias'
       views:
         | never
       pathParamNames:

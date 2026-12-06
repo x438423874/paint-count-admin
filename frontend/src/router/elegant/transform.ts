@@ -181,6 +181,7 @@ const routeMap: RouteMap = {
   "paint": "/paint",
   "paint_adjustment": "/paint/adjustment",
   "paint_category": "/paint/category",
+  "paint_ocr-alias": "/paint/ocr-alias",
   "paint_pending-image": "/paint/pending-image",
   "paint_scheduled-task": "/paint/scheduled-task",
   "paint_seal": "/paint/seal",
