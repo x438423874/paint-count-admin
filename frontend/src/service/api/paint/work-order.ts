@@ -364,3 +364,21 @@ export function getExcelTemplateConfig(shopId: string) {
     params: { shopId }
   });
 }
+
+/** 门店部位历史频次（categoryId -> 出现次数），用于部位下拉按使用量排序 */
+export function fetchCategoryFrequency(shopId: string) {
+  return request<Record<string, number>>({
+    url: '/paint/work-order/category-frequency',
+    method: 'get',
+    params: { shopId }
+  });
+}
+
+/** 人工把「图上原文」改判为某系统部位：写入本店学习表，下次 OCR 自动命中 */
+export function submitOcrCorrection(data: { shopId: string; rawText: string; categoryId: string }) {
+  return request<null>({
+    url: '/paint/work-order/ocr-correction',
+    method: 'post',
+    data
+  });
+}

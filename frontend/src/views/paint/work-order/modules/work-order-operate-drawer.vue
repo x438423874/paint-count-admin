@@ -17,11 +17,13 @@ import {
 } from 'naive-ui';
 import {
   createWorkOrder,
+  fetchCategoryFrequency,
   fetchOrderNoRules,
   fetchShopCategoriesWithStandard,
   fetchSpecialPaintList,
   fetchVehicleByPlate,
   removeWorkOrderImage,
+  submitOcrCorrection,
   updateWorkOrder,
   uploadWorkOrderImage
 } from '@/service/api';
@@ -75,6 +77,19 @@ const ocrOrderNoCandidates = ref<string[]>([]);
 const ocrOrderNoOriginal = ref('');
 const ocrOrderNoCorrectionMsg = ref('');
 const ocrVinCorrectionMsg = ref('');
+
+// OCR 部位候选（识别结果 → 逐条确认系统部位 → 加入项目表格，与 H5 工作台同规则）
+interface OcrItemCandidate {
+  rawText: string;
+  categoryId: string;
+  quantity: number;
+  newPartQuantity: number;
+  matched: boolean;
+  status: 'pending' | 'added';
+}
+const ocrItems = ref<OcrItemCandidate[]>([]);
+/** 门店部位历史频次：categoryId -> 出现次数（部位下拉按使用量排序） */
+const frequencies = ref<Record<string, number>>({});
 
 // 车辆主数据自动填充
 const vehicleLookingUp = ref(false);
@@ -200,6 +215,58 @@ const orderNoValidation = computed(() => {
   };
 });
 
+/** 把正则 pattern 解析为逐位标记：字面量位 / 字符类位 */
+function parsePatternTokens(pattern: string): Array<{ literal?: string; cls?: string }> {
+  const tokens: Array<{ literal?: string; cls?: string }> = [];
+  let i = 0;
+  while (i < pattern.length) {
+    if (pattern[i] === '[') {
+      const end = pattern.indexOf(']', i);
+      if (end < 0) return tokens;
+      tokens.push({ cls: pattern.slice(i, end + 1) });
+      i = end + 1;
+    } else if (pattern[i] === '\\') {
+      tokens.push({ literal: pattern[i + 1] });
+      i += 2;
+    } else {
+      tokens.push({ literal: pattern[i] });
+      i += 1;
+    }
+  }
+  return tokens;
+}
+
+/** 长字面前缀吸附：识别串与规则模板逐位对齐（长度一致）， 字面位不一致的（O 被读成 0、Z 被读成 2 等）直接吸附为规则字符，至多容忍 3 位。 比组合替换可靠：O→0 这类单点误读必中。 */
+function snapOrderNoToRules(orderNo: string, rules: OrderNoRule[]): string[] {
+  const upper = orderNo.trim().toUpperCase();
+  const results = new Set<string>();
+  for (const rule of rules) {
+    const tokens = parsePatternTokens(rule.pattern);
+    if (tokens.length !== upper.length) continue;
+    let mismatch = 0;
+    let broken = false;
+    const chars = upper.split('');
+    for (let i = 0; i < tokens.length; i++) {
+      const t = tokens[i];
+      if (t.literal !== undefined) {
+        if (chars[i] !== t.literal) {
+          chars[i] = t.literal;
+          mismatch++;
+        }
+      } else if (t.cls && !new RegExp(`^${t.cls}$`).test(chars[i])) {
+        broken = true;
+        break;
+      }
+    }
+    if (broken || mismatch === 0 || mismatch > 3) continue;
+    const candidate = chars.join('');
+    if (rules.some(r => new RegExp(`^${r.pattern}$`).test(candidate))) {
+      results.add(candidate);
+    }
+  }
+  return Array.from(results);
+}
+
 function generateOrderNoCandidates(orderNo: string, rules: OrderNoRule[]): string[] {
   const substitutions: Record<string, string[]> = {
     '0': ['O'],
@@ -226,8 +293,11 @@ function generateOrderNoCandidates(orderNo: string, rules: OrderNoRule[]): strin
   for (let i = 0; i < orderNo.length; i++) {
     if (substitutions[orderNo[i]]?.length) positions.push(i);
   }
-  const limited = positions.slice(0, 5);
-  if (limited.length === 0) return [];
+  const limited = positions.slice(0, 8);
+  if (limited.length === 0) {
+    // 无易混淆字符差异时，仍尝试长前缀吸附（覆盖非易混淆表的误读）
+    return snapOrderNoToRules(orderNo, rules).slice(0, 5);
+  }
   const results = new Set<string>();
   const total = 1 << limited.length;
   for (let mask = 1; mask < total; mask++) {
@@ -243,6 +313,9 @@ function generateOrderNoCandidates(orderNo: string, rules: OrderNoRule[]): strin
       results.add(candidate);
     }
   }
+  // 长字面前缀吸附优先（O→0 这类单点误读必中）
+  const snapped = snapOrderNoToRules(orderNo, rules);
+  snapped.forEach(s => results.add(s));
   return Array.from(results).slice(0, 5);
 }
 
@@ -341,6 +414,7 @@ async function onShopChange(shopId: string, isInit = false) {
   if (!isInit) {
     categories.value = [];
     model.items = [];
+    frequencies.value = {};
   }
   if (!shopId) {
     shopHasTemplate.value = true;
@@ -364,6 +438,12 @@ async function onShopChange(shopId: string, isInit = false) {
       paintCount: Number(s.coefficient) || 0,
       newPartAddition: Number(s.newPartAddition) || 0
     }));
+    // 部位下拉按本店使用频次排序（失败静默，退回模板顺序）
+    fetchCategoryFrequency(shopId)
+      .then(({ data: freq }) => {
+        frequencies.value = freq || {};
+      })
+      .catch(() => {});
     // eslint-disable-next-line no-console
 
     // 编辑初始化时：若 categoryId 找不到对应系统部位，但保存了名字，则按名字自动匹配
@@ -405,12 +485,19 @@ function addItem(count = 1) {
 }
 
 function getAvailableCategories(currentCategoryId?: string) {
-  const selectedIds = new Set(
-    model.items.filter(i => i.categoryId && i.categoryId !== currentCategoryId).map(i => i.categoryId)
-  );
-  return categories.value
-    .filter(c => !selectedIds.has(c.id))
-    .map(c => ({ label: `${c.name} (${(Number(c.paintCount) || 0).toFixed(1)}幅)`, value: c.id }));
+  // 已选部位不再隐藏：同一系统部位可被多条原文共用（数量在行内合并），仅标注「已选」
+  const usedIds = new Set(model.items.filter(i => i.categoryId).map(i => i.categoryId));
+  const hasFrequency = Object.keys(frequencies.value).length > 0;
+  const list = categories.value.map(c => {
+    const freq = frequencies.value[c.id] || 0;
+    const used = usedIds.has(c.id) && c.id !== currentCategoryId;
+    return {
+      label: `${c.name} (${(Number(c.paintCount) || 0).toFixed(1)}幅${freq ? `，常用${freq}次` : ''}${used ? '，已选' : ''})`,
+      value: c.id
+    };
+  });
+  if (!hasFrequency) return list;
+  return [...list].sort((a, b) => (frequencies.value[b.value] || 0) - (frequencies.value[a.value] || 0));
 }
 
 const canAddItem = computed(() => {
@@ -419,6 +506,60 @@ const canAddItem = computed(() => {
 
 function removeItem(index: number) {
   model.items.splice(index, 1);
+}
+
+// ==================== OCR 部位候选操作 ====================
+
+/** 把候选加入项目表格：同系统部位已存在时数量合并（与 H5 一致），并写入本店学习表 */
+function addCandidateToItems(index: number) {
+  const c = ocrItems.value[index];
+  if (!c) return;
+  if (!c.categoryId) {
+    window.$message?.warning('请先为该条选择系统部位');
+    return;
+  }
+  const existing = model.items.find(i => i.categoryId === c.categoryId);
+  if (existing) {
+    existing.quantity = Math.min(99, existing.quantity + c.quantity);
+    existing.newPartQuantity = Math.max(existing.newPartQuantity || 0, c.newPartQuantity);
+    window.$message?.success(`已并入「${getCategoryName(c.categoryId)}」（数量 ${existing.quantity}）`);
+  } else {
+    model.items.push({
+      categoryId: c.categoryId,
+      categoryName: getCategoryName(c.categoryId),
+      quantity: c.quantity,
+      newPartQuantity: c.newPartQuantity,
+      specialPaintId: '',
+      overridePaintCount: undefined
+    });
+    window.$message?.success(`已加入「${getCategoryName(c.categoryId)}」`);
+  }
+  c.status = 'added';
+  // 学习闭环：人工为该原文选定参考部位，本店下次 OCR 自动命中
+  if (model.shopId && c.rawText) {
+    submitOcrCorrection({ shopId: model.shopId, rawText: c.rawText, categoryId: c.categoryId })
+      .then(() => {
+        window.$message?.success(`本店已记住「${c.rawText}」，下次自动按此匹配`);
+      })
+      .catch(() => {});
+  }
+}
+
+/** 全部候选加入（未选部位的跳过） */
+function addAllCandidates() {
+  for (let i = 0; i < ocrItems.value.length; i++) {
+    const c = ocrItems.value[i];
+    if (c.status === 'added') continue;
+    if (c.categoryId) addCandidateToItems(i);
+  }
+}
+
+function removeCandidate(index: number) {
+  ocrItems.value.splice(index, 1);
+}
+
+function clearCandidates() {
+  ocrItems.value = [];
 }
 
 const itemColumns = computed(() => {
@@ -436,8 +577,9 @@ const itemColumns = computed(() => {
         return h(NSelect, {
           value: item.categoryId,
           options: getAvailableCategories(item.categoryId),
-          placeholder: '选择项目',
+          placeholder: '选择项目（可搜索）',
           loading: loadingCategories.value,
+          filterable: true,
           size: 'small',
           onUpdateValue: (val: string) => {
             item.categoryId = val;
@@ -701,6 +843,8 @@ function ocrQuickRecognize() {
     window.$message?.warning('请先上传工单图片');
     return;
   }
+  // 同步智能推荐模式：编辑态基础字段已填时自动只识别部位（识别结果含部位候选）
+  ocrMode.value = smartOcrMode.value;
   ocrImageIndex.value = 0;
   ocrAutoRecognize.value = true;
   showOcrModal.value = true;
@@ -738,6 +882,22 @@ function applyOcrResult(result: Record<string, any>) {
     }, 5000);
   } else {
     window.$message?.warning('未识别到有效信息或所有字段已填写');
+  }
+
+  // OCR 部位候选：识别到喷漆部位时列出，逐条确认系统部位后加入表格
+  const rawItems = Array.isArray(result.items) ? result.items : [];
+  ocrItems.value = rawItems
+    .map(it => ({
+      rawText: (it.rawText || it.matchedName || '').trim(),
+      categoryId: it.categoryId || '',
+      quantity: Number.isInteger(Number(it.quantity)) && Number(it.quantity) >= 1 ? Number(it.quantity) : 1,
+      newPartQuantity: Math.max(0, Math.round(Number(it.newPartQuantity)) || 0),
+      matched: Boolean(it.categoryId),
+      status: 'pending' as const
+    }))
+    .filter(c => c.rawText);
+  if (ocrItems.value.length > 0) {
+    window.$message?.success(`识别到 ${ocrItems.value.length} 条部位候选，请确认后加入`);
   }
 
   // OCR 填充完成后，若车牌号有效，触发车辆主数据查询
@@ -1162,6 +1322,43 @@ watch(
             </NTag>
           </NDivider>
 
+          <!-- OCR 部位候选：逐条确认系统部位后加入表格 -->
+          <NCard v-if="ocrItems.length > 0" size="small" class="mb-12px" :bordered="true">
+            <NSpace align="center" justify="space-between" class="mb-8px">
+              <NText strong>OCR 识别到 {{ ocrItems.length }} 条部位候选，请逐条确认后加入</NText>
+              <NSpace :size="8">
+                <NButton size="small" type="primary" @click="addAllCandidates">全部加入</NButton>
+                <NButton size="small" @click="clearCandidates">清空</NButton>
+              </NSpace>
+            </NSpace>
+            <div v-for="(c, idx) in ocrItems" :key="idx" class="ocr-candidate-row">
+              <span class="ocr-candidate-raw" :title="c.rawText">{{ c.rawText }}</span>
+              <NSelect
+                v-model:value="c.categoryId"
+                :options="getAvailableCategories(c.categoryId)"
+                placeholder="选择系统部位"
+                filterable
+                size="small"
+                style="width: 240px"
+              />
+              <NInputNumber v-model:value="c.quantity" size="small" min="1" max="99" style="width: 90px" />
+              <NTag v-if="c.status === 'added'" type="success" size="small">已加入</NTag>
+              <NTag v-else-if="c.matched" type="info" size="small">已匹配</NTag>
+              <NTag v-else type="warning" size="small">待确认部位</NTag>
+              <NSpace :size="4">
+                <NButton
+                  size="small"
+                  type="primary"
+                  :disabled="!c.categoryId || c.status === 'added'"
+                  @click="addCandidateToItems(idx)"
+                >
+                  加入
+                </NButton>
+                <NButton size="small" quaternary type="error" @click="removeCandidate(idx)">移除</NButton>
+              </NSpace>
+            </div>
+          </NCard>
+
           <div class="mb-8px">
             <NSpace :size="8">
               <NButton type="primary" dashed size="small" :disabled="!model.shopId" @click="addItem(1)">
@@ -1424,5 +1621,26 @@ watch(
 .ocr-filled-fade-leave-to {
   opacity: 0;
   transform: translateY(-8px);
+}
+.ocr-candidate-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--n-border-color, #efeff5);
+}
+
+.ocr-candidate-row:last-child {
+  border-bottom: none;
+}
+
+.ocr-candidate-raw {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  font-size: 12px;
 }
 </style>
