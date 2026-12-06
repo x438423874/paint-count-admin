@@ -25,6 +25,8 @@ export interface LlmOcrResult {
   paintLines: string[];
   /** 维修项目区域其他行原文（用于「更换XX」跨行关联新件/内侧） */
   repairLines: string[];
+  /** 页面表头标题原文（用于工单样式匹配） */
+  sheetTitle: string;
   items: LlmOcrItem[];
 }
 
@@ -185,11 +187,11 @@ export class LlmOcrService {
 
     if (wantBasic && wantItems) {
       // 全部识别
-      prompt = `识别工单图片,返回JSON:\n{"plateNumber":"","orderNo":"","customerName":"","phone":"","carModel":"","carSeries":"","vin":"","brand":"","date":"","paintLines":["喷漆行的原文"],"repairLines":["维修项目区域其他行的原文"]}\n规则:只返回JSON|未识别字段返空串、数组返[]|勿编造|日期YYYY-MM-DD|车牌含省份简称(旧车牌可能仅6位字母数字)|carModel为车型(如宋PLUS DM-i/凯美瑞),carSeries为车系或具体型号|paintLines=喷漆清单每一行的原文,一行一条,原样保留(含"喷漆:"前缀、逗号、括号(内外)、手写数字等),换行断开的部位名先拼回完整行,不要拆分部位、不要翻译,喷漆清单以外的行不要放进来|repairLines=维修项目区域除喷漆行以外的其他行原文(如"更换前杠"/"拆装_后保险杠皮"/"修复左后叶"),同样一行一条原样保留|维修项目区域没有任何喷漆行时paintLines返回[]`;
+      prompt = `识别工单图片,返回JSON:\n{"sheetTitle":"","plateNumber":"","orderNo":"","customerName":"","phone":"","carModel":"","carSeries":"","vin":"","brand":"","date":"","paintLines":["喷漆行的原文"],"repairLines":["维修项目区域其他行的原文"]}\n规则:只返回JSON|未识别字段返空串、数组返[]|勿编造|日期YYYY-MM-DD|车牌含省份简称(旧车牌可能仅6位字母数字)|carModel为车型(如宋PLUS DM-i/凯美瑞),carSeries为车系或具体型号|sheetTitle=页面顶部表头标题原文(公司名+单据名,如"佛山市迅锐汽车销售服务有限公司维修工单"/"派工单"),无表头时返回空串|paintLines=喷漆清单每一行的原文,一行一条,原样保留(含"喷漆:"前缀、逗号、括号(内外)、手写数字等),换行断开的部位名先拼回完整行,不要拆分部位、不要翻译,喷漆清单以外的行不要放进来|repairLines=维修项目区域除喷漆行以外的其他行原文(如"更换前杠"/"拆装_后保险杠皮"/"修复左后叶"),同样一行一条原样保留|维修项目区域没有任何喷漆行时paintLines返回[]`;
       maxTokens = 800;
     } else if (wantBasic) {
       // 仅基础资料
-      prompt = `识别工单图片,返回JSON:\n{"plateNumber":"","orderNo":"","customerName":"","phone":"","carModel":"","carSeries":"","vin":"","brand":"","date":""}\n规则:只返回JSON|未识别字段返空串|日期YYYY-MM-DD|车牌含省份简称(旧车牌可能仅6位字母数字)|勿编造|carModel为车型(如宋PLUS DM-i/凯美瑞),carSeries为车系或具体型号(如宋/2024款荣耀版)`;
+      prompt = `识别工单图片,返回JSON:\n{"sheetTitle":"","plateNumber":"","orderNo":"","customerName":"","phone":"","carModel":"","carSeries":"","vin":"","brand":"","date":""}\n规则:只返回JSON|未识别字段返空串|勿编造|日期YYYY-MM-DD|车牌含省份简称(旧车牌可能仅6位字母数字)|carModel为车型(如宋PLUS DM-i/凯美瑞),carSeries为车系或具体型号|sheetTitle=页面顶部表头标题原文(公司名+单据名),无表头时返回空串`;
       maxTokens = 500;
     } else {
       // 仅部位：抄写喷漆清单与维修项目其他行
@@ -292,6 +294,7 @@ export class LlmOcrService {
         rawText: '',  // 不再保存模型原始输出，节省输出 token
         paintLines,
         repairLines,
+        sheetTitle: wantBasic ? String(parsed.sheetTitle || '').trim() : '',
         items,
       };
     } catch (e) {

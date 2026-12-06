@@ -476,6 +476,25 @@ model PaintOcrCategoryAlias {
   @@map("paint_ocr_category_alias")
 }
 
+/// 工单样式规则：识别特征（表头关键词/工单号前缀）→ 字段映射（车型/品牌来源），按店可多条
+model PaintOcrStyleRule {
+  id             String   @id @default(cuid())
+  shopId         String   @map("shop_id") @db.VarChar(30)
+  titleKeyword   String   @map("title_keyword") @db.VarChar(100)
+  orderNoPrefix  String   @default("") @map("order_no_prefix") @db.VarChar(20)
+  carModelSource String   @default("carModelThenSeries") @map("car_model_source") @db.VarChar(20)
+  brandSource    String   @default("auto") @map("brand_source") @db.VarChar(20)
+  fixedBrand     String   @default("") @map("fixed_brand") @db.VarChar(30)
+  remark         String   @default("") @db.VarChar(200)
+  enabled        Boolean  @default(true)
+  hitCount       Int      @default(0) @map("hit_count")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  @@index([shopId, enabled])
+  @@map("paint_ocr_style_rule")
+}
+
 // 工单图片
 model PaintWorkOrderImage {
   id           String         @id @default(cuid())

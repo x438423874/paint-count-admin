@@ -101,4 +101,98 @@ export class OcrAliasController {
     await this.learningService.removeOne(id);
     return ApiRes.ok();
   }
+
+  // ==================== 工单样式规则（识别特征 → 字段映射） ====================
+
+  @Get('style-rules')
+  @ApiOperation({ summary: '查询门店工单样式规则（超管全店，门店用户限本店）' })
+  async listStyleRules(@Query('shopId') shopId: string, @Request() req: AuthenticatedRequest) {
+    const { accessibleShopIds } = await this.assertViewAccess(req.user.uid, shopId || undefined);
+    if (accessibleShopIds) {
+      const inScope = shopId && accessibleShopIds.includes(shopId) ? [shopId] : accessibleShopIds;
+      const all = [];
+      for (const sid of inScope) all.push(...(await this.learningService.listStyleRules(sid)));
+      return ApiRes.success(all);
+    }
+    return ApiRes.success(await this.learningService.listStyleRules(shopId || ''));
+  }
+
+  @Post('style-rules')
+  @ApiOperation({ summary: '新增工单样式规则' })
+  async createStyleRule(
+    @Body() body: {
+      shopId?: string, titleKeyword?: string, orderNoPrefix?: string,
+      carModelSource?: string, brandSource?: string, fixedBrand?: string, remark?: string,
+    },
+    @Request() req: AuthenticatedRequest,
+  ) {
+    if (!body.shopId) throw new BadRequestException('请选择门店');
+    if (!body.titleKeyword?.trim()) throw new BadRequestException('请填写表头关键词');
+    await this.assertManageAccess(req.user.uid, body.shopId);
+    const data = await this.learningService.createStyleRule({
+      shopId: body.shopId,
+      titleKeyword: body.titleKeyword.trim(),
+      orderNoPrefix: body.orderNoPrefix || '',
+      carModelSource: body.carModelSource,
+      brandSource: body.brandSource,
+      fixedBrand: body.fixedBrand || '',
+      remark: body.remark || '',
+    });
+    return ApiRes.success(data);
+  }
+
+  @Put('style-rules/:id')
+  @ApiOperation({ summary: '更新工单样式规则' })
+  async updateStyleRule(
+    @Param('id') id: string,
+    @Body() body: {
+      titleKeyword?: string, orderNoPrefix?: string,
+      carModelSource?: string, brandSource?: string, fixedBrand?: string,
+      remark?: string, enabled?: boolean,
+    },
+    @Request() req: AuthenticatedRequest,
+  ) {
+    const row = await this.learningService.findStyleRuleById(id);
+    if (!row) throw new BadRequestException('样式规则不存在');
+    await this.assertManageAccess(req.user.uid, row.shopId);
+    const data = await this.learningService.updateStyleRule(id, body);
+    return ApiRes.success(data);
+  }
+
+  @Delete('style-rules/:id')
+  @ApiOperation({ summary: '删除工单样式规则' })
+  async removeStyleRule(@Param('id') id: string, @Request() req: AuthenticatedRequest) {
+    const row = await this.learningService.findStyleRuleById(id);
+    if (!row) throw new BadRequestException('样式规则不存在');
+    await this.assertManageAccess(req.user.uid, row.shopId);
+    await this.learningService.removeStyleRule(id);
+    return ApiRes.ok();
+  }
+
+  // ==================== 门店字段映射配置（车型/品牌来源） ====================
+
+  @Get('field-config')
+  @ApiOperation({ summary: '读取门店字段映射配置（车型/品牌来源）' })
+  async getFieldConfig(@Query('shopId') shopId: string, @Request() req: AuthenticatedRequest) {
+    if (!shopId) throw new BadRequestException('请选择门店');
+    await this.assertViewAccess(req.user.uid, shopId);
+    return ApiRes.success(await this.learningService.getFieldConfig(shopId));
+  }
+
+  @Put('field-config')
+  @ApiOperation({ summary: '保存门店字段映射配置（超管或本店管理员）' })
+  async saveFieldConfig(
+    @Body() body: { shopId?: string, carModelSource?: string, brandSource?: string, fixedBrand?: string },
+    @Request() req: AuthenticatedRequest,
+  ) {
+    if (!body.shopId) throw new BadRequestException('请选择门店');
+    await this.assertManageAccess(req.user.uid, body.shopId);
+    if (body.carModelSource && !['carModel', 'carSeries', 'carModelThenSeries'].includes(body.carModelSource)) {
+      throw new BadRequestException('车型来源参数不合法');
+    }
+    if (body.brandSource && !['auto', 'fromCarModel', 'fixed', 'none'].includes(body.brandSource)) {
+      throw new BadRequestException('品牌来源参数不合法');
+    }
+    return ApiRes.success(await this.learningService.saveFieldConfig(body.shopId, body));
+  }
 }

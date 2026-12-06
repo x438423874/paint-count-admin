@@ -48,6 +48,8 @@ export interface OcrResult {
   orderNoCandidates?: string[];
   vinCorrected?: boolean;      // VIN 是否被自动修正（O→0、I→1、Q→0 等）
   vinOriginal?: string;        // VIN 修正前的原始值
+  sheetTitle?: string;         // 表头标题原文（样式匹配用）
+  matchedStyle?: string;       // 命中的工单样式规则备注
   items?: OcrItem[];
 }
 
@@ -468,6 +470,7 @@ export class OcrService {
         brand: llmResult.brand,
         date: llmResult.date,
         rawText: llmResult.rawText,
+        sheetTitle: llmResult.sheetTitle,
         items: [],
       };
 
@@ -1089,15 +1092,35 @@ export class OcrService {
    */
   private async applyOcrShopMapping(shopId: string, result: OcrResult): Promise<OcrResult> {
     let config: OcrShopConfig = {};
-    const shop = await this.prisma.paintShop.findUnique({
-      where: { id: shopId },
-      select: { ocrConfig: true },
-    });
-    if (shop?.ocrConfig) {
-      try {
-        config = JSON.parse(shop.ocrConfig) as OcrShopConfig;
-      } catch {
-        config = {};
+    // 工单样式规则优先：按表头关键词/工单号前缀命中本店样式 → 用该样式的字段映射
+    try {
+      const rule = await this.ocrLearning.matchStyleRule(shopId, result.orderNo, result.sheetTitle || '');
+      if (rule) {
+        config = {
+          carModelSource: rule.carModelSource as OcrShopConfig['carModelSource'],
+          brandSource: rule.brandSource as OcrShopConfig['brandSource'],
+          fixedBrand: rule.fixedBrand,
+        };
+        result.matchedStyle = rule.remark || rule.titleKeyword;
+        this.logger.log(`OCR命中工单样式规则: ${rule.titleKeyword}（车型来源=${rule.carModelSource}，品牌来源=${rule.brandSource}）`);
+        void this.ocrLearning.incrementStyleRuleHit(rule.id);
+      }
+    } catch {
+      // 样式匹配失败不影响主流程
+    }
+
+    // 未命中样式：回退门店默认配置
+    if (Object.keys(config).length === 0) {
+      const shop = await this.prisma.paintShop.findUnique({
+        where: { id: shopId },
+        select: { ocrConfig: true },
+      });
+      if (shop?.ocrConfig) {
+        try {
+          config = JSON.parse(shop.ocrConfig) as OcrShopConfig;
+        } catch {
+          config = {};
+        }
       }
     }
 
