@@ -109,7 +109,7 @@ export interface PaintWorkOrder {
   items?: WorkOrderItem[]
   images?: WorkOrderImage[]
   _count?: { images: number }
-  shop?: { id: string; name: string }
+  shop?: { id: string, name: string }
   createdAt: string
   updatedAt: string
   _isDuplicate?: boolean
@@ -162,6 +162,7 @@ export interface CreateWorkOrderItemDto {
 
 export interface UpdateWorkOrderDto {
   id: string
+  updatedAt?: string
   orderNo?: string
   orderDate?: string
   carModel?: string
@@ -444,8 +445,8 @@ export interface PaintPendingImage {
   uploadedBy?: string | null
   createdAt: string
   matchedAt?: string | null
-  shop?: { id: string; name: string; code: string }
-  order?: { id: string; orderNo: string | null; plateNumber: string | null; settlementMonth: string | null; status: string } | null
+  shop?: { id: string, name: string, code: string }
+  order?: { id: string, orderNo: string | null, plateNumber: string | null, settlementMonth: string | null, status: string } | null
   /** 运行时标记：所属门店+结算月份是否已封单（封单图片隐藏归类/修改操作） */
   _sealed?: boolean
 }
@@ -467,5 +468,3 @@ export interface PagePendingImageDto {
   status?: PendingImageStatus
   keyword?: string
 }
-
-

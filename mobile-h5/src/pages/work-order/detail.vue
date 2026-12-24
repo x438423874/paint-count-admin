@@ -1112,10 +1112,13 @@ async function saveEdit() {
 
   // 1. 保存主单：失败保留编辑模式、待上传图片与全部输入
   try {
+    let savedOrder: { updatedAt?: string | null } | undefined
+    const expectedUpdatedAt = order.value?.updatedAt || undefined
     if (ocrCorrectionMode.value) {
       // 修正 OCR：只提交基础字段，不修改项目、不增删图片
-      await updateWorkOrder({
+      savedOrder = await updateWorkOrder({
         id: targetId,
+        updatedAt: expectedUpdatedAt,
         orderNo: editForm.orderNo || undefined,
         plateNumber: editForm.plateNumber || undefined,
         carModel: editForm.carModel || undefined,
@@ -1132,8 +1135,9 @@ async function saveEdit() {
       const isAdjustment = validItems.some(
         it => it.overridePaintCount !== undefined && it.overridePaintCount !== null && it.overridePaintCount < 0,
       )
-      await updateWorkOrder({
+      savedOrder = await updateWorkOrder({
         id: targetId,
+        updatedAt: expectedUpdatedAt,
         orderNo: editForm.orderNo || undefined,
         plateNumber: editForm.plateNumber || undefined,
         carModel: editForm.carModel || undefined,
@@ -1158,6 +1162,10 @@ async function saveEdit() {
           return item
         }),
       })
+    }
+    // 同步服务端最新 updatedAt，避免部分图片上传失败留在编辑态时下一次保存误报并发冲突
+    if (savedOrder?.updatedAt && order.value) {
+      order.value.updatedAt = savedOrder.updatedAt
     }
     // 主单已落库：基线更新为当前表单（之后的新修改才算新的未保存改动）
     orderSaveSucceeded.value = true

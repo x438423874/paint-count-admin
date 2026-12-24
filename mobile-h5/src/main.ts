@@ -8,6 +8,8 @@ import '@/styles/app.less'
 import '@/styles/var.less'
 import '@/styles/ui.less'
 import { i18n } from '@/utils/i18n'
+import request from '@/utils/request'
+import { installUploadImageRecovery } from '@/utils/image-recovery'
 
 // Vant 桌面端适配
 import '@vant/touch-emulator'
@@ -30,5 +32,16 @@ app.use(head)
 app.use(router)
 app.use(pinia)
 app.use(i18n)
+
+// 签名图片 30 分钟过期后自动续签（覆盖缩略图与 Vant ImagePreview 大图）
+installUploadImageRecovery(async (path) => {
+  try {
+    const res = await request.post<{ url?: string }>('/paint/uploads/resign', { path })
+    return res?.url || null
+  }
+  catch {
+    return null
+  }
+})
 
 app.mount('#app')

@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, BadRequestException, Inject } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, ConflictException, Inject } from '@nestjs/common';
 import { PaintImageType, PaintOrderStatus, Prisma } from '@prisma/client';
 import { Jimp } from 'jimp';
 import { WINSTON_MODULE_PROVIDER } from 'nest-winston';
@@ -518,7 +518,25 @@ export class WorkOrderService {
       }
     }
 
+    // 乐观锁：客户端传入编辑基准版本 updatedAt 时，在事务内以 FOR UPDATE 行锁比对最新版本，
+    // 避免「事务外读完旧版本 → 他人提交 → 本事务覆盖写入」的 TOCTOU 并发覆盖问题。
+    const expectedUpdatedAtMs = dto.updatedAt ? new Date(dto.updatedAt).getTime() : null;
+    if (dto.updatedAt && (expectedUpdatedAtMs === null || Number.isNaN(expectedUpdatedAtMs))) {
+      throw new BadRequestException('updatedAt 格式不正确');
+    }
+
     const updated = await this.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+      if (expectedUpdatedAtMs !== null) {
+        const locked = await tx.$queryRaw<Array<{ updated_at: Date | null }>>`
+          SELECT updated_at FROM paint_work_order WHERE id = ${dto.id} FOR UPDATE
+        `;
+        const currentMs = locked[0]?.updated_at ? new Date(locked[0].updated_at).getTime() : null;
+        // DATETIME(3) 与 JS Date 均为毫秒精度，允许 1ms 序列化误差兜底
+        if (currentMs === null || Math.abs(currentMs - expectedUpdatedAtMs) > 1) {
+          throw new ConflictException('工单已被他人修改，请刷新最新内容后再保存');
+        }
+      }
+
       // 若车牌号或车辆相关字段有变更，同步 upsert 车辆主数据
       const hasVehicleFieldChange =
         dto.plateNumber !== undefined ||

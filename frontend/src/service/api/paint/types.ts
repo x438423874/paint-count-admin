@@ -151,6 +151,7 @@ export interface CreateWorkOrderData {
 /** 工单更新数据 */
 export interface UpdateWorkOrderData {
   id: string;
+  updatedAt?: string;
   shopId?: string;
   orderNo?: string;
   orderDate?: string;

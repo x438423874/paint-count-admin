@@ -128,6 +128,11 @@ export class UpdateWorkOrderDto {
   @IsNotEmpty()
   id: string;
 
+  @ApiPropertyOptional({ description: '期望的工单最后更新时间（ISO 字符串），用于并发编辑冲突校验；传入后不匹配将返回 409' })
+  @IsOptional()
+  @IsDateString()
+  updatedAt?: string;
+
   @ApiPropertyOptional({ description: '门店ID' })
   @IsOptional()
   @IsString()

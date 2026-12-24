@@ -158,6 +158,11 @@ export class WorkOrderMergeService {
         where: { orderId: { in: uniqueSourceIds } },
         data: { orderId: targetId },
       });
+      // 源单历史操作日志改挂到目标单（保留原 order_no 字段便于追溯原单号），避免删源单后日志断链
+      await tx.paintWorkOrderLog.updateMany({
+        where: { orderId: { in: uniqueSourceIds } },
+        data: { orderId: targetId },
+      });
       await tx.paintWorkOrder.deleteMany({ where: { id: { in: uniqueSourceIds } } });
 
       return tx.paintWorkOrder.update({

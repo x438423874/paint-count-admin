@@ -129,6 +129,7 @@ describe('第一批修复回归测试', () => {
           createMany: jest.fn(async () => ({ count: 1 })),
         },
         paintWorkOrderImage: { updateMany: jest.fn(async () => ({ count: 1 })) },
+        paintWorkOrderLog: { updateMany: jest.fn(async () => ({ count: 2 })) },
       };
       return {
         prisma: {

@@ -1037,6 +1037,7 @@ async function handleSubmit() {
     } else {
       const { error } = await updateWorkOrder({
         id: props.rowData.id,
+        updatedAt: props.rowData?.updatedAt || undefined,
         orderNo: model.orderNo || undefined,
         orderDate: model.orderDate || undefined,
         carModel: model.carModel,
