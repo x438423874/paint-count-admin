@@ -1,0 +1,922 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#111614" />
+  <title>喷漆工单 H5 · 钛黑工票 UI V2</title>
+  <style>
+    :root {
+      --desk: #111614;
+      --desk-soft: #1a211d;
+      --paper: #f2f3ef;
+      --surface: #ffffff;
+      --surface-2: #e9ede8;
+      --ink: #151a17;
+      --ink-2: #343d37;
+      --muted: #66716a;
+      --faint: #626d65;
+      --line: #dce2dc;
+      --line-strong: #c8d0c9;
+      --orange: #c9470f;
+      --orange-press: #a93a0b;
+      --orange-bright: #ff7a38;
+      --orange-bg: #fff0e7;
+      --blue: #285f82;
+      --blue-bg: #e9f1f6;
+      --red: #ad3933;
+      --red-bg: #fbecea;
+      --green: #236b4d;
+      --green-bg: #e8f3ed;
+      --radius: 14px;
+      --font: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      --num: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    [hidden] { display: none !important; }
+    html, body { margin: 0; min-height: 100%; }
+    body {
+      background: var(--desk);
+      color: #eef2ed;
+      font-family: var(--font);
+      -webkit-font-smoothing: antialiased;
+    }
+    button, input, select { font: inherit; }
+    button { cursor: pointer; border: 0; }
+    button, a, input { touch-action: manipulation; }
+    button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible {
+      outline: 3px solid var(--orange-bright);
+      outline-offset: 2px;
+    }
+    button:disabled { opacity: .45; cursor: not-allowed; }
+    .icon { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+    .icon.sm { width: 17px; height: 17px; }
+    .icon.lg { width: 26px; height: 26px; }
+    .svg-defs { position: absolute; width: 0; height: 0; overflow: hidden; }
+
+    .workbench {
+      min-height: 100dvh;
+      display: grid;
+      grid-template-columns: 220px minmax(390px, 430px) 250px;
+      justify-content: center;
+      gap: 42px;
+      align-items: center;
+      padding: 34px 40px;
+      background-image: linear-gradient(rgba(255,255,255,.025) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.025) 1px, transparent 1px);
+      background-size: 36px 36px;
+    }
+    .brand-mark { display: flex; align-items: center; gap: 10px; color: #f4f7f3; font-size: 13px; font-weight: 700; letter-spacing: .08em; }
+    .brand-mark::before { content: ""; width: 22px; height: 22px; background: var(--orange-bright); clip-path: polygon(0 0,100% 0,100% 72%,72% 100%,0 100%); }
+    .side-title { margin: 30px 0 8px; font-size: 30px; line-height: 1.2; letter-spacing: -.04em; }
+    .side-copy { margin: 0 0 26px; color: #9aa69e; font-size: 13px; line-height: 1.8; }
+    .screen-index { display: grid; gap: 6px; }
+    .index-btn {
+      display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px;
+      padding: 9px 10px; border: 1px solid transparent; border-radius: 9px;
+      background: transparent; color: #aab4ad; text-align: left; font-size: 13px;
+    }
+    .index-btn span { font-family: var(--num); font-size: 10px; color: #657169; }
+    .index-btn:hover { background: #1a211d; color: #fff; }
+    .index-btn.active { border-color: #3b463f; background: #202822; color: #fff; }
+    .index-btn.active span { color: var(--orange-bright); }
+    .side-note { margin-top: 26px; padding-top: 20px; border-top: 1px solid #303a33; color: #7f8b83; font-size: 11px; line-height: 1.8; }
+
+    .device {
+      position: relative; width: 100%; height: min(860px, calc(100dvh - 68px)); min-height: 680px;
+      border: 8px solid #050806; border-radius: 42px; background: var(--paper);
+      box-shadow: 0 30px 80px rgba(0,0,0,.48), 0 0 0 1px #3b453e;
+      overflow: hidden; color: var(--ink);
+    }
+    .app { position: relative; height: 100%; overflow: hidden; background: var(--paper); }
+    .screen { display: none; height: 100%; flex-direction: column; }
+    .screen.active { display: flex; animation: screen-in .18s ease-out; }
+    @keyframes screen-in { from { opacity: .55; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+    .scroll-area { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
+    .scroll-area::-webkit-scrollbar { display: none; }
+    .screen-pad { padding: 0 18px 24px; }
+    .statusbar {
+      height: 32px; flex: none; display: flex; align-items: flex-end; justify-content: space-between;
+      padding: 0 23px 5px; font-family: var(--num); font-size: 11px; font-weight: 700; color: var(--ink);
+    }
+    .status-icons { letter-spacing: .08em; font-size: 9px; }
+    .appbar { min-height: 52px; display: flex; align-items: center; gap: 10px; padding: 4px 18px 10px; flex: none; }
+    .appbar h1 { margin: 0; font-size: 21px; line-height: 1.25; letter-spacing: -.025em; flex: 1; }
+    .appbar.center h1 { text-align: center; font-size: 17px; }
+    .icon-btn {
+      width: 44px; height: 44px; margin: -8px -8px -8px 0; border: 0; border-radius: 12px;
+      display: inline-grid; place-items: center; background: transparent; color: var(--ink);
+    }
+    .icon-btn:active { background: var(--surface-2); }
+    .text-btn { min-height: 44px; padding: 0 4px; border: 0; background: transparent; color: var(--orange); font-size: 14px; font-weight: 650; }
+    .appbar .text-btn { margin-right: -6px; }
+    .eyebrow { font-family: var(--num); font-size: 10px; letter-spacing: .09em; color: var(--muted); text-transform: uppercase; }
+    .muted { color: var(--muted); }
+    .num { font-family: var(--num); font-variant-numeric: tabular-nums; }
+    .plate { color: var(--blue); font-weight: 700; letter-spacing: .035em; }
+    .section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 22px 0 10px; }
+    .section-head h2 { margin: 0; font-size: 16px; letter-spacing: -.015em; }
+    .section-head button { border: 0; background: none; color: var(--muted); font-size: 12px; min-height: 36px; }
+    .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+
+    /* Home */
+    .home-context { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 18px 14px; }
+    .shop-switch { display: flex; align-items: center; gap: 7px; border: 0; background: transparent; padding: 6px 0; min-height: 40px; color: var(--ink); font-size: 14px; font-weight: 650; }
+    .month-select { border: 1px solid var(--line); background: var(--surface); border-radius: 9px; min-height: 36px; padding: 0 9px; color: var(--ink-2); font-size: 12px; }
+    .ticket { position: relative; margin: 0 18px; padding: 19px 20px 16px; border-radius: 16px; background: var(--ink); color: #fff; overflow: hidden; }
+    .ticket::after { content: ""; position: absolute; right: -34px; top: -54px; width: 136px; height: 136px; border: 22px solid #252e28; border-radius: 50%; }
+    .ticket-top { position: relative; z-index: 1; display: flex; justify-content: space-between; align-items: center; }
+    .ticket-label { color: #b6c0b8; font-size: 12px; }
+    .ticket-code { font-family: var(--num); font-size: 9px; color: #829087; letter-spacing: .1em; }
+    .ticket-main { position: relative; z-index: 1; display: flex; align-items: flex-end; gap: 9px; margin: 7px 0 17px; }
+    .ticket-main strong { font-family: var(--num); font-size: 52px; line-height: 1; letter-spacing: -.07em; font-weight: 700; }
+    .ticket-main span { color: #b6c0b8; font-size: 14px; padding-bottom: 4px; }
+    .ticket-stats { position: relative; z-index: 1; display: grid; grid-template-columns: 1fr 1fr; border-top: 1px dashed #46524a; padding-top: 13px; }
+    .ticket-stats > div + div { border-left: 1px solid #3b463f; padding-left: 20px; }
+    .ticket-stats b { font-family: var(--num); font-size: 19px; }
+    .ticket-stats small { margin-left: 6px; color: #b6c0b8; font-size: 11px; }
+    .ticket-stats .attention { color: var(--orange-bright); }
+    .quick-actions { display: grid; grid-template-columns: 1.55fr 1fr; gap: 10px; margin: 12px 18px 0; }
+    .action-primary, .action-secondary { min-height: 54px; border-radius: 12px; display: flex; align-items: center; justify-content: center; gap: 9px; font-size: 15px; font-weight: 700; }
+    .action-primary { border: 1px solid var(--orange); background: var(--orange); color: #fff; }
+    .action-primary:active { background: var(--orange-press); }
+    .action-secondary { border: 1px solid var(--line); background: var(--surface); color: var(--ink-2); }
+    .todo-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+    .todo { position: relative; text-align: left; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); padding: 12px; min-height: 82px; }
+    .todo b { display: block; font-family: var(--num); font-size: 24px; line-height: 1.1; }
+    .todo span { display: block; margin-top: 8px; color: var(--muted); font-size: 11px; }
+    .todo.warn b { color: var(--orange); }
+    .todo.error b { color: var(--red); }
+    .todo.info b { color: var(--blue); }
+    .recent-order { width: 100%; text-align: left; padding: 13px 14px; display: grid; grid-template-columns: 1fr auto; gap: 7px 12px; color: var(--ink); }
+    .recent-order + .recent-order { border-top: 1px solid var(--line); }
+    .recent-order .plate { font-size: 16px; }
+    .recent-order .status { justify-self: start; }
+    .recent-order .count { grid-row: 1 / 3; grid-column: 2; align-self: center; text-align: right; font-family: var(--num); font-size: 21px; font-weight: 700; }
+    .recent-order .count small { display: block; margin-top: 3px; color: var(--muted); font-family: var(--font); font-size: 10px; font-weight: 400; }
+    .recent-order .meta { color: var(--muted); font-size: 11px; }
+
+    /* Shared status and order cards */
+    .status { display: inline-flex; align-items: center; min-height: 23px; padding: 3px 8px; border-radius: 5px; font-size: 10px; font-weight: 650; white-space: nowrap; }
+    .status.pending { color: #8c3e0b; background: var(--orange-bg); }
+    .status.audited { color: var(--blue); background: var(--blue-bg); }
+    .status.settled { color: var(--green); background: var(--green-bg); }
+    .status.abnormal { color: var(--red); background: var(--red-bg); }
+    .searchbox { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 11px; color: var(--muted); }
+    .searchbox input { width: 100%; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--ink); font-size: 14px; }
+    .searchbox input::placeholder { color: var(--faint); }
+    .chips { display: flex; gap: 8px; overflow-x: auto; padding: 12px 18px 4px; scrollbar-width: none; }
+    .chips::-webkit-scrollbar { display: none; }
+    .chip { flex: none; min-height: 34px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--muted); font-size: 12px; }
+    .chip.active { background: var(--ink); border-color: var(--ink); color: #fff; }
+    .list-summary { display: flex; justify-content: space-between; gap: 10px; padding: 10px 20px 8px; color: var(--muted); font-size: 11px; }
+    .order-list { display: grid; gap: 10px; }
+    .order-card { position: relative; width: 100%; text-align: left; padding: 14px 14px 12px 17px; overflow: hidden; color: var(--ink); }
+    .order-card::before { content: ""; position: absolute; left: 0; top: 14px; bottom: 14px; width: 3px; border-radius: 0 3px 3px 0; background: var(--line-strong); }
+    .order-card.pending::before { background: var(--orange); }
+    .order-card.abnormal::before { background: var(--red); }
+    .order-card.settled::before { background: var(--green); }
+    .order-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    .order-top .plate { font-size: 17px; }
+    .order-main { display: grid; grid-template-columns: 1fr auto; align-items: end; gap: 10px; margin-top: 10px; }
+    .order-meta { color: var(--muted); font-size: 11px; line-height: 1.7; }
+    .order-no { font-family: var(--num); font-size: 10px; }
+    .order-count { text-align: right; font-family: var(--num); font-size: 25px; line-height: 1; font-weight: 700; }
+    .order-count small { display: block; margin-top: 5px; color: var(--muted); font-family: var(--font); font-size: 10px; font-weight: 400; }
+    .order-flags { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 9px; }
+    .flag { padding: 2px 6px; border: 1px solid var(--line); border-radius: 4px; color: var(--muted); font-size: 9px; }
+    .flag.warn { color: #8c3e0b; border-color: #f1cfb9; background: var(--orange-bg); }
+    .empty { text-align: center; padding: 54px 20px; color: var(--muted); }
+    .empty b { display: block; color: var(--ink); font-size: 16px; margin-bottom: 8px; }
+    .empty p { font-size: 12px; line-height: 1.7; }
+
+    /* Tabbar */
+    .tabbar {
+      flex: none; display: grid; grid-template-columns: repeat(4, 1fr);
+      padding: 6px 8px calc(6px + env(safe-area-inset-bottom)); background: rgba(255,255,255,.97);
+      border-top: 1px solid var(--line);
+    }
+    .tab { min-height: 48px; border: 0; background: none; display: grid; place-content: center; gap: 3px; color: var(--faint); font-size: 10px; }
+    .tab.active { color: var(--orange); font-weight: 700; }
+    .tab .icon { margin: auto; }
+
+    /* Detail */
+    .detail-head { padding: 0 18px 14px; }
+    .detail-title-row { display: flex; align-items: center; gap: 10px; }
+    .detail-title-row h2 { margin: 0; font-size: 23px; }
+    .detail-sub { margin-top: 7px; display: flex; gap: 8px; flex-wrap: wrap; color: var(--muted); font-size: 11px; }
+    .count-strip { margin: 0 18px 14px; display: grid; grid-template-columns: 1.3fr 1fr 1fr; background: var(--ink); color: #fff; border-radius: 12px; padding: 13px 0; }
+    .count-strip > div { text-align: center; }
+    .count-strip > div + div { border-left: 1px solid #3c4740; }
+    .count-strip b { display: block; font-family: var(--num); font-size: 20px; }
+    .count-strip span { display: block; margin-top: 4px; color: #aeb9b1; font-size: 10px; }
+    .photo-head { display: flex; justify-content: space-between; align-items: center; margin: 0 18px 8px; }
+    .photo-head h3, .items-head h3 { margin: 0; font-size: 14px; }
+    .photo-head button { border: 0; background: none; color: var(--muted); font-size: 11px; min-height: 36px; }
+    .photo-strip { display: flex; gap: 8px; overflow-x: auto; padding: 0 18px 4px; scrollbar-width: none; }
+    .photo-strip::-webkit-scrollbar { display: none; }
+    .photo-thumb { position: relative; flex: none; width: 104px; height: 78px; padding: 0; border: 0; border-radius: 9px; overflow: hidden; background: #d8ded9; }
+    .photo-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .photo-scene { width: 100%; height: 100%; display: block; background: #dfe5e0; }
+    .reference-main .photo-scene { position: absolute; inset: 0; }
+    .reference-main::after { content: ""; position: absolute; inset: 0; background: linear-gradient(transparent 45%, rgba(8,12,9,.62)); pointer-events: none; }
+    .reference-label, .reference-count { z-index: 1; }
+    .photo-thumb.more { display: grid; place-items: center; background: var(--surface); border: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+    .items-head { display: flex; align-items: center; justify-content: space-between; margin: 18px 18px 9px; }
+    .items-head span { color: var(--muted); font-size: 11px; }
+    .item-list { display: grid; gap: 8px; padding: 0 18px; }
+    .item-card { display: grid; grid-template-columns: 1fr auto; gap: 8px; padding: 12px 13px; background: var(--surface); border: 1px solid var(--line); border-radius: 11px; }
+    .item-card > span:first-child { min-width: 0; }
+    .item-name { display: block; font-size: 15px; font-weight: 650; }
+    .item-meta { display: block; margin-top: 5px; color: var(--muted); font-size: 11px; }
+    .item-result { text-align: right; font-family: var(--num); font-size: 20px; font-weight: 700; }
+    .item-result small { font-family: var(--font); font-size: 10px; color: var(--muted); font-weight: 400; }
+    .item-actions { display: flex; gap: 8px; margin-top: 8px; grid-column: 1 / -1; }
+    .item-actions button { min-height: 40px; padding: 0 12px; border: 1px solid var(--line); border-radius: 7px; background: var(--paper); color: var(--ink-2); font-size: 12px; }
+    .add-part { margin: 10px 18px 0; width: calc(100% - 36px); min-height: 46px; border: 1px dashed var(--line-strong); border-radius: 11px; background: transparent; color: var(--orange); font-size: 13px; font-weight: 650; }
+    .bottom-action { flex: none; display: flex; gap: 10px; padding: 10px 18px calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: var(--surface); }
+    .bottom-action .secondary { flex: .8; min-height: 48px; border: 1px solid var(--line-strong); border-radius: 11px; background: var(--surface); color: var(--ink); font-weight: 650; }
+    .bottom-action .primary { flex: 1.5; min-height: 48px; border: 1px solid var(--orange); border-radius: 11px; background: var(--orange); color: #fff; font-weight: 700; }
+
+    /* Part workstation */
+    .parts-screen { background: var(--paper); }
+    .parts-head { flex: none; padding: 0 16px 10px; display: flex; align-items: center; gap: 8px; }
+    .parts-head h1 { flex: 1; margin: 0; font-size: 18px; text-align: center; }
+    .mode-switch { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; margin: 0 18px 10px; padding: 3px; background: var(--surface-2); border-radius: 9px; flex: none; }
+    .mode-switch button { min-height: 40px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); font-size: 12px; }
+    .mode-switch button.active { background: var(--surface); color: var(--ink); font-weight: 700; box-shadow: 0 1px 4px rgba(0,0,0,.08); }
+    .reference { flex: none; margin: 0 18px 10px; border-radius: 11px; overflow: hidden; background: var(--ink); }
+    .reference-main { position: relative; height: 112px; }
+    .reference-main img { width: 100%; height: 100%; object-fit: cover; opacity: .9; }
+    .reference-label { position: absolute; left: 10px; bottom: 9px; padding: 4px 7px; border-radius: 5px; background: rgba(10,14,11,.76); color: #fff; font-size: 10px; }
+    .reference-count { position: absolute; right: 10px; bottom: 9px; color: #fff; font-family: var(--num); font-size: 10px; background: rgba(10,14,11,.76); padding: 4px 7px; border-radius: 5px; }
+    .parts-tools { flex: none; padding: 0 18px 8px; display: grid; gap: 8px; }
+    .category-row { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
+    .category-row::-webkit-scrollbar { display: none; }
+    .category-row .chip { min-height: 30px; padding: 4px 10px; font-size: 11px; }
+    .part-list { flex: 1; min-height: 0; overflow-y: auto; padding: 0 18px 12px; scrollbar-width: none; align-self: stretch; width: 100%; }
+    .part-group-title { position: sticky; top: 0; z-index: 1; padding: 8px 2px 6px; background: var(--paper); color: var(--muted); font-size: 10px; font-weight: 650; }
+    .part-row { display: flex; width: 100%; align-items: center; gap: 10px; min-height: 54px; padding: 8px 11px; background: var(--surface); border-bottom: 1px solid var(--line); color: var(--ink); text-align: left; }
+    .part-row:first-of-type { border-radius: 10px 10px 0 0; }
+    .part-row.last { border-radius: 0 0 10px 10px; border-bottom: 0; }
+    .part-row[hidden] { display: none !important; }
+    .part-row.selected { background: var(--orange-bg); }
+    .part-check { width: 22px; height: 22px; border: 1.5px solid var(--line-strong); border-radius: 6px; display: grid; place-items: center; color: transparent; flex: none; }
+    .part-row.selected .part-check { background: var(--orange); border-color: var(--orange); color: #fff; }
+    .part-name { flex: 1; font-size: 14px; }
+    .part-name small { display: block; margin-top: 2px; color: var(--muted); font-size: 10px; }
+    .part-base { color: var(--muted); font-family: var(--num); font-size: 11px; }
+    .selected-tray { flex: none; padding: 10px 16px calc(10px + env(safe-area-inset-bottom)); background: var(--surface); border-top: 1px solid var(--line); }
+    .tray-info { display: flex; justify-content: space-between; margin-bottom: 8px; font-size: 11px; color: var(--muted); }
+    .tray-info b { color: var(--ink); }
+    .tray-confirm { width: 100%; min-height: 46px; border: 0; border-radius: 10px; background: var(--orange); color: #fff; font-weight: 700; }
+
+    /* Simple secondary screens */
+    .metric-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .metric { padding: 16px; }
+    .metric span { color: var(--muted); font-size: 11px; }
+    .metric b { display: block; margin-top: 8px; font-family: var(--num); font-size: 28px; }
+    .bar-chart { display: flex; align-items: end; gap: 10px; height: 160px; padding: 18px 14px 10px; }
+    .bar-col { flex: 1; display: grid; justify-items: center; gap: 7px; color: var(--muted); font-size: 10px; }
+    .bar { width: 100%; max-width: 24px; background: #d8dfd9; border-radius: 4px 4px 0 0; }
+    .bar.current { background: var(--orange); }
+    .profile-head { display: flex; align-items: center; gap: 13px; padding: 10px 18px 20px; }
+    .avatar { width: 54px; height: 54px; display: grid; place-items: center; border-radius: 15px; background: var(--ink); color: #fff; font-size: 20px; font-weight: 700; }
+    .profile-head h2 { margin: 0; font-size: 19px; }
+    .profile-head p { margin: 5px 0 0; color: var(--muted); font-size: 11px; }
+    .menu-card { margin: 0 18px; overflow: hidden; }
+    .menu-row { width: 100%; min-height: 54px; display: flex; align-items: center; gap: 11px; padding: 10px 14px; border: 0; border-bottom: 1px solid var(--line); background: var(--surface); color: var(--ink); text-align: left; font-size: 14px; }
+    .menu-row:last-child { border-bottom: 0; }
+    .menu-row span:last-child { margin-left: auto; color: var(--faint); }
+
+    /* Native dialogs */
+    dialog { color: var(--ink); border: 0; padding: 0; background: transparent; max-width: calc(100% - 36px); width: 360px; }
+    dialog::backdrop { background: rgba(8,12,9,.62); overscroll-behavior: contain; }
+    dialog:modal { overscroll-behavior: contain; }
+    .sheet { background: var(--surface); border-radius: 20px 20px 14px 14px; padding: 20px 18px calc(16px + env(safe-area-inset-bottom)); }
+    .sheet h1 { margin: 0 0 6px; font-size: 19px; }
+    .sheet p { margin: 0 0 18px; color: var(--muted); font-size: 12px; line-height: 1.7; }
+    .sheet-actions { display: grid; gap: 9px; }
+    .sheet-actions button { min-height: 48px; border-radius: 11px; border: 1px solid var(--line); background: var(--paper); color: var(--ink); font-weight: 650; }
+    .sheet-actions button.primary { background: var(--orange); border-color: var(--orange); color: #fff; }
+    .sheet-actions button.danger { color: var(--red); background: var(--red-bg); border-color: transparent; }
+    .preview-dialog { width: 100%; max-width: 430px; }
+    .preview-dialog #preview-image { display: block; width: 100%; max-height: 70dvh; overflow: hidden; border-radius: 12px; background: #dfe5e0; }
+    .preview-dialog .photo-scene { max-height: 70dvh; }
+    .preview-dialog .close-preview { display: block; margin: 12px auto 0; min-height: 44px; padding: 0 20px; border: 0; border-radius: 10px; background: #fff; color: var(--ink); }
+    .toast {
+      position: absolute; left: 50%; bottom: 88px; z-index: 20; transform: translate(-50%, 12px);
+      max-width: calc(100% - 48px); padding: 10px 15px; border-radius: 9px;
+      background: rgba(18,24,20,.94); color: #fff; font-size: 12px; line-height: 1.5;
+      opacity: 0; pointer-events: none; transition: .18s ease; text-align: center;
+    }
+    .toast.show { opacity: 1; transform: translate(-50%, 0); }
+    .tokens { margin-top: 28px; }
+    .tokens h2 { margin: 0 0 12px; font-size: 13px; color: #dce4dd; }
+    .swatches { display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px; }
+    .swatch { aspect-ratio: 1; border-radius: 8px; border: 1px solid #3a453d; }
+    .token-note { margin-top: 12px; color: #87938b; font-family: var(--num); font-size: 9px; line-height: 1.8; }
+
+    @media (max-width: 1180px) {
+      .workbench { grid-template-columns: 190px minmax(370px, 410px); gap: 28px; }
+      .right-rail { display: none; }
+    }
+    @media (max-width: 760px) {
+      .workbench { display: block; padding: 0; background: var(--paper); }
+      .left-rail, .right-rail { display: none; }
+      .device { width: 100%; height: 100dvh; min-height: 0; border: 0; border-radius: 0; box-shadow: none; }
+      .statusbar { display: none; }
+      .appbar { padding-top: max(8px, env(safe-area-inset-top)); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+    }
+  </style>
+</head>
+<body>
+<svg class="svg-defs" aria-hidden="true">
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5"/><path d="M5.5 9.5V21h13V9.5M9 21v-7h6v7"/></symbol>
+  <symbol id="i-order" viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h4"/></symbol>
+  <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></symbol>
+  <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c.8-4.5 3.5-7 8-7s7.2 2.5 8 7"/></symbol>
+  <symbol id="i-camera" viewBox="0 0 24 24"><path d="M4 7h4l2-3h4l2 3h4v13H4z"/><circle cx="12" cy="13" r="4"/></symbol>
+  <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9" r="1.5"/><path d="m4 17 5-5 4 4 3-3 4 4"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></symbol>
+  <symbol id="i-filter" viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M10 18h4"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1" fill="currentColor"/><circle cx="12" cy="12" r="1" fill="currentColor"/><circle cx="19" cy="12" r="1" fill="currentColor"/></symbol>
+  <symbol id="i-car" viewBox="0 0 24 24"><path d="m4 16 1.5-6h13L20 16M5 16v4M19 16v4M3 16h18"/><circle cx="7.5" cy="16" r="1.5"/><circle cx="16.5" cy="16" r="1.5"/></symbol>
+  <symbol id="i-pool" viewBox="0 0 24 24"><path d="M4 5h16v14H4z"/><path d="M4 15l4-4 4 4 3-3 5 5"/></symbol>
+  <symbol id="i-adjust" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h3M11 17h9"/><circle cx="16" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></symbol>
+</svg>
+
+<main class="workbench">
+  <aside class="left-rail">
+    <div class="brand-mark">PAINT / FLOOR OS</div>
+    <h1 class="side-title">现场工单<br>少一步操作</h1>
+    <p class="side-copy">钛黑工票 · 喷漆橙<br>第二版 H5 交互与视觉概念</p>
+    <nav class="screen-index" aria-label="原型页面">
+      <button class="index-btn active" data-go="home"><span>01</span>首页工作台</button>
+      <button class="index-btn" data-go="orders"><span>02</span>工单列表</button>
+      <button class="index-btn" data-go="detail"><span>03</span>工单详情</button>
+      <button class="index-btn" data-go="parts"><span>04</span>图文部位工作台</button>
+      <button class="index-btn" data-go="stats"><span>05</span>数据统计</button>
+      <button class="index-btn" data-go="profile"><span>06</span>个人中心</button>
+    </nav>
+    <div class="side-note">点击页面中的卡片、按钮和底部导航体验。<br>示例数据仅用于视觉演示，不连接业务接口。</div>
+  </aside>
+
+  <section class="device" aria-label="H5 高保真交互原型">
+    <div class="app">
+      <!-- HOME -->
+      <section class="screen active" id="screen-home" data-title="工作台">
+        <div class="statusbar"><span>9:41</span><span class="status-icons">5G ▰▰▰</span></div>
+        <div class="home-context">
+          <button class="shop-switch" data-toast="原型中可切换任职门店">上海虹桥店 <svg class="icon sm"><use href="#i-chevron"/></svg></button>
+          <select class="month-select" aria-label="选择结算月份"><option>2026年12月</option><option>2026年11月</option></select>
+        </div>
+        <div class="scroll-area screen-pad">
+          <div class="ticket">
+            <div class="ticket-top"><span class="ticket-label">本月总幅数</span><span class="ticket-code">SH·HQ / 12</span></div>
+            <div class="ticket-main"><strong>128.5</strong><span>幅</span></div>
+            <div class="ticket-stats">
+              <div><b>18</b><small>工单</small></div>
+              <div><b class="attention">3</b><small>待审核</small></div>
+            </div>
+          </div>
+          <div class="quick-actions">
+            <button class="action-primary" id="capture-btn"><svg class="icon"><use href="#i-camera"/></svg>拍照建单</button>
+            <button class="action-secondary" data-go="parts"><svg class="icon"><use href="#i-image"/></svg>图片池</button>
+          </div>
+
+          <div class="section-head"><h2>需要处理</h2><button data-go="orders" data-filter="pending">查看全部 →</button></div>
+          <div class="todo-grid">
+            <button class="todo warn" data-go="orders" data-filter="pending"><b>3</b><span>待审核</span></button>
+            <button class="todo error" data-go="orders" data-filter="abnormal"><b>2</b><span>异常工单</span></button>
+            <button class="todo info" data-toast="返工单保留展示，但不计入系统总幅数"><b>1</b><span>返工单</span></button>
+          </div>
+
+          <div class="section-head"><h2>最近工单</h2><button data-go="orders">全部工单 →</button></div>
+          <div class="card">
+            <button class="recent-order" data-go="detail">
+              <span class="plate">沪A·D12345</span><span class="status pending">待审核</span>
+              <span class="meta">宋PLUS DM-i · 今天 09:24</span>
+              <span class="count">10.5<small>幅 / 3 个部位</small></span>
+            </button>
+            <button class="recent-order" data-go="detail">
+              <span class="plate">苏E·8K2P6</span><span class="status audited">已审核</span>
+              <span class="meta">凯美瑞 · 昨天 16:08</span>
+              <span class="count">8.0<small>幅 / 2 个部位</small></span>
+            </button>
+          </div>
+        </div>
+        <nav class="tabbar" aria-label="底部导航">
+          <button class="tab active" data-go="home"><svg class="icon"><use href="#i-home"/></svg>首页</button>
+          <button class="tab" data-go="orders"><svg class="icon"><use href="#i-order"/></svg>工单</button>
+          <button class="tab" data-go="stats"><svg class="icon"><use href="#i-chart"/></svg>统计</button>
+          <button class="tab" data-go="profile"><svg class="icon"><use href="#i-user"/></svg>我的</button>
+        </nav>
+      </section>
+
+      <!-- ORDERS -->
+      <section class="screen" id="screen-orders" data-title="工单">
+        <div class="statusbar"><span>9:41</span><span class="status-icons">5G ▰▰▰</span></div>
+        <header class="appbar"><h1>工单</h1><button class="icon-btn" data-toast="更多：导出、车辆管理、图片池、幅数调整"><svg class="icon"><use href="#i-more"/></svg></button></header>
+        <div class="screen-pad">
+          <label class="searchbox">
+            <svg class="icon sm"><use href="#i-search"/></svg>
+            <input id="order-search" type="search" placeholder="车牌 / 工单号" autocomplete="off" aria-label="搜索车牌或工单号">
+          </label>
+        </div>
+        <div class="chips" id="status-chips" role="group" aria-label="按状态筛选">
+          <button class="chip active" data-status="all">全部 18</button>
+          <button class="chip" data-status="pending">待审核 3</button>
+          <button class="chip" data-status="audited">已审核 8</button>
+          <button class="chip" data-status="settled">已结算 5</button>
+          <button class="chip" data-status="abnormal">异常 2</button>
+        </div>
+        <div class="list-summary"><span id="result-count">当前显示 3 条示例</span><span class="num" id="result-total">合计 34.0 幅</span></div>
+        <div class="scroll-area screen-pad">
+          <div class="order-list" id="order-list">
+            <button class="card order-card pending" data-status="pending" data-search="沪A D12345 WO20261205001" data-go="detail">
+              <span class="order-top"><span class="plate">沪A·D12345</span><span class="status pending">待审核</span></span>
+              <span class="order-main">
+                <span class="order-meta"><span class="order-no">WO20261205001</span><br>宋PLUS DM-i · 12-05 · 上海虹桥店</span>
+                <span class="order-count">9.5<small>幅</small></span>
+              </span>
+              <span class="order-flags"><span class="flag warn">重复工单</span><span class="flag">3 个部位</span><span class="flag">3 张照片</span></span>
+            </button>
+            <button class="card order-card audited" data-status="audited" data-search="苏E 8K2P6 WO20261204008" data-go="detail">
+              <span class="order-top"><span class="plate">苏E·8K2P6</span><span class="status audited">已审核</span></span>
+              <span class="order-main">
+                <span class="order-meta"><span class="order-no">WO20261204008</span><br>凯美瑞 · 12-04 · 上海虹桥店</span>
+                <span class="order-count">8.0<small>幅</small></span>
+              </span>
+              <span class="order-flags"><span class="flag">2 个部位</span><span class="flag">2 张照片</span></span>
+            </button>
+            <button class="card order-card abnormal" data-status="abnormal" data-search="沪C 12345 WO20261203002" data-go="detail">
+              <span class="order-top"><span class="plate">沪C·12345</span><span class="status abnormal">异常</span></span>
+              <span class="order-main">
+                <span class="order-meta"><span class="order-no">WO20261203002</span><br>Model Y · 12-03 · 上海虹桥店</span>
+                <span class="order-count">16.5<small>幅</small></span>
+              </span>
+              <span class="order-flags"><span class="flag warn">需补充照片</span><span class="flag">4 个部位</span></span>
+            </button>
+          </div>
+          <div class="empty" id="order-empty" hidden><b>没有匹配的工单</b><p>试试其他车牌或工单号，<br>或清除当前状态筛选。</p><button class="text-btn" id="clear-filters">清除筛选</button></div>
+        </div>
+        <nav class="tabbar" aria-label="底部导航">
+          <button class="tab" data-go="home"><svg class="icon"><use href="#i-home"/></svg>首页</button>
+          <button class="tab active" data-go="orders"><svg class="icon"><use href="#i-order"/></svg>工单</button>
+          <button class="tab" data-go="stats"><svg class="icon"><use href="#i-chart"/></svg>统计</button>
+          <button class="tab" data-go="profile"><svg class="icon"><use href="#i-user"/></svg>我的</button>
+        </nav>
+      </section>
+
+      <!-- DETAIL -->
+      <section class="screen" id="screen-detail" data-title="工单详情">
+        <div class="statusbar"><span>9:41</span><span class="status-icons">5G ▰▰▰</span></div>
+        <header class="appbar center">
+          <button class="icon-btn" id="detail-back" aria-label="返回工单列表"><svg class="icon"><use href="#i-back"/></svg></button>
+          <h1>工单详情</h1><button class="icon-btn" data-toast="更多操作：审核、结算、合并、作废、日志"><svg class="icon"><use href="#i-more"/></svg></button>
+        </header>
+        <div class="scroll-area" id="detail-scroll">
+          <div class="detail-head">
+            <div class="detail-title-row"><h2 class="plate">沪A·D12345</h2><span class="status pending" id="detail-status">待审核</span></div>
+            <div class="detail-sub"><span class="num">WO20261205001</span><span>·</span><span>宋PLUS DM-i</span></div>
+            <div class="detail-sub"><span>上海虹桥店</span><span>·</span><span>结算月份 2026-12</span></div>
+          </div>
+          <div class="count-strip">
+            <div><b id="total-count">10.5</b><span>总幅数</span></div>
+            <div><b id="part-count">3</b><span>部位</span></div>
+            <div><b>3</b><span>照片</span></div>
+          </div>
+          <div class="photo-head"><h3>工单照片</h3><button data-toast="正式版支持拍照、相册上传与删除">管理照片</button></div>
+          <div class="photo-strip">
+            <button class="photo-thumb" data-photo="1" aria-label="放大查看右前门照片"><svg class="photo-scene" viewBox="0 0 208 156" role="img" aria-label="车身右前门维修对照示意图">
+  <defs><pattern id="grid-1" width="16" height="16" patternUnits="userSpaceOnUse"><path d="M16 0H0V16" fill="none" stroke="#c8d1ca" stroke-width=".6"/></pattern></defs>
+  <rect width="208" height="156" fill="#e4e9e4"/><rect width="208" height="156" fill="url(#grid-1)"/>
+  <path d="M24 105 38 66 70 49h68l35 23 14 33-8 12H32Z" fill="#78847c" stroke="#39463e" stroke-width="2"/>
+  <path d="m54 67 20-11h58l22 15-10 20H48Z" fill="#aab6ae" stroke="#56645b" stroke-width="1.5"/>
+  <path d="M82 57v32M128 58l5 32" stroke="#56645b" stroke-width="1.5"/>
+  <path d="M84 91h42v25H84z" fill="#c98258" stroke="#8d4b2a" stroke-width="1.5"/>
+  <path d="M89 96h32M89 102h24M89 108h28" stroke="#f2d4bf" stroke-width="2" stroke-linecap="round"/>
+  <circle cx="58" cy="116" r="17" fill="#252e28"/><circle cx="58" cy="116" r="8" fill="#9ba79f"/>
+  <circle cx="157" cy="116" r="17" fill="#252e28"/><circle cx="157" cy="116" r="8" fill="#9ba79f"/>
+  <path d="M16 136h176" stroke="#a9b3ac" stroke-width="2"/>
+  <text x="14" y="24" fill="#5c6960" font-family="monospace" font-size="8">REF / RIGHT FRONT DOOR</text>
+  <path d="M148 88h34m-6-5 6 5-6 5" fill="none" stroke="#c9470f" stroke-width="1.5"/>
+</svg></button>
+            <button class="photo-thumb" data-photo="2" aria-label="放大查看前保险杠照片"><svg class="photo-scene" viewBox="0 0 208 156" role="img" aria-label="车身右前门维修对照示意图">
+  <defs><pattern id="grid-2" width="16" height="16" patternUnits="userSpaceOnUse"><path d="M16 0H0V16" fill="none" stroke="#c8d1ca" stroke-width=".6"/></pattern></defs>
+  <rect width="208" height="156" fill="#e4e9e4"/><rect width="208" height="156" fill="url(#grid-2)"/>
+  <path d="M24 105 38 66 70 49h68l35 23 14 33-8 12H32Z" fill="#78847c" stroke="#39463e" stroke-width="2"/>
+  <path d="m54 67 20-11h58l22 15-10 20H48Z" fill="#aab6ae" stroke="#56645b" stroke-width="1.5"/>
+  <path d="M82 57v32M128 58l5 32" stroke="#56645b" stroke-width="1.5"/>
+  <path d="M84 91h42v25H84z" fill="#c98258" stroke="#8d4b2a" stroke-width="1.5"/>
+  <path d="M89 96h32M89 102h24M89 108h28" stroke="#f2d4bf" stroke-width="2" stroke-linecap="round"/>
+  <circle cx="58" cy="116" r="17" fill="#252e28"/><circle cx="58" cy="116" r="8" fill="#9ba79f"/>
+  <circle cx="157" cy="116" r="17" fill="#252e28"/><circle cx="157" cy="116" r="8" fill="#9ba79f"/>
+  <path d="M16 136h176" stroke="#a9b3ac" stroke-width="2"/>
+  <text x="14" y="24" fill="#5c6960" font-family="monospace" font-size="8">REF / RIGHT FRONT DOOR</text>
+  <path d="M148 88h34m-6-5 6 5-6 5" fill="none" stroke="#c9470f" stroke-width="1.5"/>
+</svg></button>
+            <button class="photo-thumb" data-photo="3" aria-label="放大查看维修后翼子板照片"><svg class="photo-scene" viewBox="0 0 208 156" role="img" aria-label="车身右前门维修对照示意图">
+  <defs><pattern id="grid-3" width="16" height="16" patternUnits="userSpaceOnUse"><path d="M16 0H0V16" fill="none" stroke="#c8d1ca" stroke-width=".6"/></pattern></defs>
+  <rect width="208" height="156" fill="#e4e9e4"/><rect width="208" height="156" fill="url(#grid-3)"/>
+  <path d="M24 105 38 66 70 49h68l35 23 14 33-8 12H32Z" fill="#78847c" stroke="#39463e" stroke-width="2"/>
+  <path d="m54 67 20-11h58l22 15-10 20H48Z" fill="#aab6ae" stroke="#56645b" stroke-width="1.5"/>
+  <path d="M82 57v32M128 58l5 32" stroke="#56645b" stroke-width="1.5"/>
+  <path d="M84 91h42v25H84z" fill="#c98258" stroke="#8d4b2a" stroke-width="1.5"/>
+  <path d="M89 96h32M89 102h24M89 108h28" stroke="#f2d4bf" stroke-width="2" stroke-linecap="round"/>
+  <circle cx="58" cy="116" r="17" fill="#252e28"/><circle cx="58" cy="116" r="8" fill="#9ba79f"/>
+  <circle cx="157" cy="116" r="17" fill="#252e28"/><circle cx="157" cy="116" r="8" fill="#9ba79f"/>
+  <path d="M16 136h176" stroke="#a9b3ac" stroke-width="2"/>
+  <text x="14" y="24" fill="#5c6960" font-family="monospace" font-size="8">REF / RIGHT FRONT DOOR</text>
+  <path d="M148 88h34m-6-5 6 5-6 5" fill="none" stroke="#c9470f" stroke-width="1.5"/>
+</svg></button>
+          </div>
+          <div class="items-head"><h3>喷漆项目</h3><span>数量 × 单件幅数 · 返工不计总幅数</span></div>
+          <div class="item-list" id="item-list">
+            <article class="item-card" data-name="前保险杠" data-base="2">
+              <span><span class="item-name">前保险杠</span><span class="item-meta">数量 2 · 新件 0 · 普通漆</span></span>
+              <span class="item-result">4.0 <small>幅</small></span>
+              <span class="item-actions"><button data-replace>替换部位</button><button data-toast="可修改数量、新件数、特殊车漆和实际结算幅数">调整数量 / 幅数</button></span>
+            </article>
+            <article class="item-card" data-name="右前门" data-base="3.5">
+              <span><span class="item-name">右前门</span><span class="item-meta">数量 1 · 新件 0 · 普通漆</span></span>
+              <span class="item-result">3.5 <small>幅</small></span>
+              <span class="item-actions"><button data-replace>替换部位</button><button data-toast="可修改数量、新件数、特殊车漆和实际结算幅数">调整数量 / 幅数</button></span>
+            </article>
+            <article class="item-card" data-name="左后门" data-base="3">
+              <span><span class="item-name">左后门</span><span class="item-meta">数量 1 · 新件 0 · 普通漆</span></span>
+              <span class="item-result">3.0 <small>幅</small></span>
+              <span class="item-actions"><button data-replace>替换部位</button><button data-toast="可修改数量、新件数、特殊车漆和实际结算幅数">调整数量 / 幅数</button></span>
+            </article>
+          </div>
+          <button class="add-part" data-go="parts">＋ 添加部位 / OCR 识别</button>
+          <div style="height:18px"></div>
+        </div>
+        <div class="bottom-action">
+          <button class="secondary" id="edit-toggle">编辑工单</button>
+          <button class="primary" data-toast="原型演示：正式版将校验字段并逐项报告图片上传结果">审核通过</button>
+        </div>
+      </section>
+
+      <!-- PARTS -->
+      <section class="screen parts-screen" id="screen-parts" data-title="添加部位">
+        <div class="statusbar"><span>9:41</span><span class="status-icons">5G ▰▰▰</span></div>
+        <header class="parts-head">
+          <button class="icon-btn" id="parts-close" aria-label="关闭部位选择"><svg class="icon"><use href="#i-close"/></svg></button>
+          <h1 id="parts-title">添加部位</h1><button class="text-btn" id="ocr-action">拍照识别</button>
+        </header>
+        <div class="mode-switch" role="group" aria-label="选择录入方式">
+          <button class="active" data-mode="manual">手动选择</button><button data-mode="ocr">OCR 候选</button>
+        </div>
+        <div class="reference">
+          <div class="reference-main">
+            <svg class="photo-scene" viewBox="0 0 208 156" role="img" aria-label="车身右前门维修对照示意图">
+  <defs><pattern id="grid-4" width="16" height="16" patternUnits="userSpaceOnUse"><path d="M16 0H0V16" fill="none" stroke="#c8d1ca" stroke-width=".6"/></pattern></defs>
+  <rect width="208" height="156" fill="#e4e9e4"/><rect width="208" height="156" fill="url(#grid-4)"/>
+  <path d="M24 105 38 66 70 49h68l35 23 14 33-8 12H32Z" fill="#78847c" stroke="#39463e" stroke-width="2"/>
+  <path d="m54 67 20-11h58l22 15-10 20H48Z" fill="#aab6ae" stroke="#56645b" stroke-width="1.5"/>
+  <path d="M82 57v32M128 58l5 32" stroke="#56645b" stroke-width="1.5"/>
+  <path d="M84 91h42v25H84z" fill="#c98258" stroke="#8d4b2a" stroke-width="1.5"/>
+  <path d="M89 96h32M89 102h24M89 108h28" stroke="#f2d4bf" stroke-width="2" stroke-linecap="round"/>
+  <circle cx="58" cy="116" r="17" fill="#252e28"/><circle cx="58" cy="116" r="8" fill="#9ba79f"/>
+  <circle cx="157" cy="116" r="17" fill="#252e28"/><circle cx="157" cy="116" r="8" fill="#9ba79f"/>
+  <path d="M16 136h176" stroke="#a9b3ac" stroke-width="2"/>
+  <text x="14" y="24" fill="#5c6960" font-family="monospace" font-size="8">REF / RIGHT FRONT DOOR</text>
+  <path d="M148 88h34m-6-5 6 5-6 5" fill="none" stroke="#c9470f" stroke-width="1.5"/>
+</svg>
+            <span class="reference-label">对照工单照片 · 点击放大</span><span class="reference-count">1 / 3</span>
+          </div>
+        </div>
+        <div class="parts-tools">
+          <label class="searchbox">
+            <svg class="icon sm"><use href="#i-search"/></svg><input id="part-search" type="search" placeholder="搜索部位，如：前门 / 保险杠" aria-label="搜索部位">
+          </label>
+          <div class="category-row" role="group" aria-label="部位分类">
+            <button class="chip active">全部</button><button class="chip">前后杠</button><button class="chip">车门</button><button class="chip">翼子板</button><button class="chip">车顶</button>
+          </div>
+        </div>
+        <div class="part-list" id="part-list">
+          <div class="part-group-title">常用部位</div>
+          <button class="part-row selected" data-part="前保险杠" data-base="2"><span class="part-check"><svg class="icon sm"><use href="#i-check"/></svg></span><span class="part-name">前保险杠<small>含半杠 / 全杠规则</small></span><span class="part-base">2.0 幅</span></button>
+          <button class="part-row" data-part="后保险杠" data-base="2"><span class="part-check"><svg class="icon sm"><use href="#i-check"/></svg></span><span class="part-name">后保险杠</span><span class="part-base">2.0 幅</span></button>
+          <button class="part-row selected" data-part="右前门" data-base="3.5"><span class="part-check"><svg class="icon sm"><use href="#i-check"/></svg></span><span class="part-name">右前门<small>铝件 / 特殊漆规则可在下一步调整</small></span><span class="part-base">3.5 幅</span></button>
+          <button class="part-row" data-part="左前门" data-base="3.5"><span class="part-check"><svg class="icon sm"><use href="#i-check"/></svg></span><span class="part-name">左前门</span><span class="part-base">3.5 幅</span></button>
+          <button class="part-row" data-part="右后门" data-base="3"><span class="part-check"><svg class="icon sm"><use href="#i-check"/></svg></span><span class="part-name">右后门</span><span class="part-base">3.0 幅</span></button>
+          <button class="part-row last" data-part="左后门" data-base="3"><span class="part-check"><svg class="icon sm"><use href="#i-check"/></svg></span><span class="part-name">左后门</span><span class="part-base">3.0 幅</span></button>
+          <div class="part-group-title">车身覆盖件</div>
+          <button class="part-row" data-part="右前翼子板" data-base="2.5"><span class="part-check"><svg class="icon sm"><use href="#i-check"/></svg></span><span class="part-name">右前翼子板</span><span class="part-base">2.5 幅</span></button>
+          <button class="part-row last" data-part="发动机盖" data-base="3"><span class="part-check"><svg class="icon sm"><use href="#i-check"/></svg></span><span class="part-name">发动机盖</span><span class="part-base">3.0 幅</span></button>
+        </div>
+        <div class="selected-tray">
+          <div class="tray-info"><span>已选 <b id="selected-count">2</b> 个部位</span><span>预计 <b id="selected-total">5.5</b> 幅 · 数量可在详情调整</span></div>
+          <button class="tray-confirm" id="confirm-parts">确认添加</button>
+        </div>
+      </section>
+
+      <!-- STATS -->
+      <section class="screen" id="screen-stats" data-title="统计">
+        <div class="statusbar"><span>9:41</span><span class="status-icons">5G ▰▰▰</span></div>
+        <header class="appbar"><h1>数据统计</h1><select class="month-select" aria-label="统计月份"><option>2026年12月</option><option>2026年11月</option></select></header>
+        <div class="scroll-area screen-pad">
+          <div class="metric-grid">
+            <div class="card metric"><span>总幅数（不含返工）</span><b>128.5</b></div>
+            <div class="card metric"><span>结算金额</span><b>¥ 26,840</b></div>
+            <div class="card metric"><span>工单数量</span><b>18</b></div>
+            <div class="card metric"><span>返工率</span><b>5.6%</b></div>
+          </div>
+          <div class="section-head"><h2>近 6 个月幅数</h2><span class="muted" style="font-size:11px">单位：幅</span></div>
+          <div class="card bar-chart" aria-label="近六个月幅数柱状图">
+            <div class="bar-col"><span>96</span><div class="bar" style="height:72px"></div><span>7月</span></div>
+            <div class="bar-col"><span>112</span><div class="bar" style="height:88px"></div><span>8月</span></div>
+            <div class="bar-col"><span>104</span><div class="bar" style="height:80px"></div><span>9月</span></div>
+            <div class="bar-col"><span>121</span><div class="bar" style="height:98px"></div><span>10月</span></div>
+            <div class="bar-col"><span>116</span><div class="bar" style="height:92px"></div><span>11月</span></div>
+            <div class="bar-col"><span>129</span><div class="bar current" style="height:104px"></div><span>12月</span></div>
+          </div>
+          <div class="section-head"><h2>部位排行</h2><button data-toast="正式版支持按门店、员工和部位导出">导出</button></div>
+          <div class="card">
+            <button class="menu-row" data-toast="查看右前门工单"><span>右前门</span><span class="num">28.5 幅 →</span></button>
+            <button class="menu-row" data-toast="查看前保险杠工单"><span>前保险杠</span><span class="num">24.0 幅 →</span></button>
+            <button class="menu-row" data-toast="查看左后门工单"><span>左后门</span><span class="num">19.5 幅 →</span></button>
+          </div>
+        </div>
+        <nav class="tabbar" aria-label="底部导航">
+          <button class="tab" data-go="home"><svg class="icon"><use href="#i-home"/></svg>首页</button>
+          <button class="tab" data-go="orders"><svg class="icon"><use href="#i-order"/></svg>工单</button>
+          <button class="tab active" data-go="stats"><svg class="icon"><use href="#i-chart"/></svg>统计</button>
+          <button class="tab" data-go="profile"><svg class="icon"><use href="#i-user"/></svg>我的</button>
+        </nav>
+      </section>
+
+      <!-- PROFILE -->
+      <section class="screen" id="screen-profile" data-title="我的">
+        <div class="statusbar"><span>9:41</span><span class="status-icons">5G ▰▰▰</span></div>
+        <header class="appbar"><h1>我的</h1></header>
+        <div class="profile-head"><div class="avatar">陈</div><div><h2>陈师傅</h2><p>门店管理员 · 上海虹桥店</p></div></div>
+        <div class="menu-card">
+          <button class="menu-row" data-toast="查看本人任职期间的工单数据范围"><svg class="icon"><use href="#i-car"/></svg>车辆管理<span>›</span></button>
+          <button class="menu-row" data-go="parts"><svg class="icon"><use href="#i-pool"/></svg>图片池<span>6 张待处理 ›</span></button>
+          <button class="menu-row" data-toast="打开幅数调整"><svg class="icon"><use href="#i-adjust"/></svg>幅数调整<span>›</span></button>
+          <button class="menu-row" data-toast="任职门店与数据范围：按结算月份优先，未结算按创建时间"><svg class="icon"><use href="#i-order"/></svg>我的数据范围<span>›</span></button>
+        </div>
+        <div class="section-head" style="margin-left:18px"><h2>偏好</h2></div>
+        <div class="menu-card">
+          <button class="menu-row" data-toast="正式版清除已保存的原密码，仅保留账号"><span>登录与安全</span><span>›</span></button>
+          <button class="menu-row" data-toast="原型不执行退出登录"><span>退出登录</span><span>›</span></button>
+        </div>
+        <nav class="tabbar" style="margin-top:auto" aria-label="底部导航">
+          <button class="tab" data-go="home"><svg class="icon"><use href="#i-home"/></svg>首页</button>
+          <button class="tab" data-go="orders"><svg class="icon"><use href="#i-order"/></svg>工单</button>
+          <button class="tab" data-go="stats"><svg class="icon"><use href="#i-chart"/></svg>统计</button>
+          <button class="tab active" data-go="profile"><svg class="icon"><use href="#i-user"/></svg>我的</button>
+        </nav>
+      </section>
+
+      <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    </div>
+  </section>
+
+  <aside class="right-rail">
+    <div class="eyebrow">DIRECTION 02</div>
+    <h2 class="side-title" style="font-size:25px">钛黑工票</h2>
+    <p class="side-copy">硬质边界、单色状态、大数字。<br>橙色只引导下一步，不再让彩色卡片平分注意力。</p>
+    <div class="tokens">
+      <h2>核心色板</h2>
+      <div class="swatches">
+        <div class="swatch" style="background:#151a17" title="#151a17"></div>
+        <div class="swatch" style="background:#f2f3ef" title="#f2f3ef"></div>
+        <div class="swatch" style="background:#c9470f" title="#c9470f"></div>
+        <div class="swatch" style="background:#285f82" title="#285f82"></div>
+      </div>
+      <div class="token-note">INK #151A17<br>PAPER #F2F3EF<br>SAFETY ORANGE #C9470F<br>PLATE BLUE #285F82</div>
+    </div>
+    <div class="tokens">
+      <h2>落地要点</h2>
+      <p class="side-copy" style="margin-bottom:0">8pt 间距基线<br>44px 最小触摸区域<br>数字使用等宽数字<br>原生 dialog 管理弹层<br>减少动态效果偏好已适配</p>
+    </div>
+  </aside>
+</main>
+
+<dialog class="sheet" id="capture-dialog" aria-labelledby="capture-title">
+  <h1 id="capture-title">拍照建单</h1>
+  <p>一图一单，上传后可在列表合并；也可以先存入图片池，稍后识别补建。</p>
+  <div class="sheet-actions">
+    <button class="primary" data-toast="正式版唤起相机并逐张上传">拍照 / 从相册选择</button>
+    <button data-toast="正式版进入图片池上传">仅上传到图片池</button>
+    <button command="close" commandfor="capture-dialog">取消</button>
+  </div>
+</dialog>
+
+<dialog class="sheet" id="leave-dialog" aria-labelledby="leave-title">
+  <h1 id="leave-title">放弃未保存的修改？</h1>
+  <p>车牌、项目或图片的修改尚未保存。离开后，这些修改不会保留。</p>
+  <div class="sheet-actions">
+    <button class="primary" command="close" commandfor="leave-dialog">继续编辑</button>
+    <button class="danger" id="discard-change">放弃修改并离开</button>
+  </div>
+</dialog>
+
+<dialog class="preview-dialog" id="photo-dialog" aria-labelledby="photo-alt">
+  <div id="preview-image"></div>
+  <button class="close-preview" command="close" commandfor="photo-dialog">关闭</button>
+  <span id="photo-alt" hidden>工单照片预览</span>
+</dialog>
+
+<script>
+  const app = document.querySelector('.app')
+  const screens = [...document.querySelectorAll('.screen')]
+  const indexButtons = [...document.querySelectorAll('.index-btn')]
+  const toastEl = document.getElementById('toast')
+  let toastTimer
+  let currentScreen = 'home'
+  let previousScreen = 'home'
+  let isEditing = false
+  let dirty = false
+  let pendingLeave = null
+
+  function toast(message) {
+    clearTimeout(toastTimer)
+    toastEl.textContent = message
+    toastEl.classList.add('show')
+    toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2200)
+  }
+
+  function go(name, options = {}) {
+    const target = document.getElementById(`screen-${name}`)
+    if (!target) return
+    if (currentScreen !== name) previousScreen = currentScreen
+    currentScreen = name
+    screens.forEach(screen => screen.classList.toggle('active', screen === target))
+    indexButtons.forEach(button => button.classList.toggle('active', button.dataset.go === name))
+    target.querySelector('.scroll-area')?.scrollTo({ top: 0 })
+    if (options.filter) setStatusFilter(options.filter)
+    if (name === 'parts') {
+      const replacing = options.replace || false
+      document.getElementById('parts-title').textContent = replacing ? '替换部位' : '添加部位'
+      document.getElementById('confirm-parts').textContent = replacing ? '确认替换' : '确认添加'
+    }
+  }
+
+  document.addEventListener('click', event => {
+    const goButton = event.target.closest('[data-go]')
+    if (goButton) {
+      go(goButton.dataset.go, { filter: goButton.dataset.filter, replace: goButton.hasAttribute('data-replace') })
+      return
+    }
+    const toastButton = event.target.closest('[data-toast]')
+    if (toastButton) toast(toastButton.dataset.toast)
+    const photoButton = event.target.closest('[data-photo]')
+    if (photoButton) {
+      const scene = photoButton.querySelector('.photo-scene')
+      const preview = document.getElementById('preview-image')
+      preview.replaceChildren(scene.cloneNode(true))
+      document.getElementById('photo-dialog').showModal()
+    }
+  })
+
+  document.getElementById('capture-btn').addEventListener('click', () => {
+    document.getElementById('capture-dialog').showModal()
+  })
+
+  // Order filters and live search
+  let statusFilter = 'all'
+  const searchInput = document.getElementById('order-search')
+  const orderCards = [...document.querySelectorAll('.order-card')]
+
+  function applyOrderFilters() {
+    const query = searchInput.value.trim().toLowerCase().replace(/[·\s]/g, '')
+    let visible = 0
+    let total = 0
+    orderCards.forEach(card => {
+      const matchesStatus = statusFilter === 'all' || card.dataset.status === statusFilter
+      const haystack = card.dataset.search.toLowerCase().replace(/[·\s]/g, '')
+      const matchesQuery = !query || haystack.includes(query)
+      card.hidden = !(matchesStatus && matchesQuery)
+      if (!card.hidden) {
+        visible++
+        total += Number(card.querySelector('.order-count').firstChild.textContent)
+      }
+    })
+    document.getElementById('result-count').textContent = `当前显示 ${visible} 条示例`
+    document.getElementById('result-total').textContent = `合计 ${total.toFixed(1)} 幅`
+    document.getElementById('order-empty').hidden = visible !== 0
+  }
+
+  function setStatusFilter(status) {
+    statusFilter = status
+    document.querySelectorAll('#status-chips .chip').forEach(chip => {
+      chip.classList.toggle('active', chip.dataset.status === status)
+    })
+    applyOrderFilters()
+  }
+
+  document.getElementById('status-chips').addEventListener('click', event => {
+    const chip = event.target.closest('[data-status]')
+    if (chip) setStatusFilter(chip.dataset.status)
+  })
+  searchInput.addEventListener('input', applyOrderFilters)
+  document.getElementById('clear-filters').addEventListener('click', () => {
+    searchInput.value = ''
+    setStatusFilter('all')
+  })
+
+  // Detail editing / unsaved guard
+  const editButton = document.getElementById('edit-toggle')
+  editButton.addEventListener('click', () => {
+    isEditing = !isEditing
+    dirty = isEditing
+    editButton.textContent = isEditing ? '取消编辑' : '编辑工单'
+    document.querySelector('#screen-detail .bottom-action .primary').textContent = isEditing ? '保存修改' : '审核通过'
+    document.querySelectorAll('[data-replace], [data-toast="可修改数量、新件数、特殊车漆和实际结算幅数"]').forEach(button => {
+      button.style.display = isEditing ? '' : 'none'
+    })
+    toast(isEditing ? '已进入编辑模式；项目修改会实时重算合计' : '已退出编辑模式')
+  })
+
+  function requestLeave(action) {
+    if (dirty) {
+      pendingLeave = action
+      document.getElementById('leave-dialog').showModal()
+    } else action()
+  }
+
+  document.getElementById('detail-back').addEventListener('click', () => {
+    requestLeave(() => go('orders'))
+  })
+  document.getElementById('discard-change').addEventListener('click', () => {
+    dirty = false
+    isEditing = false
+    document.getElementById('leave-dialog').close()
+    editButton.textContent = '编辑工单'
+    document.querySelector('#screen-detail .bottom-action .primary').textContent = '审核通过'
+    pendingLeave?.()
+  })
+
+  // Part selection
+  const partRows = [...document.querySelectorAll('.part-row')]
+  function updateSelectedParts() {
+    const selected = partRows.filter(row => row.classList.contains('selected') && !row.hidden)
+    const total = selected.reduce((sum, row) => sum + Number(row.dataset.base), 0)
+    document.getElementById('selected-count').textContent = selected.length
+    document.getElementById('selected-total').textContent = total.toFixed(1)
+  }
+  partRows.forEach(row => {
+    row.addEventListener('click', () => {
+      row.classList.toggle('selected')
+      updateSelectedParts()
+    })
+  })
+  document.getElementById('part-search').addEventListener('input', event => {
+    const query = event.target.value.trim()
+    partRows.forEach(row => { row.hidden = query && !row.dataset.part.includes(query) })
+    updateSelectedParts()
+  })
+  document.getElementById('parts-close').addEventListener('click', () => go(previousScreen === 'parts' ? 'detail' : previousScreen))
+  document.getElementById('confirm-parts').addEventListener('click', () => {
+    const selected = partRows.filter(row => row.classList.contains('selected'))
+    const list = document.getElementById('item-list')
+    let added = 0
+    selected.forEach(row => {
+      if ([...list.querySelectorAll('.item-name')].some(item => item.textContent === row.dataset.part)) return
+      const article = document.createElement('article')
+      article.className = 'item-card'
+      article.dataset.name = row.dataset.part
+      article.dataset.base = row.dataset.base
+      article.innerHTML = `<span><span class="item-name">${row.dataset.part}</span><span class="item-meta">数量 1 · 新件 0 · 普通漆</span></span><span class="item-result">${Number(row.dataset.base).toFixed(1)} <small>幅</small></span>`
+      list.appendChild(article)
+      added++
+    })
+    const count = list.querySelectorAll('.item-card').length
+    const total = [...list.querySelectorAll('.item-card')].reduce((sum, item) => sum + Number(item.dataset.base), 0)
+    document.getElementById('part-count').textContent = count
+    document.getElementById('total-count').textContent = total.toFixed(1)
+    dirty = true
+    toast(added ? `已添加 ${added} 个部位，请核对数量与幅数` : '所选部位已在工单中')
+    go('detail')
+  })
+
+  document.querySelectorAll('[data-mode]').forEach(button => {
+    button.addEventListener('click', () => {
+      document.querySelectorAll('[data-mode]').forEach(item => item.classList.toggle('active', item === button))
+      if (button.dataset.mode === 'ocr') toast('OCR 候选按高/中/低置信度排列，确认后才填入')
+    })
+  })
+  document.getElementById('ocr-action').addEventListener('click', () => {
+    document.querySelector('[data-mode="ocr"]').click()
+    toast('正式版将拍照识别，并只填充空字段')
+  })
+
+  // Initial view: item edit shortcuts are hidden until edit mode.
+  document.querySelectorAll('#screen-detail .item-actions button').forEach(button => { button.style.display = 'none' })
+  updateSelectedParts()
+</script>
+</body>
+</html>

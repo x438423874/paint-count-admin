@@ -9,10 +9,9 @@ import { Log } from '@lib/infra/decorators/log.decorator';
 import { AuthenticatedRequest } from '@lib/infra/guard/auth-request.type';
 import { ApiRes } from '@lib/infra/rest/res.response';
 
-import { OcrService } from '../../service/ocr.service';
-import { PaintOcrLearningService } from '../../service/paint-ocr-learning.service';
-import { UserShopService } from '../../service/user-shop.service';
 import { maskCustomerName, maskPhone } from '../../service/customer-masking.util';
+import { OcrService } from '../../service/ocr.service';
+import { UserShopService } from '../../service/user-shop.service';
 import { WorkOrderAuditService } from '../../service/work-order-audit.service';
 import { WorkOrderExcelService } from '../../service/work-order-excel.service';
 import { WorkOrderLogService, WorkOrderLogAction } from '../../service/work-order-log.service';
@@ -35,7 +34,6 @@ export class WorkOrderController {
     private readonly mergeService: WorkOrderMergeService,
     private readonly settlementService: WorkOrderSettlementService,
     private readonly ocrService: OcrService,
-    private readonly ocrLearningService: PaintOcrLearningService,
     private readonly excelService: WorkOrderExcelService,
     private readonly noRuleService: WorkOrderNoRuleService,
     private readonly reconcileService: WorkOrderReconcileService,
@@ -82,6 +80,13 @@ export class WorkOrderController {
     for await (const part of (request as any).parts()) {
       if (part.type === 'file') {
         const buffer = await part.toBuffer();
+        if (part.file?.truncated) {
+          throw new BadRequestException('文件大小超限，请压缩后重试');
+        }
+        // busboy 超过 fileSize 限制时是「截断流」而非抛错，必须显式拒绝，否则会把半截残图入库
+        if (part.file?.truncated || buffer.length > 20 * 1024 * 1024) {
+          throw new BadRequestException('图片大小不能超过20MB，请压缩后重新上传');
+        }
         fileBuffers[part.fieldname] = buffer;
         if (!file) file = { buffer, filename: part.filename, mimetype: part.mimetype };
       } else {
@@ -115,6 +120,11 @@ export class WorkOrderController {
       throw new BadRequestException('图片大小不能超过20MB');
     }
 
+    if (fields.settlementMonth) {
+      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(fields.settlementMonth)) {
+        throw new BadRequestException('结算月份格式应为合法的 yyyy-MM');
+      }
+    }
     const shopId = fields.shopId || '';
     if (!shopId) {
       throw new BadRequestException('请选择门店');
@@ -127,8 +137,6 @@ export class WorkOrderController {
     const thumbnailBuffer = fileBuffers.thumbnail || null;
     // 是否启用 OCR 识别（默认启用）。批量上传时可关闭以加速创建
     const enableOcr = fields.enableOcr !== 'false';
-    // OCR 识别模式：basic（仅基础资料）/ items（仅部位）/ all（全部），默认 basic
-    const ocrMode = (fields.ocrMode as 'basic' | 'items' | 'all') || 'basic';
 
     // 优先使用前端传入的值
     const plateNumber = fields.plateNumber || undefined;
@@ -149,10 +157,9 @@ export class WorkOrderController {
     let ocrVin = '';
     let ocrBrand = '';
     let ocrDate = '';
-    let ocrItems: { categoryId: string; quantity: number; newPartQuantity: number }[] | undefined;
     if (enableOcr) {
       try {
-        const ocrResult = await this.ocrService.recognizeWithTemplate(buffer, shopId, ocrMode);
+        const ocrResult = await this.ocrService.recognizeWithTemplate(buffer, shopId);
         ocrPlateNumber = ocrResult.plateNumber || '';
         ocrOrderNo = ocrResult.orderNo || '';
         ocrCustomerName = ocrResult.customerName || '';
@@ -161,10 +168,6 @@ export class WorkOrderController {
         ocrVin = ocrResult.vin || '';
         ocrBrand = ocrResult.brand || '';
         ocrDate = ocrResult.date || '';
-        // 提取匹配成功的部位项
-        ocrItems = (ocrResult.items || [])
-          .filter(it => it.matched && it.categoryId)
-          .map(it => ({ categoryId: it.categoryId!, quantity: it.quantity, newPartQuantity: it.newPartQuantity }));
       } catch {
         // OCR 失败不阻塞创建
       }
@@ -180,7 +183,7 @@ export class WorkOrderController {
     const finalBrand = brand || ocrBrand || undefined;
     const finalOrderDate = orderDate || ocrDate || undefined;
 
-    const saved = await this.workOrderService.quickCreate(shopId, buffer, file.filename, file.mimetype, settlementMonth, finalPlateNumber, finalOrderNo, thumbnailBuffer, finalCustomerName, finalPhone, finalCarModel, finalVin, finalBrand, finalOrderDate, ocrItems);
+    const saved = await this.workOrderService.quickCreate(shopId, buffer, file.filename, file.mimetype, settlementMonth, finalPlateNumber, finalOrderNo, thumbnailBuffer, finalCustomerName, finalPhone, finalCarModel, finalVin, finalBrand, finalOrderDate);
     return ApiRes.success(saved);
   }
 
@@ -194,22 +197,20 @@ export class WorkOrderController {
     const parts = request.parts();
     const files: { id: string; filename: string; buffer: Buffer }[] = [];
     let shopId = '';
-    let ocrMode: 'basic' | 'items' | 'all' = 'all';
 
     for await (const part of parts) {
       if (part.type === 'file') {
         const id = part.fieldname;
-        if (!id || id === 'shopId' || id === 'items' || id === 'ocrMode') continue;
+        if (!id || id === 'shopId') continue;
         const buffer = await part.toBuffer();
+        if (part.file?.truncated) {
+          throw new BadRequestException('文件大小超限，请压缩后重试');
+        }
         if (buffer.length <= 20 * 1024 * 1024) {
           files.push({ id, filename: part.filename, buffer });
         }
-      } else {
-        if (part.fieldname === 'shopId') shopId = part.value as string;
-        if (part.fieldname === 'ocrMode') {
-          const v = part.value as string;
-          if (v === 'basic' || v === 'items' || v === 'all') ocrMode = v;
-        }
+      } else if (part.fieldname === 'shopId') {
+        shopId = part.value as string;
       }
     }
 
@@ -222,7 +223,7 @@ export class WorkOrderController {
 
     for (const file of files) {
       try {
-        const result = await this.ocrService.recognizeWithTemplate(file.buffer, shopId, ocrMode);
+        const result = await this.ocrService.recognizeWithTemplate(file.buffer, shopId);
         const warnings: string[] = [];
         if (!result.plateNumber) warnings.push('未识别到车牌号');
         if (!result.orderNo) warnings.push('未识别到工单号');
@@ -253,7 +254,7 @@ export class WorkOrderController {
           fileName: file.filename,
           thumbnail: '',
           result: {
-            plateNumber: '', orderNo: '', customerName: '', phone: '', carModel: '', carSeries: '', vin: '', brand: '', date: '', rawText: '', items: [],
+            plateNumber: '', orderNo: '', customerName: '', phone: '', carModel: '', carSeries: '', vin: '', brand: '', date: '', rawText: '',
           },
           warnings: [msg],
           valid: false,
@@ -271,7 +272,8 @@ export class WorkOrderController {
   async batchCreate(@Req() request: FastifyRequest) {
     // 角色权限：批量创建仅超管/门店管理员
     const parts = request.parts();
-    const files = new Map<string, { filename: string; buffer: Buffer }>();
+    const files = new Map<string, { filename: string; buffer: Buffer; mimetype: string }>();
+    const oversizeIds = new Set<string>();
     let shopId = '';
     let itemsJson = '';
 
@@ -279,8 +281,13 @@ export class WorkOrderController {
       if (part.type === 'file') {
         const id = part.fieldname;
         const buffer = await part.toBuffer();
-        if (buffer.length <= 20 * 1024 * 1024) {
-          files.set(id, { filename: part.filename, buffer });
+        if (part.file?.truncated) {
+          throw new BadRequestException('文件大小超限，请压缩后重试');
+        }
+        if (part.file?.truncated || buffer.length > 20 * 1024 * 1024) {
+          oversizeIds.add(id);
+        } else {
+          files.set(id, { filename: part.filename, buffer, mimetype: part.mimetype });
         }
       } else {
         if (part.fieldname === 'shopId') shopId = part.value as string;
@@ -304,6 +311,10 @@ export class WorkOrderController {
     const errors: { id: string; message: string }[] = [];
 
     for (const item of items) {
+      if (oversizeIds.has(item.id)) {
+        errors.push({ id: item.id, message: '图片大小不能超过20MB，请压缩后重试' });
+        continue;
+      }
       const file = files.get(item.id);
       if (!file) {
         errors.push({ id: item.id, message: '未找到对应图片' });
@@ -314,7 +325,7 @@ export class WorkOrderController {
           shopId,
           file.buffer,
           file.filename,
-          'image/jpeg',
+          file.mimetype || 'image/jpeg',
           item.settlementMonth,
           item.plateNumber,
           item.orderNo,
@@ -325,7 +336,6 @@ export class WorkOrderController {
           item.vin,
           item.brand,
           item.orderDate,
-          item.items,
         );
         created.push(saved);
       } catch (e: any) {
@@ -333,7 +343,7 @@ export class WorkOrderController {
       }
     }
 
-    return ApiRes.success({ created, errors, total: items.length });
+    return ApiRes.success({ created, errors, total: items.length, success: created.length, failed: errors.length });
   }
 
   @Post('ocr')
@@ -354,8 +364,6 @@ export class WorkOrderController {
 
     // 从表单字段获取 shopId，用于模板匹配
     const shopId = fields.shopId || undefined;
-    // OCR 识别模式：basic（仅基础资料）/ items（仅部位）/ all（全部），默认 basic
-    const ocrMode = (fields.ocrMode as 'basic' | 'items' | 'all') || 'basic';
 
     // 数据权限：校验用户是否有权访问该门店
     if (shopId) {
@@ -363,7 +371,7 @@ export class WorkOrderController {
     }
 
     try {
-      const result = await this.ocrService.recognizeWithTemplate(buffer, shopId, ocrMode);
+      const result = await this.ocrService.recognizeWithTemplate(buffer, shopId);
       return ApiRes.success(result);
     } catch (e) {
       // 透传 OCR 服务不可用等明确错误信息，便于前端提示用户
@@ -467,7 +475,7 @@ export class WorkOrderController {
     if (dto.id) {
       await this.userShopService.assertWorkOrderAccess(req.user.uid, dto.id);
     }
-    const data = await this.auditService.audit(dto);
+    const data = await this.auditService.audit({ id: dto.id, auditedBy: req.user?.username || req.user?.uid || dto.auditedBy });
     const audited = dto.id ? await this.workOrderService.findById(dto.id, false) : null;
     this.logOrderAction(req, audited ? { id: audited.id, orderNo: audited.orderNo, shopId: audited.shopId } : null, 'AUDIT');
     return ApiRes.success(data);
@@ -520,8 +528,10 @@ export class WorkOrderController {
   @ApiOperation({ summary: '分页查询工单（重复工单排前面，含结算历史）' })
   async page(@Query() dto: PageWorkOrderDto, @Request() req: AuthenticatedRequest) {
     // 数据权限：按门店在岗期过滤（超管/财务不限制）
-    const orderScope = await this.userShopService.getOrderAccessScope(req.user.uid);
-    const viewCustomer = await this.userShopService.canViewCustomerInfo(req.user.uid);
+    const [orderScope, viewCustomer] = await Promise.all([
+      this.userShopService.getOrderAccessScope(req.user.uid),
+      this.userShopService.canViewCustomerInfo(req.user.uid),
+    ]);
     const data = await this.workOrderService.page(dto, orderScope, viewCustomer);
     return ApiRes.success(data);
   }
@@ -531,8 +541,11 @@ export class WorkOrderController {
   async findByOrderNo(
     @Query('orderNo') orderNo: string,
     @Query('shopId') shopId?: string,
+    @Request() req?: AuthenticatedRequest,
   ) {
-    const data = await this.workOrderService.findSettlementsByOrderNo(orderNo, shopId);
+    if (shopId) await this.userShopService.assertShopAccess(req!.user.uid, shopId);
+    const orderScope = await this.userShopService.getOrderAccessScope(req!.user.uid);
+    const data = await this.workOrderService.findSettlementsByOrderNo(orderNo, shopId, orderScope);
     return ApiRes.success(data);
   }
 
@@ -543,11 +556,14 @@ export class WorkOrderController {
     @Param('orderNo') orderNo: string,
     @Query('excludeId') excludeId?: string,
     @Query('settlementMonth') settlementMonth?: string,
+    @Query('shopId') shopId?: string,
   ) {
     // 数据权限：仅返回当前用户有权访问的门店（在岗期内）的重复工单
-    const orderScope = await this.userShopService.getOrderAccessScope(req.user.uid);
-    const viewCustomer = await this.userShopService.canViewCustomerInfo(req.user.uid);
-    const data = await this.mergeService.findDuplicateOrders(orderNo, excludeId, orderScope, settlementMonth);
+    const [orderScope, viewCustomer] = await Promise.all([
+      this.userShopService.getOrderAccessScope(req.user.uid),
+      this.userShopService.canViewCustomerInfo(req.user.uid),
+    ]);
+    const data = await this.mergeService.findDuplicateOrders(orderNo, excludeId, orderScope, settlementMonth, shopId);
     // 客户信息脱敏：与工单列表/详情同一口径（完结数据脱敏）
     if (!viewCustomer) {
       for (const record of data || []) {
@@ -755,6 +771,7 @@ export class WorkOrderController {
   }
 
   @Post(':id/images')
+  @UsePermissions({ resource: 'paint:work-order', action: 'update' })
   @Throttle({ default: { limit: 30, ttl: 60000 } }) // 每分钟30次：图片上传
   @ApiOperation({ summary: '上传工单图片' })
   async uploadImage(@Param('id') id: string, @Req() request: FastifyRequest) {
@@ -787,6 +804,7 @@ export class WorkOrderController {
   }
 
   @Delete('images/:imageId')
+  @UsePermissions({ resource: 'paint:work-order', action: 'update' })
   @ApiOperation({ summary: '删除工单图片' })
   async removeImage(@Param('imageId') imageId: string, @Request() req: AuthenticatedRequest) {
     // 删除图片需校验图片所属工单的门店权限
@@ -813,6 +831,9 @@ export class WorkOrderController {
     for await (const part of parts) {
       if (part.type === 'file') {
         fileBuffer = await part.toBuffer();
+        if ((part as any).file?.truncated) {
+          throw new BadRequestException('文件大小不能超过20MB');
+        }
       } else if (part.type === 'field') {
         if (part.fieldname === 'shopId') shopId = part.value;
         if (part.fieldname === 'settlementMonth') settlementMonth = part.value;
@@ -886,6 +907,9 @@ export class WorkOrderController {
     for await (const part of parts) {
       if (part.type === 'file') {
         fileBuffer = await part.toBuffer();
+        if ((part as any).file?.truncated) {
+          throw new BadRequestException('文件大小不能超过20MB');
+        }
       } else if (part.type === 'field') {
         if (part.fieldname === 'shopId') shopId = part.value;
       }
@@ -957,26 +981,11 @@ export class WorkOrderController {
   }
 
   @Get('category-frequency')
-  @ApiOperation({ summary: '获取门店部位历史频次（L3 常用部位排序与歧义消解）' })
+  @ApiOperation({ summary: '获取门店部位历史频次（手动选部位下拉按常用排序）' })
   async categoryFrequency(@Query('shopId') shopId: string, @Request() req: AuthenticatedRequest) {
     if (!shopId) throw new BadRequestException('请指定门店');
     await this.userShopService.assertShopAccess(req.user.uid, shopId);
-    return ApiRes.success(await this.ocrLearningService.getFrequencies(shopId));
-  }
-
-  @Post('ocr-correction')
-  @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: '记录 OCR 部位人工改判（图上原文 → 系统部位，学习闭环）' })
-  async ocrCorrection(
-    @Body() body: { shopId: string; rawText: string; categoryId: string },
-    @Request() req: AuthenticatedRequest,
-  ) {
-    if (!body?.shopId || !body?.rawText || !body?.categoryId) {
-      throw new BadRequestException('参数不完整');
-    }
-    await this.userShopService.assertShopOnDuty(req.user.uid, body.shopId);
-    await this.ocrLearningService.recordCorrection(body.shopId, body.rawText, body.categoryId);
-    return ApiRes.ok();
+    return ApiRes.success(await this.workOrderService.getCategoryFrequencies(shopId));
   }
 
   @Get('ocr-config')

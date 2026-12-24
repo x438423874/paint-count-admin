@@ -1,14 +1,11 @@
 <script setup lang="tsx">
-import { h, onMounted, reactive, ref } from 'vue';
+import { computed, h, onMounted, reactive, ref } from 'vue';
 import {
   NButton,
-  NCard,
   NDataTable,
   NDatePicker,
   NDrawer,
   NDrawerContent,
-  NForm,
-  NFormItem,
   NPopconfirm,
   NSelect,
   NSpace,
@@ -29,11 +26,21 @@ import {
   sealSettlementMonth,
   unsealSettlementMonth
 } from '@/service/api/paint';
-import { canSealOperate } from '@/utils/permission';
 import { useShopOptions } from '@/hooks/business/use-shop-options';
+import { buttonIcon } from '@/utils/icon-slot';
+import { canReadSeal, canSeal, canUnseal } from '@/utils/permission';
+import EmptyState from '@/components/common/EmptyState.vue';
+import DataTableCard from '@/components/paint/DataTableCard.vue';
+import FilterBar from '@/components/paint/FilterBar.vue';
+import PageHeader from '@/components/paint/PageHeader.vue';
 
 const message = useMessage();
 const dialog = useDialog();
+
+// 封单/解封/查看为三个独立权限点：paint:seal:{seal|unseal|read}
+const allowSeal = computed(() => canSeal());
+const allowUnseal = computed(() => canUnseal());
+const allowRead = computed(() => canReadSeal());
 
 // 状态文案/颜色统一走 constants/paint（原先本页自维护一份，与工单列表口径漂移）
 const STATUS_LABEL: Record<PaintOrderStatus, string> = paintOrderStatusLabel;
@@ -68,6 +75,13 @@ const pagination = reactive({
 });
 
 async function loadData() {
+  // 后端封单读接口需 paint:seal:read，无权限时不发请求
+  if (!allowRead.value) {
+    data.value = [];
+    summary.value = null;
+    pagination.itemCount = 0;
+    return;
+  }
   loading.value = true;
   try {
     const { data: res, error } = await fetchSealOverview({
@@ -107,6 +121,10 @@ function handleReset() {
 }
 
 function confirmSeal(row: SealOverviewItem) {
+  if (!allowSeal.value) {
+    message.warning('无权限封单');
+    return;
+  }
   if (!row.hasData) {
     message.warning(`${row.shopName} ${row.month} 当月无工单数据，无需封单`);
     return;
@@ -119,9 +137,9 @@ function confirmSeal(row: SealOverviewItem) {
   if (row.pendingCount > 0) {
     dialog.warning({
       title: '存在待审核工单',
-      content: `「${row.shopName} - ${row.month}」尚有 ${row.pendingCount} 单（${Number(
-        row.pendingPaintCount
-      ).toFixed(1)} 幅）未审核。未审核单的幅数也会计入该月结算金额，封单后将无法再审核。确认要强制封单吗？`,
+      content: `「${row.shopName} - ${row.month}」尚有 ${row.pendingCount} 单（${Number(row.pendingPaintCount).toFixed(
+        1
+      )} 幅）未审核。未审核单的幅数也会计入该月结算金额，封单后将无法再审核。确认要强制封单吗？`,
       positiveText: '强制封单',
       negativeText: '取消',
       onPositiveClick: () => doSeal(row, true)
@@ -139,6 +157,10 @@ function confirmSeal(row: SealOverviewItem) {
 }
 
 async function doSeal(row: SealOverviewItem, force = false) {
+  if (!allowSeal.value) {
+    message.warning('无权限封单');
+    return;
+  }
   try {
     await sealSettlementMonth(row.shopId, row.month, force);
     message.success('封单成功，该月工单已锁定');
@@ -151,6 +173,10 @@ async function doSeal(row: SealOverviewItem, force = false) {
 /** 一键封单：按当前月份封单所有「有数据且未封单」的门店；有 待审核/无数据 的门店自动跳过并提示 */
 const batchSealing = ref(false);
 async function handleBatchSeal() {
+  if (!allowSeal.value) {
+    message.warning('无权限封单');
+    return;
+  }
   const month = formatMonth(filters.month);
   if (!month) {
     message.warning('请先选择月份，再一键封单');
@@ -177,16 +203,20 @@ async function handleBatchSeal() {
     negativeText: '取消',
     onPositiveClick: async () => {
       batchSealing.value = true;
-      let ok = 0;
-      const failed: string[] = [];
-      for (const row of willSeal) {
-        try {
-          await sealSettlementMonth(row.shopId, row.month);
-          ok += 1;
-        } catch (e: any) {
-          failed.push(`${row.shopName}：${e?.message || '失败'}`);
-        }
-      }
+      const result = await willSeal.reduce(
+        async (accPromise, row) => {
+          const acc = await accPromise;
+          try {
+            await sealSettlementMonth(row.shopId, row.month);
+            acc.ok += 1;
+          } catch (e: any) {
+            acc.failed.push(`${row.shopName}：${e?.message || '失败'}`);
+          }
+          return acc;
+        },
+        Promise.resolve({ ok: 0, failed: [] as string[] })
+      );
+      const { ok, failed } = result;
       batchSealing.value = false;
       if (failed.length > 0) {
         message.error(`封单完成 ${ok} 家，失败 ${failed.length} 家：${failed.join('；')}`);
@@ -199,6 +229,10 @@ async function handleBatchSeal() {
 }
 
 async function doUnseal(row: SealOverviewItem) {
+  if (!allowUnseal.value) {
+    message.warning('无权限解封');
+    return;
+  }
   try {
     await unsealSettlementMonth(row.shopId, row.month);
     message.success('已解封，该月工单可继续操作');
@@ -246,7 +280,30 @@ function handleDetailPageChange(p: number) {
   loadDetail();
 }
 
-const allowSealOperate = canSealOperate();
+function renderSealAction(row: SealOverviewItem) {
+  if (row.isSealed) {
+    if (!allowUnseal.value) return null;
+    return h(
+      NPopconfirm,
+      { onPositiveClick: () => doUnseal(row) },
+      {
+        default: () => '确定解封该月？解封后可继续操作工单',
+        trigger: () =>
+          h(
+            NButton,
+            { size: 'small', type: 'warning' },
+            { icon: buttonIcon('mdi:lock-open-variant'), default: () => '解封' }
+          )
+      }
+    );
+  }
+  if (!allowSeal.value) return null;
+  return h(
+    NButton,
+    { size: 'small', type: 'primary', onClick: () => confirmSeal(row) },
+    { icon: buttonIcon('mdi:lock'), default: () => '封单' }
+  );
+}
 
 const columns: DataTableColumns<SealOverviewItem> = [
   { title: '门店', key: 'shopName', minWidth: 140 },
@@ -274,20 +331,11 @@ const columns: DataTableColumns<SealOverviewItem> = [
     render: row =>
       row.isSealed
         ? h(
-            NSpace,
-            { vertical: true, size: 2 },
-            {
-              default: () => [
-                h(NTag, { type: 'success' }, { default: () => '已封单' }),
-                h(
-                  NText,
-                  { depth: 3, style: 'font-size:12px' },
-                  { default: () => (row.sealedAt ? `封单于 ${row.sealedAt.slice(0, 10)}` : '') }
-                )
-              ]
-            }
+            NTag,
+            { type: 'success', bordered: false },
+            { default: () => (row.sealedAt ? `已封单 · ${row.sealedAt.slice(0, 10)}` : '已封单') }
           )
-        : h(NTag, { type: 'default' }, { default: () => '未封单' })
+        : h(NTag, { type: 'default', bordered: false }, { default: () => '未封单' })
   },
   {
     title: '操作',
@@ -303,25 +351,9 @@ const columns: DataTableColumns<SealOverviewItem> = [
             h(
               NButton,
               { size: 'small', onClick: () => openDetail(row), disabled: !row.hasData },
-              { default: () => '查看明细' }
+              { icon: buttonIcon('mdi:eye'), default: () => '查看明细' }
             ),
-            // 封单/解封为超管专属操作：无权限时不渲染按钮
-            allowSealOperate && row.isSealed
-              ? h(
-                  NPopconfirm,
-                  { onPositiveClick: () => doUnseal(row) },
-                  {
-                    default: () => '确定解封该月？解封后可继续操作工单',
-                    trigger: () => h(NButton, { size: 'small', type: 'warning' }, { default: () => '解封' })
-                  }
-                )
-              : allowSealOperate
-                ? h(
-                    NButton,
-                    { size: 'small', type: 'primary', onClick: () => confirmSeal(row) },
-                    { default: () => '封单' }
-                  )
-                : null
+            renderSealAction(row)
           ]
         }
       )
@@ -349,94 +381,179 @@ onMounted(() => {
 </script>
 
 <template>
-  <div>
-    <NCard title="封单管理" :bordered="false">
-      <NSpace vertical :size="16">
-        <NAlert v-if="summary" :type="summary.shopsWithoutData > 0 || summary.pendingOrderTotal > 0 ? 'warning' : 'success'" :bordered="false">
-          结算就绪度：本月有数据的门店 {{ summary.shopsWithData }} 家
-          <template v-if="summary.shopsWithoutData > 0">、无数据门店 {{ summary.shopsWithoutData }} 家（注意漏导入）</template>
-          、待审核 {{ summary.pendingOrderTotal }} 单 / {{ Number(summary.pendingPaintTotal).toFixed(1) }} 幅
-          、已封单 {{ summary.sealedCount }} 家。待审核单的幅数也会计入该月结算金额，建议审核完毕后再封单。
-        </NAlert>
-        <NAlert v-else type="default" :bordered="false">
-          提示：选择「月份」可查看该月全部启用门店的结算就绪度（含无数据门店提醒），并可一键封单。
-        </NAlert>
+  <div class="seal-page">
+    <PageHeader icon="mdi:seal" title="封单管理">
+      <template #sub>
+        <template v-if="summary">
+          结算就绪度：有数据门店
+          <b class="seal-strong">{{ summary.shopsWithData }}</b>
+          家
+          <template v-if="summary.shopsWithoutData > 0">
+            · 无数据门店
+            <b class="seal-strong is-warn">{{ summary.shopsWithoutData }}</b>
+            家（注意漏导入）
+          </template>
+          · 待审核
+          <b class="seal-strong" :class="{ 'is-warn': summary.pendingOrderTotal > 0 }">
+            {{ summary.pendingOrderTotal }} 单 / {{ Number(summary.pendingPaintTotal).toFixed(1) }} 幅
+          </b>
+          · 已封单
+          <b class="seal-strong">{{ summary.sealedCount }}</b>
+          家
+        </template>
+        <template v-else>选择月份可查看该月全部启用门店的结算就绪度（含无数据门店提醒），并可一键封单</template>
+      </template>
+      <template #actions>
+        <NButton :loading="loading" @click="handleSearch">
+          <template #icon><SvgIcon icon="mdi:refresh" /></template>
+          刷新
+        </NButton>
+        <NPopconfirm @positive-click="handleBatchSeal">
+          <template #trigger>
+            <NButton type="primary" :loading="batchSealing" :disabled="!filters.month || !allowSeal">
+              <template #icon><SvgIcon icon="mdi:lock-outline" /></template>
+              一键封单
+            </NButton>
+          </template>
+          将按所选月份封单所有「有数据且无待审核」的门店，有待审核 / 无数据的门店会跳过并列出。确认继续？
+        </NPopconfirm>
+      </template>
+    </PageHeader>
 
-        <NForm inline :model="filters" @submit.prevent="handleSearch">
-          <NFormItem label="门店">
-            <NSelect
-              v-model:value="filters.shopId"
-              :options="shopOptions"
-              placeholder="全部门店"
-              clearable
-              style="width: 200px"
-            />
-          </NFormItem>
-          <NFormItem label="月份">
-            <NDatePicker
-              v-model:value="filters.month"
-              type="month"
-              placeholder="全部月份"
-              clearable
-              style="width: 180px"
-            />
-          </NFormItem>
-          <NFormItem>
-            <NSpace>
-              <NButton type="primary" @click="handleSearch">查询</NButton>
-              <NButton @click="handleReset">重置</NButton>
-              <NPopconfirm @positive-click="handleBatchSeal">
-                <template #trigger>
-                  <NButton type="error" ghost :loading="batchSealing" :disabled="!filters.month">
-                    一键封单（按所选月份）
-                  </NButton>
-                </template>
-                将按所选月份封单所有「有数据且无待审核」的门店，有 待审核/无数据 的门店会跳过并列出。确认继续？
-              </NPopconfirm>
-            </NSpace>
-          </NFormItem>
-        </NForm>
+    <div v-if="!allowRead" class="is-warn seal-hint">
+      <SvgIcon icon="mdi:alert-circle-outline" class="text-16px" />
+      <span>当前账号无封单数据查看权限，请联系管理员分配「封单查看（paint:seal:read）」权限。</span>
+    </div>
+    <div v-if="allowRead && summary && (summary.shopsWithoutData > 0 || summary.pendingOrderTotal > 0)" class="is-warn seal-hint">
+      <SvgIcon icon="mdi:alert-circle-outline" class="text-16px" />
+      <span>待审核单的幅数也会计入该月结算金额，建议审核完毕后再封单；无数据门店请先确认是否漏导入。</span>
+    </div>
 
-        <NDataTable
-          :columns="columns"
-          :data="data"
-          :loading="loading"
-          :pagination="pagination"
-          :remote="true"
-          :bordered="true"
-          :single-line="false"
-          :scroll-x="1000"
-          :row-class-name="row => (row.hasData ? '' : 'seal-row-nodata')"
-          @update:page="handlePageChange"
-          @update:page-size="handlePageSizeChange"
-        />
-      </NSpace>
-    </NCard>
+    <FilterBar>
+      <NSelect
+        v-model:value="filters.shopId"
+        :options="shopOptions"
+        placeholder="全部门店"
+        clearable
+        class="seal-shop"
+        @update:value="handleSearch"
+      />
+      <NDatePicker
+        v-model:value="filters.month"
+        type="month"
+        placeholder="全部月份"
+        clearable
+        class="seal-month"
+        @update:value="handleSearch"
+      />
+      <NButton class="cc-btn-soft" @click="handleSearch">
+        <template #icon><SvgIcon icon="mdi:magnify" /></template>
+        查询
+      </NButton>
+      <NButton quaternary class="seal-reset" @click="handleReset">
+        <template #icon><SvgIcon icon="mdi:restore" /></template>
+        重置
+      </NButton>
+      <template #summary>
+        共
+        <b class="seal-strong">{{ pagination.itemCount }}</b>
+        条
+      </template>
+    </FilterBar>
 
-    <NDrawer v-model:show="showDetail" :width="920">
-      <NDrawerContent :title="detailRow ? `封单明细 - ${detailRow.shopName} - ${detailRow.month}` : '封单明细'">
-        <NSpace vertical :size="12">
-          <NDataTable
-            :columns="detailColumns"
-            :data="detailData"
-            :loading="detailLoading"
-            :pagination="detailPagination"
-            :remote="true"
-            :bordered="true"
-            :single-line="false"
-            :scroll-x="700"
-            @update:page="handleDetailPageChange"
+    <DataTableCard>
+      <NDataTable
+        :columns="columns"
+        :data="data"
+        :loading="loading"
+        :pagination="pagination"
+        :remote="true"
+        :bordered="false"
+        :single-line="false"
+        :scroll-x="1000"
+        :row-class-name="(row: SealOverviewItem) => (row.hasData ? '' : 'seal-row-nodata')"
+        class="seal-table"
+        @update:page="handlePageChange"
+        @update:page-size="handlePageSizeChange"
+      >
+        <template #empty>
+          <EmptyState
+            title="暂无封单数据"
+            description="调整门店或月份筛选条件后重试"
+            icon="mdi:lock-open-variant-outline"
           />
-        </NSpace>
+        </template>
+      </NDataTable>
+    </DataTableCard>
+
+    <NDrawer v-model:show="showDetail" :width="920" class="cc-drawer">
+      <NDrawerContent
+        :title="detailRow ? `封单明细 - ${detailRow.shopName} - ${detailRow.month}` : '封单明细'"
+        closable
+      >
+        <NDataTable
+          :columns="detailColumns"
+          :data="detailData"
+          :loading="detailLoading"
+          :pagination="detailPagination"
+          :remote="true"
+          :bordered="false"
+          :single-line="false"
+          :scroll-x="700"
+          class="seal-table"
+          @update:page="handleDetailPageChange"
+        />
       </NDrawerContent>
     </NDrawer>
   </div>
 </template>
 
-
 <style scoped>
-:deep(.seal-row-nodata td) {
-  color: #b0b0b0;
-  background-color: #fafafa;
+.seal-page {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 500px;
+}
+
+.seal-strong {
+  color: var(--w-ink);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.seal-strong.is-warn {
+  color: var(--w-orange-t);
+}
+
+.seal-hint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  font-size: 12.5px;
+}
+
+.seal-hint.is-warn {
+  background: var(--w-orange-50);
+  color: var(--w-orange-t);
+}
+
+.seal-shop {
+  width: 180px;
+}
+
+.seal-month {
+  width: 150px;
+}
+
+.seal-reset {
+  color: var(--w-ink3);
+}
+
+.seal-table :deep(.seal-row-nodata td) {
+  color: var(--w-ink4);
+  background-color: var(--w-table-head);
 }
 </style>

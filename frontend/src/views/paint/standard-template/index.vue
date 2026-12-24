@@ -1,8 +1,11 @@
 <script setup lang="tsx">
 import { ref } from 'vue';
-import { NButton, NPopconfirm, NSpace, NTag } from 'naive-ui';
+import { NButton, NPopconfirm, NTag } from 'naive-ui';
 import { deleteStandardTemplate, fetchStandardTemplateById, fetchStandardTemplateList } from '@/service/api';
+import { buttonIcon } from '@/utils/icon-slot';
 import EmptyState from '@/components/common/EmptyState.vue';
+import DataTableCard from '@/components/paint/DataTableCard.vue';
+import PageHeader from '@/components/paint/PageHeader.vue';
 import TemplateOperateDrawer from './modules/template-operate-drawer.vue';
 
 const loading = ref(false);
@@ -113,14 +116,20 @@ const columns = [
     render: (row: any) => (
       <div class="flex-center gap-8px">
         <NButton type="primary" ghost size="small" onClick={() => handleEdit(row)}>
-          编辑
+          {{
+            icon: buttonIcon('mdi:pencil'),
+            default: () => '编辑'
+          }}
         </NButton>
         <NPopconfirm onPositiveClick={() => handleDelete(row.id)}>
           {{
             default: () => '确认删除此标准模板？',
             trigger: () => (
               <NButton type="error" ghost size="small">
-                删除
+                {{
+                  icon: buttonIcon('mdi:trash-can'),
+                  default: () => '删除'
+                }}
               </NButton>
             )
           }}
@@ -132,48 +141,58 @@ const columns = [
 </script>
 
 <template>
-  <div class="min-h-500px flex-col-stretch gap-16px overflow-hidden lt-sm:overflow-auto">
-    <NCard title="标准模板管理" :bordered="false" size="small" class="sm:flex-1-hidden card-wrapper">
-      <template #header-extra>
-        <NSpace :size="12">
-          <NButton type="primary" @click="handleAdd">
-            <template #icon><icon-ic-round-plus /></template>
-            新增标准模板
-          </NButton>
-          <NButton @click="getData">
-            <template #icon><icon-ic-outline-refresh /></template>
-            刷新
-          </NButton>
-        </NSpace>
+  <div class="pg-page">
+    <PageHeader icon="mdi:clipboard-text" title="标准模板">
+      <template #sub>
+        标准模板是独立管理的幅数标准实体，可命名、带版本号；每个项目可设置系数、新件加幅与特殊车漆倍数，应用到门店后覆盖该店原有幅数标准
       </template>
+      <template #actions>
+        <NButton :loading="loading" @click="getData">
+          <template #icon><SvgIcon icon="mdi:refresh" /></template>
+          刷新
+        </NButton>
+        <NButton type="primary" @click="handleAdd">
+          <template #icon><SvgIcon icon="mdi:plus" /></template>
+          新增标准模板
+        </NButton>
+      </template>
+    </PageHeader>
 
-      <NAlert type="info" class="mb-12px">
-        标准模板是独立管理的幅数标准实体，可命名、有版本号。每个项目可设置系数、新件加幅和特殊车漆倍数。一个标准模板可以应用到多个门店，应用后会覆盖门店原有的幅数标准。
-      </NAlert>
-
+    <DataTableCard>
       <NDataTable
         :columns="columns"
         :data="data"
-        size="small"
-        :bordered="true"
         :loading="loading"
-        :flex-height="true"
+        :bordered="false"
+        :single-line="false"
+        :pagination="false"
         :row-key="(row: any) => row.id"
-        class="sm:h-full"
+        :scroll-x="900"
       >
         <template #empty>
-          <EmptyState description="暂无标准模板数据" />
+          <EmptyState
+            title="暂无标准模板"
+            description="新建标准模板并配置部位系数后，可关联到门店使用"
+            icon="mdi:file-document-outline"
+          />
         </template>
       </NDataTable>
+    </DataTableCard>
 
-      <TemplateOperateDrawer
-        v-model:visible="drawerVisible"
-        :operate-type="operateType"
-        :row-data="editingData"
-        @submitted="getData"
-      />
-    </NCard>
+    <TemplateOperateDrawer
+      v-model:visible="drawerVisible"
+      :operate-type="operateType"
+      :row-data="editingData"
+      @submitted="getData"
+    />
   </div>
 </template>
 
-<style scoped></style>
+<style scoped>
+.pg-page {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 500px;
+}
+</style>

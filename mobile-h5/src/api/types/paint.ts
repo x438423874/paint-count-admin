@@ -181,6 +181,16 @@ export interface UpdateWorkOrderDto {
   isAdjustment?: boolean
 }
 
+export interface WorkOrderStatusCounts {
+  total: number
+  draft: number
+  pending: number
+  audited: number
+  settled: number
+  abnormal: number
+  void?: number
+}
+
 export interface PageWorkOrderDto {
   current?: number
   size?: number
@@ -191,6 +201,12 @@ export interface PageWorkOrderDto {
   settlementMonth?: string
   status?: PaintOrderStatus
   isRework?: boolean
+  categoryId?: string
+  isNewPart?: boolean
+  /** 精简列表模式：不返回工单项明细 */
+  lite?: boolean
+  /** 分页结果中一并返回状态计数 */
+  withCounts?: boolean
 }
 
 export interface PageResult<T> {
@@ -199,6 +215,7 @@ export interface PageResult<T> {
   current: number
   size: number
   totalPaintCount?: number
+  statusCounts?: WorkOrderStatusCounts
 }
 
 // ===== 门店相关类型 =====

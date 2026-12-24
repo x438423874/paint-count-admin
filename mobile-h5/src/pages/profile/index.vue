@@ -1,17 +1,41 @@
 <script setup lang="ts">
 import { useUserStore } from '@/stores'
-import { canEdit as canEditRole, canManageVehicle } from '@/utils/permission'
-import { confirmAction } from '@/composables/useConfirm'
+import { canAccessCreatePage, canAccessVehicle } from '@/utils/permission'
 import { changePassword, getUserProfile, updateUserProfile } from '@/api/user'
+import AppSheet from '@/components/AppSheet.vue'
 
 const router = useRouter()
 const userStore = useUserStore()
 const userInfo = computed(() => userStore.userInfo)
 
-const allowCreate = canEditRole()
-const allowVehicle = canManageVehicle()
+// 权限点异步加载完成后需自动刷新入口显隐
+const allowCreate = computed(() => canAccessCreatePage())
+const allowVehicle = computed(() => canAccessVehicle())
 
 const appVersion = ref('1.0.0')
+
+const displayName = computed(() => {
+  const u = userInfo.value as any
+  return u?.nickname || u?.username || '未登录'
+})
+const avatarChar = computed(() => (displayName.value || '未').slice(0, 1).toUpperCase())
+// 角色码 → 中文名（未知角色码原样显示，避免映射漏项时显示成空）
+const ROLE_LABELS: Record<string, string> = {
+  ROLE_SUPER: '超级管理员',
+  R_SUPER: '超级管理员',
+  ROLE_ADMIN: '管理员',
+  ROLE_SHOP_ADMIN: '门店管理员',
+  ROLE_SHOP_STAFF: '门店员工',
+  ROLE_FINANCE: '财务',
+  ROLE_VIEWER: '只读用户',
+  ROLE_USER: '用户',
+}
+const roleText = computed(() => {
+  const roles = userInfo.value?.roles || []
+  if (!roles.length)
+    return '普通用户'
+  return [...new Set(roles.map(r => ROLE_LABELS[r] || r))].join('、')
+})
 
 // ==================== 个人资料 ====================
 const profile = ref<{ realName?: string, phoneNumber?: string, email?: string } | null>(null)
@@ -110,14 +134,26 @@ onMounted(() => {
   loadProfile()
 })
 
+// 退出登录：底部弹层二次确认（危险色文字）
+const showLogoutSheet = ref(false)
+const logoutLoading = ref(false)
+
 function handleLogout() {
-  confirmAction({
-    title: '确认退出',
-    message: '退出后需要重新登录',
-  }).then(async () => {
+  showLogoutSheet.value = true
+}
+
+async function confirmLogout() {
+  if (logoutLoading.value)
+    return
+  logoutLoading.value = true
+  try {
     await userStore.logout()
+    showLogoutSheet.value = false
     router.replace({ name: 'Login' })
-  }).catch(() => {})
+  }
+  finally {
+    logoutLoading.value = false
+  }
 }
 
 function clearCache() {
@@ -128,122 +164,161 @@ function clearCache() {
 
 <template>
   <div class="profile-page">
-    <!-- 用户信息头部 -->
-    <div class="user-header">
-      <div class="header-bg" />
-      <div class="user-info">
-        <div class="avatar-wrap">
-          <van-icon name="user-o" size="36" color="#fff" />
+    <div class="page-head">
+      <h1 class="cc-h1">我的</h1>
+    </div>
+
+    <!-- 个人卡 -->
+    <div class="cc-card profile-card">
+      <div class="pc-avatar">
+        {{ avatarChar }}
+      </div>
+      <div class="pc-main">
+        <div class="pc-name">
+          {{ displayName }}
         </div>
-        <div class="user-detail">
-          <div class="user-name">
-            {{ userInfo.username || '未登录' }}
-          </div>
-          <div class="user-role">
-            {{ userInfo.roles?.join('、') || '普通用户' }}
-          </div>
+        <div class="pc-role">
+          {{ roleText }}
+        </div>
+        <div v-if="profile && (profile.realName || profile.phoneNumber)" class="pc-meta">
+          <span v-if="profile.realName">{{ profile.realName }}</span>
+          <span v-if="profile.phoneNumber">{{ profile.phoneNumber }}</span>
         </div>
       </div>
     </div>
 
-    <!-- 快捷功能 -->
-    <div class="quick-grid">
-      <div class="quick-item" @click="router.push({ name: 'WorkOrder' })">
-        <div class="quick-icon blue">
-          <van-icon name="orders-o" size="22" color="#fff" />
-        </div>
-        <span class="quick-text">我的工单</span>
-      </div>
-      <div v-if="allowCreate" class="quick-item" @click="router.push({ name: 'WorkOrderCreate' })">
-        <div class="quick-icon green">
-          <van-icon name="photograph" size="22" color="#fff" />
-        </div>
-        <span class="quick-text">拍照建单</span>
-      </div>
-      <div class="quick-item" @click="router.push({ name: 'Statistics' })">
-        <div class="quick-icon orange">
-          <van-icon name="chart-trending-o" size="22" color="#fff" />
-        </div>
-        <span class="quick-text">数据统计</span>
-      </div>
-      <div v-if="allowVehicle" class="quick-item" @click="router.push({ name: 'Vehicle' })">
-        <div class="quick-icon purple">
-          <van-icon name="logistics" size="22" color="#fff" />
-        </div>
-        <span class="quick-text">车辆管理</span>
-      </div>
-      <div class="quick-item" @click="router.push({ name: 'WorkOrderLog' })">
-        <div class="quick-icon gray">
-          <van-icon name="records" size="22" color="#fff" />
-        </div>
-        <span class="quick-text">操作日志</span>
-      </div>
-      <div v-if="allowCreate" class="quick-item" @click="router.push({ name: 'OcrAlias' })">
-        <div class="quick-icon teal">
-          <van-icon name="bookmark-o" size="22" color="#fff" />
-        </div>
-        <span class="quick-text">部位映射</span>
-      </div>
+    <!-- 功能列表 -->
+    <div class="sec-label">
+      常用功能
+    </div>
+    <div class="cc-list-card">
+      <button type="button" class="cc-list-row" @click="router.push({ name: 'WorkOrder' })">
+        <span class="cc-list-ico"><van-icon name="orders-o" size="18" /></span>
+        <span>我的工单</span>
+        <van-icon name="arrow" class="arrow" size="14" />
+      </button>
+      <button v-if="allowCreate" type="button" class="cc-list-row" @click="router.push({ name: 'WorkOrderCreate' })">
+        <span class="cc-list-ico"><van-icon name="photograph" size="18" /></span>
+        <span>拍照建单</span>
+        <van-icon name="arrow" class="arrow" size="14" />
+      </button>
+      <button type="button" class="cc-list-row" @click="router.push({ name: 'Statistics' })">
+        <span class="cc-list-ico"><van-icon name="chart-trending-o" size="18" /></span>
+        <span>数据统计</span>
+        <van-icon name="arrow" class="arrow" size="14" />
+      </button>
+      <button v-if="allowVehicle" type="button" class="cc-list-row" @click="router.push({ name: 'Vehicle' })">
+        <span class="cc-list-ico"><van-icon name="logistics" size="18" /></span>
+        <span>车辆管理</span>
+        <van-icon name="arrow" class="arrow" size="14" />
+      </button>
+      <button type="button" class="cc-list-row" @click="router.push('/work-order-log')">
+        <span class="cc-list-ico"><van-icon name="records-o" size="18" /></span>
+        <span>操作日志</span>
+        <van-icon name="arrow" class="arrow" size="14" />
+      </button>
     </div>
 
-    <!-- 设置列表 -->
-    <div class="menu-section">
-      <van-cell title="编辑资料" icon="user-edit-o" is-link @click="openEditProfile" />
-      <van-cell title="修改密码" icon="shield-o" is-link @click="openChangePassword" />
-      <van-cell title="清除缓存" icon="delete-o" is-link @click="clearCache" />
-      <van-cell title="关于系统" icon="info-o" is-link>
-        <template #right-icon>
-          <span class="version-text">v{{ appVersion }}</span>
-        </template>
-      </van-cell>
+    <!-- 设置 -->
+    <div class="sec-label">
+      账号与设置
+    </div>
+    <div class="cc-list-card">
+      <button type="button" class="cc-list-row" @click="openEditProfile">
+        <span class="cc-list-ico"><van-icon name="user-o" size="18" /></span>
+        <span>编辑资料</span>
+        <van-icon name="arrow" class="arrow" size="14" />
+      </button>
+      <button type="button" class="cc-list-row" @click="openChangePassword">
+        <span class="cc-list-ico"><van-icon name="shield-o" size="18" /></span>
+        <span>修改密码</span>
+        <van-icon name="arrow" class="arrow" size="14" />
+      </button>
+      <button type="button" class="cc-list-row" @click="clearCache">
+        <span class="cc-list-ico"><van-icon name="delete-o" size="18" /></span>
+        <span>清除缓存</span>
+        <van-icon name="arrow" class="arrow" size="14" />
+      </button>
+      <div class="cc-list-row static">
+        <span class="cc-list-ico"><van-icon name="info-o" size="18" /></span>
+        <span>关于系统</span>
+        <span class="val">v{{ appVersion }}</span>
+      </div>
     </div>
 
     <!-- 退出登录 -->
-    <div class="logout-section">
-      <van-button round plain block type="danger" @click="handleLogout">
+    <div class="cc-list-card logout-card">
+      <button type="button" class="cc-list-row logout" @click="handleLogout">
         退出登录
-      </van-button>
+      </button>
     </div>
 
-    <div style="height: 80px;" />
+    <!-- 退出登录确认 -->
+    <AppSheet v-model:show="showLogoutSheet" title="退出登录">
+      <p class="logout-msg">
+        退出后需要重新登录，未保存的编辑内容将丢失。
+      </p>
+      <template #footer>
+        <button type="button" class="cc-btn sec" @click="showLogoutSheet = false">
+          取消
+        </button>
+        <button type="button" class="cc-btn danger-fill" :disabled="logoutLoading" @click="confirmLogout">
+          {{ logoutLoading ? '退出中…' : '退出登录' }}
+        </button>
+      </template>
+    </AppSheet>
 
     <!-- 编辑资料 -->
-    <van-popup v-model:show="editPopup.show" position="bottom" round style="padding: 20px">
-      <div class="popup-title">
-        编辑资料
+    <AppSheet v-model:show="editPopup.show" title="编辑资料">
+      <div class="sheet-form">
+        <label class="ef">
+          <span class="ef-label">姓名</span>
+          <input v-model="editForm.realName" class="ef-input" maxlength="30" placeholder="请输入姓名">
+        </label>
+        <label class="ef">
+          <span class="ef-label">手机号</span>
+          <input v-model="editForm.phoneNumber" class="ef-input" type="tel" maxlength="11" placeholder="请输入手机号">
+        </label>
+        <label class="ef">
+          <span class="ef-label">邮箱</span>
+          <input v-model="editForm.email" class="ef-input" type="email" placeholder="请输入邮箱">
+        </label>
       </div>
-      <van-form @submit="submitProfile">
-        <van-cell-group inset>
-          <van-field v-model="editForm.realName" label="姓名" placeholder="请输入姓名" :maxlength="30" />
-          <van-field v-model="editForm.phoneNumber" label="手机号" placeholder="请输入手机号" type="tel" :maxlength="11" />
-          <van-field v-model="editForm.email" label="邮箱" placeholder="请输入邮箱" />
-        </van-cell-group>
-        <div style="margin: 16px">
-          <van-button round block type="primary" :loading="editPopup.submitting" native-type="submit">
-            保存
-          </van-button>
-        </div>
-      </van-form>
-    </van-popup>
+      <template #footer>
+        <button type="button" class="cc-btn sec" @click="editPopup.show = false">
+          取消
+        </button>
+        <button type="button" class="cc-btn" :disabled="editPopup.submitting" @click="submitProfile">
+          {{ editPopup.submitting ? '保存中…' : '保存' }}
+        </button>
+      </template>
+    </AppSheet>
 
     <!-- 修改密码 -->
-    <van-popup v-model:show="pwdPopup.show" position="bottom" round style="padding: 20px">
-      <div class="popup-title">
-        修改密码
+    <AppSheet v-model:show="pwdPopup.show" title="修改密码">
+      <div class="sheet-form">
+        <label class="ef">
+          <span class="ef-label">旧密码</span>
+          <input v-model="pwdForm.oldPassword" class="ef-input" type="password" placeholder="请输入旧密码">
+        </label>
+        <label class="ef">
+          <span class="ef-label">新密码</span>
+          <input v-model="pwdForm.newPassword" class="ef-input" type="password" placeholder="至少 6 位">
+        </label>
+        <label class="ef">
+          <span class="ef-label">确认新密码</span>
+          <input v-model="pwdForm.confirmPassword" class="ef-input" type="password" placeholder="再次输入新密码">
+        </label>
       </div>
-      <van-form @submit="submitPassword">
-        <van-cell-group inset>
-          <van-field v-model="pwdForm.oldPassword" label="旧密码" placeholder="请输入旧密码" type="password" required />
-          <van-field v-model="pwdForm.newPassword" label="新密码" placeholder="至少 6 位" type="password" required />
-          <van-field v-model="pwdForm.confirmPassword" label="确认密码" placeholder="再次输入新密码" type="password" required />
-        </van-cell-group>
-        <div style="margin: 16px">
-          <van-button round block type="primary" :loading="pwdPopup.submitting" native-type="submit">
-            确认修改
-          </van-button>
-        </div>
-      </van-form>
-    </van-popup>
+      <template #footer>
+        <button type="button" class="cc-btn sec" @click="pwdPopup.show = false">
+          取消
+        </button>
+        <button type="button" class="cc-btn" :disabled="pwdPopup.submitting" @click="submitPassword">
+          {{ pwdPopup.submitting ? '提交中…' : '确认修改' }}
+        </button>
+      </template>
+    </AppSheet>
   </div>
 </template>
 
@@ -257,141 +332,144 @@ function clearCache() {
 .profile-page {
   min-height: 100vh;
   background: var(--color-bg);
+  padding: 0 16px calc(100px + env(safe-area-inset-bottom));
 }
 
-.user-header {
-  position: relative;
-  height: 170px;
+.page-head {
+  padding: 14px 0 6px;
 }
 
-.header-bg {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: linear-gradient(135deg, var(--color-primary) 0%, color-mix(in srgb, var(--color-primary) 60%, #fff) 100%);
-  border-radius: 0 0 24px 24px;
-}
-
-.user-info {
-  position: relative;
+.profile-card {
   display: flex;
   align-items: center;
-  gap: 16px;
-  padding: 60px 20px 0;
-}
-
-.avatar-wrap {
-  width: 64px;
-  height: 64px;
-  border-radius: 32px;
-  overflow: hidden;
-  border: 2px solid rgba(255, 255, 255, 0.3);
-  background: rgba(255, 255, 255, 0.2);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.user-detail {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.user-name {
-  font-size: 18px;
-  font-weight: 600;
-  color: #fff;
-}
-
-.user-role {
-  font-size: 13px;
-  color: rgba(255, 255, 255, 0.8);
-}
-
-.quick-grid {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
   gap: 12px;
-  padding: 0 16px;
-  margin-top: -30px;
-  position: relative;
-  z-index: 1;
+  margin-top: 8px;
+  padding: 16px 14px;
+  border-radius: 18px;
 }
 
-.quick-item {
-  background: var(--color-surface);
-  border-radius: 16px;
-  padding: 16px 10px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 10px;
-  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.04);
-}
-
-.quick-icon {
-  width: 44px;
-  height: 44px;
-  border-radius: 14px;
+.pc-avatar {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: var(--signal-action-bg);
+  color: var(--signal-action-press);
+  font-size: 20px;
+  font-weight: 700;
 }
 
-.quick-icon.blue {
-  background: var(--color-primary);
+.pc-main {
+  flex: 1;
+  min-width: 0;
 }
 
-.quick-icon.green {
-  background: var(--color-success);
+.pc-name {
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--text-primary);
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.quick-icon.orange {
-  background: var(--color-warning);
+.pc-role {
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.quick-icon.purple {
-  background: #722ed1;
+.pc-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-top: 5px;
+  font-size: 12px;
+  color: var(--text-secondary);
 }
 
-.quick-icon.gray {
-  background: #6b778c;
+.sec-label {
+  margin: 20px 0 0 4px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
 }
 
-.quick-icon.teal {
-  background: #13c2c2;
+.logout-card {
+  margin-top: 20px;
 }
 
-.quick-text {
+.cc-list-row.static {
+  cursor: default;
+
+  &:active {
+    background: transparent;
+  }
+}
+
+.logout-msg {
+  margin: 4px 0 0;
   font-size: 13px;
+  line-height: 1.6;
   color: var(--text-regular);
 }
 
-.menu-section {
-  margin: 16px;
+.sheet-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 4px;
+}
+
+.ef {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.ef-label {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.ef-input {
+  width: 100%;
+  height: 48px;
+  padding: 0 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
   background: var(--color-surface);
-  border-radius: 16px;
-  overflow: hidden;
-  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.03);
-}
-
-.version-text {
-  font-size: 13px;
-  color: var(--text-tertiary);
-}
-
-.logout-section {
-  padding: 20px 16px;
-}
-
-.popup-title {
-  text-align: center;
-  font-size: 16px;
-  font-weight: 600;
   color: var(--text-primary);
-  margin-bottom: 12px;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  outline: none;
+  box-sizing: border-box;
+
+  &::placeholder {
+    color: var(--text-tertiary);
+    font-weight: 400;
+  }
+
+  &:focus {
+    border-color: var(--signal-action);
+    box-shadow: 0 0 0 3px rgba(21, 94, 239, 0.12);
+  }
+}
+
+.danger-fill {
+  background: var(--signal-danger);
+  color: var(--text-invert);
+
+  &:active {
+    background: var(--signal-danger-press);
+  }
 }
 </style>

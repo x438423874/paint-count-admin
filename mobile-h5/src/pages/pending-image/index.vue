@@ -18,15 +18,16 @@ import { confirmAction } from '@/composables/useConfirm'
 import { describeUploadError, uploadCompressed } from '@/composables/useImageUpload'
 import { recentMonthOptions } from '@/utils/month-options'
 import { resolveImageUrl } from '@/utils/image-url'
-import { canEdit as canEditRole, canPending } from '@/utils/permission'
+import { canAccessPendingImage, canPending } from '@/utils/permission'
 import { computed, onActivated, onDeactivated, onMounted, onUnmounted } from 'vue'
 import { useShopOptions } from '@/composables/useShopOptions'
+import AppSheet from '@/components/AppSheet.vue'
+import AppEmpty from '@/components/AppEmpty.vue'
+import OrderStatusTag from '@/components/OrderStatusTag.vue'
 
 const router = useRouter()
-const allowEdit = canEditRole()
-
-// 上传门槛：需已选门店 + 已选结算月（封单校验由后端兜底）
-const canUpload = computed(() => canPending('upload') && !!selectedShopId.value && !!selectedMonth.value)
+// 卡片操作区显隐：任一图片池操作权限（响应式，权限点加载/变更后自动刷新）
+const allowActions = computed(() => canAccessPendingImage())
 
 // 门店走 dict store 共享缓存，全应用只请求一次（原为每页各自 getShopList）
 const { ensureShops, getShopName } = useShopOptions()
@@ -35,12 +36,17 @@ const selectedMonth = ref('')
 const selectedStatus = ref<PendingImageStatus | ''>('')
 const keyword = ref('')
 
+// 上传门槛：需已选门店 + 已选结算月（封单校验由后端兜底）
+const canUpload = computed(() => canPending('upload') && !!selectedShopId.value && !!selectedMonth.value)
+
 const list = ref<PaintPendingImage[]>([])
 const loading = ref(false)
 const finished = ref(false)
 const current = ref(1)
 const size = 20
 const refreshing = ref(false)
+const loadFailed = ref(false)
+const loadError = ref('')
 
 const counts = reactive<PendingImageStatusCounts>({ PENDING: 0, MATCHED: 0, NEEDS_REVIEW: 0, MANUAL: 0, FAILED: 0, total: 0 })
 
@@ -69,21 +75,17 @@ const statusLabel: Record<string, string> = {
   MANUAL: '人工',
   FAILED: '失败',
 }
-const statusColor: Record<string, string> = {
-  PENDING: 'var(--color-warning)',
-  MATCHED: 'var(--color-success)',
-  NEEDS_REVIEW: 'var(--color-primary)',
-  MANUAL: 'var(--color-success)',
-  FAILED: 'var(--color-error)',
+const statusTone: Record<string, string> = {
+  PENDING: 'orange',
+  MATCHED: 'green',
+  NEEDS_REVIEW: 'blue',
+  MANUAL: 'green',
+  FAILED: 'red',
 }
 // 图片来源：POOL=图片池直接上传（用于匹配已有工单）；CREATE=新建工单时带图上传
 const sourceLabel: Record<string, string> = {
-  POOL: '匹配',
-  CREATE: '新建',
-}
-const sourceColor: Record<string, string> = {
-  POOL: 'var(--color-primary)',
-  CREATE: 'var(--color-success)',
+  POOL: '图片池',
+  CREATE: '建单上传',
 }
 
 /** OCR 生命周期：PENDING/PROCESSING 表示识别中，用户可离开页面 */
@@ -94,6 +96,21 @@ function ocrState(item: PaintPendingImage): 'processing' | 'done' | 'failed' {
   if (s === 'FAILED')
     return 'failed'
   return 'done'
+}
+
+/** 已识别基础资料字段数 */
+function ocrFilledCount(item: PaintPendingImage) {
+  const fields = [
+    item.ocrOrderNo,
+    item.ocrPlateNumber,
+    item.ocrVin,
+    item.ocrCarModel,
+    item.ocrBrand,
+    item.ocrCustomerName,
+    item.ocrPhone,
+    item.ocrDate,
+  ]
+  return fields.filter(v => v !== undefined && v !== null && String(v).trim() !== '').length
 }
 
 // 轮询：存在“识别中”卡片时，每 3s 原地刷新状态（保留滚动位置），全部完成自动停止
@@ -135,6 +152,9 @@ async function pollStatuses() {
 }
 
 function startPollingIfNeeded() {
+  // 页面不可见时暂停轮询，回到前台再继续
+  if (typeof document !== 'undefined' && document.hidden)
+    return
   if (hasRecognizing.value && !pollTimer) {
     pollTimer = setInterval(pollStatuses, 3000)
   }
@@ -147,6 +167,16 @@ function stopPolling() {
   if (pollTimer) {
     clearInterval(pollTimer)
     pollTimer = null
+  }
+}
+
+function onVisibilityChange() {
+  if (document.hidden) {
+    stopPolling()
+  }
+  else if (hasRecognizing.value) {
+    void pollStatuses()
+    startPollingIfNeeded()
   }
 }
 
@@ -175,13 +205,15 @@ async function loadCounts() {
 let loadToken = 0
 
 async function loadData(reset = false) {
-  // 滚动加载（非重置）时才受 loading/finished 限制；重置（刷新/切换筛选）必须执行
-  if (!reset && (loading.value || finished.value))
+  // 滚动加载（非重置）时才受 loading/finished/失败限制；重置（刷新/切换筛选）必须执行
+  if (!reset && (loading.value || finished.value || loadFailed.value))
     return
   if (reset) {
     current.value = 1
     list.value = []
     finished.value = false
+    loadFailed.value = false
+    loadError.value = ''
   }
   const token = ++loadToken
   loading.value = true
@@ -203,9 +235,12 @@ async function loadData(reset = false) {
     }
     current.value++
   }
-  catch {
-    if (token === loadToken)
-      finished.value = true
+  catch (e: any) {
+    if (token === loadToken) {
+      loadFailed.value = true
+      if (reset)
+        loadError.value = e?.message || '图片池加载失败，请重试'
+    }
   }
   finally {
     if (token === loadToken) {
@@ -216,8 +251,31 @@ async function loadData(reset = false) {
   }
 }
 
-function onLoad() {
-  loadData(false)
+function retryLoad() {
+  loadFailed.value = false
+  loadError.value = ''
+  loadData(true)
+}
+
+// ===== 无限滚动（IntersectionObserver） =====
+const sentinelRef = ref<HTMLElement | null>(null)
+let scrollObserver: IntersectionObserver | null = null
+
+function setupObserver() {
+  if (!sentinelRef.value)
+    return
+  if (scrollObserver) {
+    scrollObserver.disconnect()
+    scrollObserver = null
+  }
+  scrollObserver = new IntersectionObserver(
+    (entries) => {
+      if (entries[0]?.isIntersecting && !loading.value && !finished.value && !loadFailed.value)
+        loadData(false)
+    },
+    { root: null, rootMargin: '200px', threshold: 0 },
+  )
+  scrollObserver.observe(sentinelRef.value)
 }
 
 function onRefresh() {
@@ -236,6 +294,13 @@ function onStatusChange(idx: number) {
   applyFilter()
 }
 
+function setStatus(idx: number) {
+  if (activeStatus.value === idx)
+    return
+  activeStatus.value = idx
+  onStatusChange(idx)
+}
+
 function onSearch() {
   applyFilter()
 }
@@ -246,6 +311,10 @@ const uploadDone = ref(0)
 const uploadTotal = ref(0)
 
 async function onAfterRead(fileItem: any) {
+  if (!canPending('upload')) {
+    showNotify({ type: 'warning', message: '无上传图片权限' })
+    return
+  }
   // 支持多选
   const files: any[] = Array.isArray(fileItem) ? fileItem : [fileItem]
   if (!selectedShopId.value) {
@@ -284,6 +353,10 @@ async function onAfterRead(fileItem: any) {
 
 // ==================== 操作 ====================
 async function onAutoMatch(item: PaintPendingImage) {
+  if (!canPending('match')) {
+    showNotify({ type: 'warning', message: '无匹配工单权限' })
+    return
+  }
   try {
     const res: any = await autoMatchPendingImage(item.id)
     if (res?.status === 'MATCHED' || res?.status === 'MANUAL') {
@@ -303,6 +376,10 @@ async function onAutoMatch(item: PaintPendingImage) {
 }
 
 async function onRetryOcr(item: PaintPendingImage) {
+  if (!canPending('retry')) {
+    showNotify({ type: 'warning', message: '无重试识别权限' })
+    return
+  }
   try {
     await retryOcrPendingImage(item.id)
     showNotify({ type: 'success', message: '已提交重试，正在后台识别…' })
@@ -314,6 +391,10 @@ async function onRetryOcr(item: PaintPendingImage) {
 }
 
 async function onCreateOrder(item: PaintPendingImage) {
+  if (!canPending('create-order')) {
+    showNotify({ type: 'warning', message: '无补建工单权限' })
+    return
+  }
   // 防重复预检：同结算月内同工单号的工单可能已通过 Excel 导入存在。
   // 命中时直接引导「一键归类到该工单」，而不是补建出重复单（幅数会重复计入结算）。
   const orderNo = (item.ocrOrderNo || '').trim()
@@ -328,6 +409,10 @@ async function onCreateOrder(item: PaintPendingImage) {
       })
       const existed = res?.records?.[0]
       if (existed) {
+        if (!canPending('assign')) {
+          showNotify({ type: 'warning', message: `系统已存在工单 ${existed.orderNo || orderNo}，当前账号无归类权限` })
+          return
+        }
         confirmAction({
           title: '发现系统已有该工单',
           message: `系统已存在工单号 ${orderNo} 的工单（可能为导入数据）。是否直接把这张图片归类到该工单？`,
@@ -367,6 +452,10 @@ async function onCreateOrder(item: PaintPendingImage) {
 }
 
 function onDelete(item: PaintPendingImage) {
+  if (!canPending('delete')) {
+    showNotify({ type: 'warning', message: '无删除图片权限' })
+    return
+  }
   confirmAction({
     title: '删除图片',
     message: '确定删除该图片？',
@@ -380,6 +469,72 @@ function onDelete(item: PaintPendingImage) {
       showNotify({ type: 'danger', message: e?.message || '操作失败' })
     }
   }).catch(() => void 0)
+}
+
+/** 每张卡片的主操作：按状态 × 来源只给一个（5.6） */
+function primaryAction(item: PaintPendingImage): { text: string, run: () => void } | null {
+  if (item._sealed || ocrState(item) === 'processing')
+    return null
+  if ((item.status === 'MATCHED' || item.status === 'MANUAL') && item.matchedOrderId) {
+    return { text: '查看工单', run: () => router.push({ name: 'WorkOrderDetail', query: { id: item.matchedOrderId as string } }) }
+  }
+  if (item.status === 'FAILED' && canPending('retry'))
+    return { text: '重试识别', run: () => onRetryOcr(item) }
+  if (item.status === 'NEEDS_REVIEW' && canPending('assign'))
+    return { text: '确认归类', run: () => openMatchPopup(item) }
+  if (item.source === 'POOL' && canPending('assign'))
+    return { text: '指派工单', run: () => openMatchPopup(item) }
+  if (item.source === 'CREATE' && canPending('create-order') && item.status !== 'MATCHED' && item.status !== 'MANUAL')
+    return { text: '补建工单', run: () => onCreateOrder(item) }
+  if (canPending('match'))
+    return { text: '匹配工单', run: () => onAutoMatch(item) }
+  return null
+}
+
+// ==================== 卡片「⋯」次要操作面板 ====================
+const showItemMore = ref(false)
+const moreItem = ref<PaintPendingImage | null>(null)
+
+const itemMoreActions = computed(() => {
+  const item = moreItem.value
+  if (!item)
+    return []
+  const list: { name: string, icon: string, danger?: boolean }[] = []
+  if (canCorrect(item))
+    list.push({ name: '修正OCR', icon: 'edit' })
+  if (!item._sealed && canPending('match'))
+    list.push({ name: '重新匹配', icon: 'replay' })
+  if (!item._sealed && canPending('create-order') && item.status !== 'MATCHED' && item.status !== 'MANUAL')
+    list.push({ name: '补建工单', icon: 'add-o' })
+  if (!item._sealed && canPending('delete'))
+    list.push({ name: '删除图片', icon: 'delete-o', danger: true })
+  return list
+})
+
+function openItemMore(item: PaintPendingImage) {
+  moreItem.value = item
+  showItemMore.value = true
+}
+
+function onItemMoreSelect(action: { name: string }) {
+  const item = moreItem.value
+  showItemMore.value = false
+  if (!item)
+    return
+  switch (action.name) {
+    case '修正OCR':
+      openCorrectPopup(item)
+      break
+    case '重新匹配':
+      onAutoMatch(item)
+      break
+    case '补建工单':
+      onCreateOrder(item)
+      break
+    case '删除图片':
+      onDelete(item)
+      break
+  }
 }
 
 // ==================== 修正识别结果 ====================
@@ -419,6 +574,10 @@ const correctFields: { key: string, label: string, placeholder: string }[] = [
 ]
 
 function openCorrectPopup(item: PaintPendingImage) {
+  if (!canPending('correct')) {
+    showNotify({ type: 'warning', message: '无修正识别结果权限' })
+    return
+  }
   correctPopup.pendingId = item.id
   correctPopup.previewUrl = resolveImageUrl(item.url)
   correctForm.orderNo = item.ocrOrderNo || ''
@@ -434,6 +593,10 @@ function openCorrectPopup(item: PaintPendingImage) {
 }
 
 async function submitCorrect(rematch: boolean) {
+  if (!canPending('correct')) {
+    showNotify({ type: 'warning', message: '无修正识别结果权限' })
+    return
+  }
   if (!correctPopup.pendingId)
     return
   correctPopup.submitting = true
@@ -487,26 +650,11 @@ const matchPopup = reactive({
 })
 const searchResults = ref<any[]>([])
 
-const WORK_ORDER_STATUS_TEXT: Record<string, string> = {
-  DRAFT: '草稿',
-  PENDING: '待审核',
-  AUDITED: '已审核',
-  SETTLED: '已结算',
-  ABNORMAL: '异常',
-  VOID: '已作废',
-}
-function statusText(s: string) {
-  return WORK_ORDER_STATUS_TEXT[s] || s
-}
-function statusTagType(s: string): 'default' | 'warning' | 'success' | 'primary' | 'danger' {
-  if (s === 'AUDITED') return 'success'
-  if (s === 'SETTLED') return 'primary'
-  if (s === 'ABNORMAL' || s === 'VOID') return 'danger'
-  if (s === 'PENDING') return 'warning'
-  return 'default'
-}
-
 function openMatchPopup(item: PaintPendingImage) {
+  if (!canPending('assign')) {
+    showNotify({ type: 'warning', message: '无指派工单权限' })
+    return
+  }
   matchPopup.pendingId = item.id
   matchPopup.searchKeyword = ''
   searchResults.value = []
@@ -550,6 +698,10 @@ async function searchOrders() {
 }
 
 async function confirmMatch(orderId: string) {
+  if (!canPending('assign')) {
+    showNotify({ type: 'warning', message: '无指派工单权限' })
+    return
+  }
   try {
     await manualMatchPendingImage(matchPopup.pendingId, orderId)
     showNotify({ type: 'success', message: '已归类' })
@@ -561,170 +713,206 @@ async function confirmMatch(orderId: string) {
   }
 }
 
+function openOrigin(item: PaintPendingImage) {
+  showImagePreview({ images: [resolveImageUrl(item.url)] })
+}
+
 onMounted(async () => {
-  const list = await ensureShops()
+  const shops = await ensureShops()
   // 仅绑定 1 个门店时自动选中（沿用原 loadShops 副作用）
-  if (list.length === 1 && !selectedShopId.value)
-    selectedShopId.value = list[0].id
+  if (shops.length === 1 && !selectedShopId.value)
+    selectedShopId.value = shops[0].id
+  document.addEventListener('visibilitychange', onVisibilityChange)
   applyFilter()
+  nextTick(() => setupObserver())
 })
 
 // 返回页面时刷新（捕获后台识别进度）；离开/卸载时停止轮询
 onActivated(() => {
   applyFilter()
+  nextTick(() => setupObserver())
 })
 onDeactivated(() => stopPolling())
-onUnmounted(() => stopPolling())
+onUnmounted(() => {
+  stopPolling()
+  document.removeEventListener('visibilitychange', onVisibilityChange)
+  if (scrollObserver) {
+    scrollObserver.disconnect()
+    scrollObserver = null
+  }
+})
 </script>
 
 <template>
   <div class="pending-page">
-    <van-nav-bar title="图片池" left-arrow @click-left="router.back()" />
-
-    <!-- 顶部筛选与上传 -->
-    <div class="filter-header">
-      <van-search
+    <!-- 搜索 + 范围条 + 上传 -->
+    <div class="search-box">
+      <van-icon name="search" size="16" class="search-ico" />
+      <input
         v-model="keyword"
-        placeholder="工单号 / 车牌"
-        shape="round"
-        clearable
-        @search="onSearch"
-        @clear="onSearch"
-      />
-      <div class="filter-bar">
-        <div class="chip" @click="showShopPicker = true">
-          <van-icon name="shop-o" size="14" color="var(--text-secondary)" />
-          <span class="chip-text">{{ getShopName(selectedShopId) }}</span>
-          <van-icon name="arrow-down" size="12" color="var(--text-tertiary)" />
-        </div>
-        <div class="chip" @click="showMonthPicker = true">
-          <van-icon name="calendar-o" size="14" color="var(--text-secondary)" />
-          <span class="chip-text">{{ selectedMonth || '全部月份' }}</span>
-          <van-icon name="arrow-down" size="12" color="var(--text-tertiary)" />
-        </div>
-        <van-uploader
-          v-if="canPending('upload')"
-          :after-read="onAfterRead"
-          multiple
-          accept="image/jpeg,image/png,image/webp"
-          :preview-image="false"
-          :disabled="!canUpload"
-        >
-          <van-button
-            size="small"
-            type="primary"
-            icon="photo-o"
-            :loading="uploading"
-            :disabled="!canUpload"
-          >
-            {{ uploading ? `上传 ${uploadDone}/${uploadTotal}` : !selectedShopId ? '先选门店' : !selectedMonth ? '先选月份' : '上传图片' }}
-          </van-button>
-        </van-uploader>
-      </div>
+        class="search-input"
+        type="search"
+        placeholder="搜索工单号 / 车牌"
+        enterkeyhint="search"
+        @keydown.enter="onSearch"
+      >
+      <button v-if="keyword" type="button" class="search-clear" aria-label="清空搜索" @click="keyword = ''; onSearch()">
+        <van-icon name="clear" size="16" />
+      </button>
     </div>
 
-    <!-- 状态标签（带上计数，替代原独立统计条） -->
-    <van-tabs v-model:active="activeStatus" class="tabs-bar" @change="onStatusChange">
-      <van-tab v-for="item in statusOptions" :key="item.value">
-        <template #title>
-          <span class="tab-title">
-            {{ item.label }}
-            <span class="tab-count" :class="{ active: (tabStat[item.value] || 0) > 0 }">{{ tabStat[item.value] || 0 }}</span>
-          </span>
-        </template>
-      </van-tab>
-    </van-tabs>
+    <div class="scope-row">
+      <div class="scope-chips">
+        <button type="button" class="scope-chip" @click="showShopPicker = true">
+          <van-icon name="shop-o" size="14" />
+          <span>{{ getShopName(selectedShopId) }}</span>
+          <van-icon name="arrow-down" size="11" />
+        </button>
+        <button type="button" class="scope-chip" @click="showMonthPicker = true">
+          <van-icon name="calendar-o" size="14" />
+          <span>{{ selectedMonth || '全部月份' }}</span>
+          <van-icon name="arrow-down" size="11" />
+        </button>
+      </div>
+      <van-uploader
+        v-if="canPending('upload')"
+        :after-read="onAfterRead"
+        multiple
+        accept="image/jpeg,image/png,image/webp"
+        :preview-image="false"
+        :disabled="!canUpload"
+      >
+        <button
+          type="button"
+          class="cc-btn xs upload-btn"
+          :class="{ disabled: !canUpload || uploading }"
+          :disabled="!canUpload || uploading"
+        >
+          <van-icon :name="uploading ? 'loading' : 'photo-o'" size="14" />
+          {{ uploading ? `${uploadDone}/${uploadTotal}` : '上传图片' }}
+        </button>
+      </van-uploader>
+    </div>
+    <p v-if="canPending('upload') && !canUpload" class="upload-hint">
+      {{ !selectedShopId ? '请先选择门店' : '请先选择结算月份' }}后再上传图片
+    </p>
+
+    <!-- 状态页签（带计数） -->
+    <div class="tabs-wrap">
+      <div class="cc-tabs">
+        <button
+          v-for="(item, index) in statusOptions"
+          :key="item.value"
+          type="button"
+          class="cc-tab"
+          :class="{ on: activeStatus === index }"
+          @click="setStatus(index)"
+        >
+          {{ item.label }}<span class="n">{{ tabStat[item.value] || 0 }}</span>
+        </button>
+      </div>
+    </div>
 
     <!-- 列表 -->
     <div class="list-wrapper">
       <van-pull-refresh v-model="refreshing" @refresh="onRefresh">
-        <van-list
-          v-model:loading="loading"
-          :finished="finished"
-          finished-text="没有更多了"
-          loading-text="加载中..."
-          :immediate-check="false"
-          @load="onLoad"
-        >
-          <AppEmpty v-if="!loading && list.length === 0" description="暂无图片" />
-
-          <div v-for="item in list" :key="item.id" class="card-item">
-            <van-card>
-              <template #thumb>
-                <van-image
-                  :src="resolveImageUrl(item.thumbnailUrl || item.url)"
-                  width="100%" height="100%" fit="cover"
-                  @click="showImagePreview({ images: [resolveImageUrl(item.url)] })"
-                />
-              </template>
-              <template #title>
-                <div class="card-title">
-                  <van-tag v-if="ocrState(item) === 'processing'" color="var(--color-primary)" plain size="medium">
-                    <van-loading size="12px" style="margin-right: 4px" />识别中
-                  </van-tag>
-                  <van-tag v-else :color="statusColor[item.status]" plain size="medium">
-                    {{ statusLabel[item.status] }}
-                  </van-tag>
-                  <van-tag v-if="item.source" :color="sourceColor[item.source]" plain size="medium">
-                    {{ sourceLabel[item.source] }}
-                  </van-tag>
-                  <van-tag v-if="item._sealed" type="danger" size="medium">
-                    已封单
-                  </van-tag>
-                  <span class="month-tag">{{ item.settlementMonth || '未指定月份' }}</span>
-                </div>
-              </template>
-              <template #desc>
-                <div class="card-desc">
-                  <div>工单号: {{ item.ocrOrderNo || '-' }}</div>
-                  <div>车牌: {{ item.ocrPlateNumber || '-' }}</div>
-                  <div v-if="item.ocrCarModel">
-                    车型: {{ item.ocrCarModel }}
-                  </div>
-                  <div v-if="item.matchRemark" class="remark">
-                    {{ item.matchRemark }}
-                  </div>
-                  <div v-if="item.matchedOrderId && item.order" class="matched">
-                    已归类: {{ item.order.orderNo || item.order.plateNumber || item.order.id }}
-                  </div>
-                </div>
-              </template>
-              <template #footer>
-                <div v-if="allowEdit" class="card-actions">
-                  <span v-if="ocrState(item) === 'processing'" class="recognizing-hint">识别中，请稍候…</span>
-                  <template v-else>
-                    <van-button v-if="canCorrect(item)" size="mini" @click="openCorrectPopup(item)">
-                      修正
-                    </van-button>
-                    <template v-if="!item._sealed">
-                    <van-button v-if="canPending('match')" size="mini" @click="onAutoMatch(item)">
-                      匹配
-                    </van-button>
-                    <van-button
-                      v-if="canPending('assign') && (item.status === 'NEEDS_REVIEW' || item.status === 'PENDING')"
-                      size="mini" type="primary" @click="openMatchPopup(item)"
-                    >
-                      指派
-                    </van-button>
-                    <van-button
-                      v-if="canPending('create-order') && item.status !== 'MATCHED' && item.status !== 'MANUAL'"
-                      size="mini" type="warning" @click="onCreateOrder(item)"
-                    >
-                      补建
-                    </van-button>
-                    <van-button v-if="canPending('retry') && item.status === 'FAILED'" size="mini" @click="onRetryOcr(item)">
-                      重试
-                    </van-button>
-                  </template>
-                  <van-button v-if="canPending('delete') && !item._sealed" size="mini" type="danger" plain @click="onDelete(item)">
-                    删除
-                  </van-button>
-                  </template>
-                </div>
-              </template>
-            </van-card>
+        <div v-if="loadFailed && !loading" class="state-card">
+          <div class="state-ico">
+            <van-icon name="warning-o" size="22" />
           </div>
-        </van-list>
+          <b>图片池加载失败</b>
+          <span>{{ loadError || '请检查网络后重试' }}</span>
+          <button type="button" class="cc-btn sm" @click="retryLoad">
+            重新加载
+          </button>
+        </div>
+
+        <template v-else>
+          <AppEmpty
+            v-if="!loading && list.length === 0"
+            :description="keyword || selectedStatus ? '当前条件下暂无图片' : '暂无图片'"
+            :hint="keyword || selectedStatus ? '可调整搜索或切换状态页签' : '选择门店与月份后，点右上「上传图片」'"
+            icon="photo-o"
+          />
+
+          <div v-for="item in list" :key="item.id" class="img-card">
+            <button
+              type="button"
+              class="img-thumb"
+              :aria-label="`查看 ${item.ocrPlateNumber || '图片'} 原图`"
+              @click="openOrigin(item)"
+            >
+              <img :src="resolveImageUrl(item.thumbnailUrl || item.url)" :alt="item.ocrPlateNumber || '工单图片'" loading="lazy">
+            </button>
+
+            <div class="img-main">
+              <div class="img-tags">
+                <span v-if="ocrState(item) === 'processing'" class="pill blue">
+                  <van-loading size="10px" />识别中
+                </span>
+                <span v-else class="pill" :class="statusTone[item.status] || 'gray'">
+                  <i class="dot" />{{ statusLabel[item.status] || item.status }}
+                </span>
+                <span v-if="item.source" class="cc-tag">{{ sourceLabel[item.source] || item.source }}</span>
+                <span v-if="item._sealed" class="cc-tag">已封单</span>
+              </div>
+
+              <div class="img-no">
+                {{ item.ocrOrderNo || '未识别工单号' }}
+              </div>
+              <div class="img-meta">
+                <span class="plate">{{ item.ocrPlateNumber || '未识别车牌' }}</span>
+                <span class="meta-txt">{{ item.settlementMonth || '未指定月份' }}</span>
+              </div>
+              <div class="img-sub">
+                <span v-if="item.ocrCarModel">{{ item.ocrCarModel }}</span>
+                <span>基础资料 {{ ocrFilledCount(item) }} 项</span>
+              </div>
+              <div v-if="item.matchRemark" class="img-remark">
+                {{ item.matchRemark }}
+              </div>
+              <div v-if="item.matchedOrderId && item.order" class="img-matched">
+                已归类：{{ item.order.orderNo || item.order.plateNumber || item.order.id }}
+              </div>
+
+              <div v-if="allowActions" class="img-actions">
+                <span v-if="ocrState(item) === 'processing'" class="recognizing-hint">识别中，请稍候…</span>
+                <template v-else>
+                  <button type="button" class="cc-btn ghost xs view-btn" @click="openOrigin(item)">
+                    看原图
+                  </button>
+                  <button
+                    v-if="primaryAction(item)"
+                    type="button"
+                    class="cc-btn xs grow"
+                    @click="primaryAction(item)!.run()"
+                  >
+                    {{ primaryAction(item)!.text }}
+                  </button>
+                  <button
+                    v-if="itemMoreActions.length || (!item._sealed && (canPending('match') || canPending('delete') || canPending('create-order') || canCorrect(item)))"
+                    type="button"
+                    class="cc-icon-btn bordered more-btn"
+                    aria-label="更多操作"
+                    @click="openItemMore(item)"
+                  >
+                    <van-icon name="ellipsis" size="18" />
+                  </button>
+                </template>
+              </div>
+            </div>
+          </div>
+
+          <div v-if="loading" class="tail-loading">
+            <van-loading size="18">
+              加载中…
+            </van-loading>
+          </div>
+          <div v-else-if="finished && list.length > 0" class="tail-text">
+            已显示全部 {{ list.length }} 张
+          </div>
+          <div ref="sentinelRef" class="scroll-sentinel" />
+        </template>
       </van-pull-refresh>
     </div>
 
@@ -739,6 +927,24 @@ onUnmounted(() => stopPolling())
       @confirm="(v: string) => { selectedMonth = v; onSearch() }"
     />
 
+    <!-- 卡片「⋯」操作面板 -->
+    <AppSheet v-model:show="showItemMore" title="图片操作">
+      <div class="cc-list-card sheet-list">
+        <button
+          v-for="a in itemMoreActions"
+          :key="a.name"
+          type="button"
+          class="cc-list-row"
+          :class="{ danger: a.danger }"
+          @click="onItemMoreSelect(a)"
+        >
+          <span class="cc-list-ico"><van-icon :name="a.icon" size="18" /></span>
+          <span>{{ a.name }}</span>
+          <van-icon name="arrow" class="arrow" size="14" />
+        </button>
+      </div>
+    </AppSheet>
+
     <!-- 修正月份选择 -->
     <PopupPicker
       v-model:show="showCorrectMonthPicker"
@@ -748,361 +954,682 @@ onUnmounted(() => stopPolling())
       @confirm="(v: string) => { correctMonth = v }"
     />
 
-    <!-- 修正识别结果弹窗 -->
-    <van-popup v-model:show="correctPopup.show" position="bottom" round :style="{ height: '85%' }">
-      <div class="correct-popup">
-        <van-nav-bar title="修正识别结果" left-text="取消" @click-left="correctPopup.show = false" />
-        <div class="correct-body">
-          <div class="correct-preview" @click="showImagePreview({ images: [correctPopup.previewUrl] })">
-            <van-image :src="correctPopup.previewUrl" fit="contain" height="150px" />
-            <div class="correct-preview-tip">
-              点击可查看大图
-            </div>
-          </div>
-          <van-cell-group inset>
-            <van-field
-              v-for="f in correctFields"
-              :key="f.key"
-              v-model="correctForm[f.key]"
-              :label="f.label"
-              :placeholder="f.placeholder"
-            />
-            <van-field
-              :model-value="correctMonth || '不限月份'"
-              label="结算月份"
-              readonly
-              is-link
-              @click="showCorrectMonthPicker = true"
-            />
-          </van-cell-group>
-          <div class="correct-tip">
-            结算月份用于限定匹配范围，留空则在该门店全部月份中匹配。
-          </div>
+    <!-- 修正识别结果弹层 -->
+    <AppSheet v-model:show="correctPopup.show" title="修正识别结果">
+      <div class="correct-body">
+        <button type="button" class="correct-preview" @click="showImagePreview({ images: [correctPopup.previewUrl] })">
+          <img :src="correctPopup.previewUrl" alt="图片预览">
+          <span class="cp-tip">点击查看大图</span>
+        </button>
+        <div class="sheet-form">
+          <label v-for="f in correctFields" :key="f.key" class="ef">
+            <span class="ef-label">{{ f.label }}</span>
+            <input v-model="correctForm[f.key]" class="ef-input" :placeholder="f.placeholder">
+          </label>
+          <button type="button" class="ef ef-btn" @click="showCorrectMonthPicker = true">
+            <span class="ef-label">结算月份</span>
+            <span class="ef-val" :class="{ ph: !correctMonth }">{{ correctMonth || '不限月份' }}</span>
+            <van-icon name="arrow" size="12" />
+          </button>
         </div>
-        <div class="correct-footer">
-          <van-button block :loading="correctPopup.submitting" @click="submitCorrect(false)">
-            仅保存
-          </van-button>
-          <van-button block type="primary" :loading="correctPopup.submitting" @click="submitCorrect(true)">
-            保存并重新匹配
-          </van-button>
+        <div class="cc-hint-strip correct-tip">
+          <van-icon name="info-o" class="cc-info-ico" />
+          <span>结算月份用于限定匹配范围，留空则在该门店全部月份中匹配。</span>
         </div>
       </div>
-    </van-popup>
+      <template #footer>
+        <button type="button" class="cc-btn sec" :disabled="correctPopup.submitting" @click="submitCorrect(false)">
+          仅保存
+        </button>
+        <button type="button" class="cc-btn" :disabled="correctPopup.submitting" @click="submitCorrect(true)">
+          {{ correctPopup.submitting ? '保存中…' : '保存并重新匹配' }}
+        </button>
+      </template>
+    </AppSheet>
 
-    <!-- 人工指派弹窗 -->
-    <van-popup v-model:show="matchPopup.show" position="bottom" round :style="{ height: '78%' }">
-      <div class="match-popup">
-        <van-nav-bar title="人工指派到工单" />
-        <div class="match-body">
-          <div class="match-section-title">
-            候选工单<span class="match-sub">（按 OCR 工单号 / 车牌匹配）</span>
-          </div>
-          <div v-if="matchPopup.candidates.length" class="match-list">
-            <div
-              v-for="o in matchPopup.candidates"
-              :key="o.id"
-              class="match-item"
-              @click="confirmMatch(o.id)"
-            >
-              <div class="match-item-main">
-                <div class="match-row1">
-                  <van-tag size="medium" :type="statusTagType(o.status)">{{ statusText(o.status) }}</van-tag>
-                  <span class="match-no">{{ o.orderNo || '(无工单号)' }}</span>
-                </div>
-                <div class="match-row2">
-                  <span class="match-plate">{{ o.plateNumber || '无车牌' }}</span>
-                  <span v-if="o.carModel" class="match-extra">{{ o.carModel }}</span>
-                  <span v-if="o.settlementMonth" class="match-extra">{{ o.settlementMonth }}</span>
-                </div>
+    <!-- 人工指派弹层 -->
+    <AppSheet v-model:show="matchPopup.show" title="人工指派到工单">
+      <div class="match-body">
+        <div class="match-section-title">
+          候选工单<span class="match-sub">（按 OCR 工单号 / 车牌匹配）</span>
+        </div>
+        <div v-if="matchPopup.candidates.length" class="match-list">
+          <div
+            v-for="o in matchPopup.candidates"
+            :key="o.id"
+            class="match-item"
+            @click="confirmMatch(o.id)"
+          >
+            <div class="match-item-main">
+              <div class="match-row1">
+                <OrderStatusTag :status="o.status" />
+                <span class="match-no">{{ o.orderNo || '(无工单号)' }}</span>
               </div>
-              <van-button size="small" type="primary" class="match-btn">归类</van-button>
+              <div class="match-row2">
+                <span class="match-plate">{{ o.plateNumber || '无车牌' }}</span>
+                <span v-if="o.carModel" class="match-extra">{{ o.carModel }}</span>
+                <span v-if="o.settlementMonth" class="match-extra">{{ o.settlementMonth }}</span>
+              </div>
             </div>
+            <span class="cc-btn ghost xs match-btn">归类</span>
           </div>
-          <AppEmpty v-else description="无候选工单，可手动搜索" />
+        </div>
+        <AppEmpty v-else description="无候选工单，可手动搜索" icon="search" />
 
-          <div class="match-section-title">手动搜索工单</div>
-          <van-search
+        <div class="match-section-title">
+          手动搜索工单
+        </div>
+        <div class="search-box match-search">
+          <van-icon name="search" size="16" class="search-ico" />
+          <input
             v-model="matchPopup.searchKeyword"
+            class="search-input"
+            type="search"
             placeholder="工单号 / 车牌"
-            shape="round"
-            :loading="matchPopup.searching"
-            @search="searchOrders"
-          />
-          <div v-if="searchResults.length" class="match-list">
-            <div
-              v-for="o in searchResults"
-              :key="o.id"
-              class="match-item"
-              @click="confirmMatch(o.id)"
-            >
-              <div class="match-item-main">
-                <div class="match-row1">
-                  <van-tag size="medium" :type="statusTagType(o.status)">{{ statusText(o.status) }}</van-tag>
-                  <span class="match-no">{{ o.orderNo || '(无工单号)' }}</span>
-                </div>
-                <div class="match-row2">
-                  <span class="match-plate">{{ o.plateNumber || '无车牌' }}</span>
-                  <span v-if="o.carModel" class="match-extra">{{ o.carModel }}</span>
-                  <span v-if="o.settlementMonth" class="match-extra">{{ o.settlementMonth }}</span>
-                </div>
+            enterkeyhint="search"
+            @keydown.enter="searchOrders"
+          >
+          <button type="button" class="search-btn" :disabled="matchPopup.searching" @click="searchOrders">
+            {{ matchPopup.searching ? '搜索中…' : '搜索' }}
+          </button>
+        </div>
+        <div v-if="searchResults.length" class="match-list">
+          <div
+            v-for="o in searchResults"
+            :key="o.id"
+            class="match-item"
+            @click="confirmMatch(o.id)"
+          >
+            <div class="match-item-main">
+              <div class="match-row1">
+                <OrderStatusTag :status="o.status" />
+                <span class="match-no">{{ o.orderNo || '(无工单号)' }}</span>
               </div>
-              <van-button size="small" type="primary" class="match-btn">归类</van-button>
+              <div class="match-row2">
+                <span class="match-plate">{{ o.plateNumber || '无车牌' }}</span>
+                <span v-if="o.carModel" class="match-extra">{{ o.carModel }}</span>
+                <span v-if="o.settlementMonth" class="match-extra">{{ o.settlementMonth }}</span>
+              </div>
             </div>
+            <span class="cc-btn ghost xs match-btn">归类</span>
           </div>
         </div>
       </div>
-    </van-popup>
+    </AppSheet>
   </div>
 </template>
 
-<style lang="less">
-.pending-page {
-  display: flex;
-  flex-direction: column;
-  height: 100vh;
-  background: var(--color-bg);
+<route lang="json5">
+{
+  name: 'PendingImage'
 }
-.filter-header {
-  flex-shrink: 0;
-  background: var(--color-surface);
-  border-bottom: 1px solid var(--color-border);
+</route>
 
-  :deep(.van-search) {
-    padding: 8px 12px 2px;
+<style lang="less" scoped>
+.pending-page {
+  min-height: 100vh;
+  background: var(--color-bg);
+  padding: 0 16px calc(96px + env(safe-area-inset-bottom));
+}
+
+.search-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 44px;
+  margin-top: 10px;
+  padding: 0 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 13px;
+  background: var(--color-surface);
+
+  &:focus-within {
+    border-color: var(--signal-action);
+    box-shadow: 0 0 0 3px rgba(21, 94, 239, 0.1);
   }
 }
-.filter-bar {
+
+.search-ico {
+  flex: none;
+  color: var(--text-tertiary);
+}
+
+.search-input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-primary);
+
+  &::placeholder {
+    color: var(--text-tertiary);
+    font-weight: 400;
+  }
+
+  &::-webkit-search-cancel-button {
+    display: none;
+  }
+}
+
+.search-clear {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  margin-right: -6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+}
+
+.scope-row {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  justify-content: space-between;
   gap: 8px;
-  padding: 6px 12px 10px;
+  margin-top: 10px;
 }
-.chip {
+
+.scope-chips {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+.scope-chip {
+  flex: none;
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  max-width: 45%;
-  padding: 5px 10px;
-  background: var(--neutral-100);
-  border-radius: 16px;
-  font-size: 12px;
-  color: var(--text-regular);
-}
-.chip-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.tabs-bar {
-  flex-shrink: 0;
+  max-width: 100%;
+  height: 36px;
+  padding: 0 11px;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
   background: var(--color-surface);
+  color: var(--text-regular);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+
+  span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .van-icon:first-child {
+    color: var(--text-secondary);
+  }
+
+  .van-icon:last-child {
+    color: var(--text-tertiary);
+  }
 }
-.tab-title {
-  display: inline-flex;
+
+.upload-btn {
+  flex: none;
+  height: 40px;
+}
+
+.upload-hint {
+  margin: 6px 2px 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.tabs-wrap {
+  position: sticky;
+  top: 0;
+  z-index: 15;
+  margin: 10px -16px 0;
+  padding: 0 8px;
+  background: var(--color-bg);
+
+  .cc-tabs {
+    padding: 0 4px;
+  }
+}
+
+.list-wrapper {
+  min-height: 40vh;
+}
+
+.state-card {
+  display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 4px;
-}
-.tab-count {
-  display: inline-block;
-  min-width: 16px;
-  padding: 0 5px;
-  font-size: 11px;
-  line-height: 16px;
-  color: var(--text-tertiary);
-  background: var(--color-border);
-  border-radius: 8px;
+  gap: 8px;
+  margin-top: 24px;
+  padding: 26px 16px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 18px;
   text-align: center;
 
-  &.active {
-    color: #fff;
-    background: var(--color-primary);
+  .state-ico {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 48px;
+    height: 48px;
+    border-radius: 14px;
+    background: var(--signal-danger-bg);
+    color: var(--signal-danger);
   }
-}
-.card-item {
-  margin: 8px 0;
 
-  :deep(.van-card) {
-    background: var(--color-surface);
-    border-radius: 10px;
+  b {
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--text-primary);
   }
-  :deep(.van-card__thumb) {
-    border-radius: 8px;
-    overflow: hidden;
+
+  span {
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--text-secondary);
+  }
+
+  .cc-btn {
+    margin-top: 8px;
   }
 }
-.card-title {
+
+.img-card {
   display: flex;
-  align-items: center;
+  gap: 12px;
+  margin-top: 10px;
+  padding: 12px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 16px;
+}
+
+.img-thumb {
+  flex: none;
+  width: 84px;
+  height: 84px;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--neutral-100);
+  cursor: pointer;
+
+  img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+}
+
+.img-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.img-tags {
+  display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  align-items: center;
+  gap: 6px;
 }
-.card-title :deep(.van-tag) {
-  flex-shrink: 0;
-}
-.month-tag {
-  font-size: 12px;
-  color: var(--text-tertiary);
+
+.img-no {
+  margin-top: 7px;
+  font-family: var(--font-number);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-regular);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  min-width: 0;
 }
-.card-desc {
-  font-size: 13px;
-  color: var(--text-secondary);
-  line-height: 1.6;
-  .remark {
-    color: var(--color-warning);
-    font-size: 12px;
-    margin-top: 2px;
-  }
-  .matched {
-    color: var(--color-success);
-    font-size: 12px;
-    margin-top: 2px;
-  }
-}
-.card-actions {
+
+.img-meta {
   display: flex;
+  align-items: center;
   flex-wrap: wrap;
   gap: 6px;
+  margin-top: 6px;
+
+  .plate {
+    height: 24px;
+    font-size: 13px;
+    padding: 0 7px;
+    border-radius: 6px;
+  }
+
+  .meta-txt {
+    font-size: 12px;
+    color: var(--text-secondary);
+  }
 }
-.recognizing-hint {
-  color: var(--color-primary);
-  font-size: 12px;
-}
-.list-wrapper {
-  flex: 1;
-  overflow-y: auto;
-  -webkit-overflow-scrolling: touch;
-  min-height: 0;
-}
-.match-popup {
-  height: 100%;
+
+.img-sub {
   display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-.match-body {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  -webkit-overflow-scrolling: touch;
-  padding-bottom: 12px;
-}
-.match-section-title {
-  padding: 12px 12px 6px;
-  font-size: 13px;
-  font-weight: 600;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-top: 5px;
+  font-size: 12px;
   color: var(--text-secondary);
 }
-.match-sub {
-  font-weight: 400;
-  color: var(--text-tertiary);
+
+.img-remark {
+  margin-top: 5px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--signal-pending-text);
 }
-.match-list {
+
+.img-matched {
+  margin-top: 5px;
+  font-size: 12px;
+  color: var(--signal-done-text);
+}
+
+.img-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+
+  .cc-btn {
+    height: 40px;
+    font-size: 13px;
+    padding: 0 12px;
+  }
+
+  .cc-btn.grow {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .view-btn {
+    flex: none;
+  }
+}
+
+.more-btn {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+}
+
+.recognizing-hint {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.tail-loading,
+.tail-text {
+  padding: 16px 0 4px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.scroll-sentinel {
+  height: 1px;
+}
+
+/* 弹层通用 */
+.sheet-list {
+  margin-top: 0;
+}
+
+.cc-list-row.danger {
+  color: var(--signal-danger-text);
+
+  .cc-list-ico {
+    color: var(--signal-danger-text);
+    background: var(--signal-danger-bg);
+  }
+}
+
+.correct-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 4px;
+}
+
+.correct-preview {
+  position: relative;
+  width: 100%;
+  height: 150px;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--color-surface-alt);
+  cursor: pointer;
+
+  img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    display: block;
+  }
+
+  .cp-tip {
+    position: absolute;
+    right: 8px;
+    bottom: 8px;
+    padding: 2px 7px;
+    border-radius: 6px;
+    background: rgba(11, 21, 38, 0.62);
+    color: var(--text-invert);
+    font-size: 12px;
+  }
+}
+
+.sheet-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ef {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.ef-label {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.ef-input {
+  width: 100%;
+  height: 48px;
   padding: 0 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-surface);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  outline: none;
+  box-sizing: border-box;
+
+  &::placeholder {
+    color: var(--text-tertiary);
+    font-weight: 400;
+  }
+
+  &:focus {
+    border-color: var(--signal-action);
+    box-shadow: 0 0 0 3px rgba(21, 94, 239, 0.12);
+  }
 }
+
+.ef.ef-btn {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  height: 48px;
+  padding: 0 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-surface);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+
+  .ef-label {
+    flex: none;
+  }
+
+  .ef-val {
+    flex: 1;
+    min-width: 0;
+    text-align: right;
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--text-primary);
+
+    &.ph {
+      color: var(--text-tertiary);
+      font-weight: 400;
+    }
+  }
+
+  .van-icon {
+    color: var(--text-tertiary);
+    flex: none;
+  }
+}
+
+.correct-tip {
+  margin-top: 2px;
+}
+
+/* 人工指派 */
+.match-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 4px;
+}
+
+.match-section-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-primary);
+
+  .match-sub {
+    font-weight: 400;
+    font-size: 12px;
+    color: var(--text-secondary);
+  }
+}
+
+.match-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 .match-item {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   padding: 10px 12px;
-  margin-bottom: 8px;
-  background: var(--color-surface);
   border: 1px solid var(--color-border);
-  border-radius: 10px;
-  min-width: 0;
+  border-radius: 12px;
+  background: var(--color-surface);
+  cursor: pointer;
+
+  &:active {
+    background: var(--color-surface-alt);
+  }
 }
+
 .match-item-main {
   flex: 1;
   min-width: 0;
 }
+
 .match-row1 {
   display: flex;
   align-items: center;
   gap: 6px;
-  min-width: 0;
 }
-.match-row2 {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 4px;
-  min-width: 0;
-}
+
 .match-no {
+  font-family: var(--font-number);
+  font-size: 13px;
   font-weight: 600;
-  font-size: 14px;
   color: var(--text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  min-width: 0;
-  flex: 1;
 }
-.match-plate {
-  color: var(--color-primary);
-  font-size: 13px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.match-extra {
-  color: var(--text-tertiary);
-  font-size: 12px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.match-btn {
-  flex-shrink: 0;
-}
-.correct-popup {
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-.correct-body {
-  flex: 1;
-  overflow-y: auto;
-  padding-bottom: 8px;
-}
-.correct-preview {
-  text-align: center;
-  padding: 8px 0 2px;
-  background: var(--color-surface);
-}
-.correct-preview-tip {
-  font-size: 12px;
-  color: var(--text-tertiary);
-  padding-bottom: 6px;
-}
-.correct-tip {
-  padding: 8px 16px 0;
-  font-size: 12px;
-  color: var(--text-tertiary);
-  line-height: 1.5;
-}
-.correct-footer {
-  flex-shrink: 0;
-  display: flex;
-  gap: 8px;
-  padding: 8px 12px calc(8px + env(safe-area-inset-bottom));
-  background: var(--color-surface);
-  border-top: 1px solid var(--color-border);
-}
-</style>
 
-<route lang="json5">
-{
-  name: 'PendingImage',
-  meta: {
-    hideNavBar: true
+.match-row2 {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.match-plate {
+  font-family: var(--font-number);
+  font-weight: 600;
+  color: var(--plate-text);
+}
+
+.match-btn {
+  flex: none;
+  height: 36px;
+  padding: 0 12px;
+  font-size: 12.5px;
+  border-radius: 9px;
+}
+
+.match-search {
+  margin-top: 0;
+}
+
+.search-btn {
+  flex: none;
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--signal-action-bg);
+  color: var(--signal-action-press);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+
+  &:disabled {
+    opacity: 0.6;
   }
 }
-</route>
+</style>

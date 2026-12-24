@@ -1,28 +1,34 @@
 import { Injectable, NotFoundException, BadRequestException, Inject } from '@nestjs/common';
-import { PrismaService } from '@lib/shared/prisma/prisma.service';
-import { PaginationResult } from '@lib/shared/prisma/pagination';
 import { PaintImageType, PaintOrderStatus, Prisma } from '@prisma/client';
-import { RedisUtility } from '@lib/shared/redis/redis.util';
+import { Jimp } from 'jimp';
 import { WINSTON_MODULE_PROVIDER } from 'nest-winston';
 import { Logger } from 'winston';
+
 import { MetricsService } from '@lib/shared/metrics/metrics.service';
-import { PaintImageService } from './paint-image.service';
+import { PaginationResult } from '@lib/shared/prisma/pagination';
+import { PrismaService } from '@lib/shared/prisma/prisma.service';
+
+
+import { SealService } from '../seal/seal.service';
+import { CreateWorkOrderDto, UpdateWorkOrderDto, PageWorkOrderDto, WorkOrderItemDto } from '../work-order/dto/work-order.dto';
+
+import { maskCustomerName, maskPhone, maskVin } from './customer-masking.util';
 import {
   calculatePaintCount,
+  centsToPaintCount,
   findDuplicateCategoryIds,
-  formatOrderNo,
+  isValidMonthString,
   normalizePlateNumber,
-  parseOrderNoSeq,
+  resolveOrderSettlementMonth,
   shouldMigrateSettlementMonth,
+  toPaintCents,
   toOrderAccessWhere,
   type OrderAccessScope,
 } from './paint-calculation';
+import { PaintImageService } from './paint-image.service';
 import { PaintStatsCache } from './paint-stats-cache';
-import { CreateWorkOrderDto, UpdateWorkOrderDto, PageWorkOrderDto, WorkOrderItemDto } from '../work-order/dto/work-order.dto';
-import { SealService } from '../seal/seal.service';
-import { maskCustomerName, maskPhone, maskVin } from './customer-masking.util';
 import { PaintVehicleService, type VehicleFieldKey } from './paint-vehicle.service';
-import { Jimp } from 'jimp';
+
 
 interface OrderItemCreateData {
   categoryId: string;
@@ -85,6 +91,25 @@ export class WorkOrderService {
     return map;
   }
 
+  /** 门店历史部位频次：categoryId -> 出现次数（用于手动选部位下拉按常用排序） */
+  async getCategoryFrequencies(shopId: string): Promise<Record<string, number>> {
+    // Prisma 6 的 groupBy 不支持按 _count 排序，直接用聚合 SQL 更稳
+    const rows = await this.prisma.$queryRaw<Array<{ categoryId: string, cnt: bigint }>>`
+      SELECT i.category_id AS categoryId, COUNT(*) AS cnt
+      FROM paint_work_order_item i
+      JOIN paint_work_order o ON o.id = i.order_id
+      WHERE o.shop_id = ${shopId}
+      GROUP BY i.category_id
+      ORDER BY cnt DESC
+      LIMIT 200
+    `;
+    const result: Record<string, number> = {};
+    for (const row of rows) {
+      result[row.categoryId] = Number(row.cnt);
+    }
+    return result;
+  }
+
   /**
    * 使受影响的统计缓存失效
    * 同时失效月度缓存与对应年度缓存，避免年度趋势停留在旧数据
@@ -118,6 +143,18 @@ export class WorkOrderService {
     return map;
   }
 
+  /** 按厘幅整数累加明细幅数，保证工单总幅数严格等于各明细之和 */
+  private sumPaintCount(items: Array<{ paintCount: number }>): number {
+    return centsToPaintCount(items.reduce((sum, item) => sum + toPaintCents(item.paintCount), 0));
+  }
+
+  /** 校验结算月份格式（空值允许） */
+  private assertMonthFormat(month?: string | null): void {
+    if (month !== undefined && month !== null && month !== '' && !isValidMonthString(month)) {
+      throw new BadRequestException('结算月份格式应为合法的 yyyy-MM');
+    }
+  }
+
   /** 批量计算项目幅数，避免每个 item 单独查询数据库 */
   private calculateItemsPaintCount(
     items: WorkOrderItemDto[],
@@ -125,6 +162,19 @@ export class WorkOrderService {
     specialPaintMap: Map<string, { id: string; multiplier: number }>,
   ): OrderItemCreateData[] {
     return items.map(item => {
+      const qty = Number(item.quantity ?? 1);
+      const newQty = Number(item.newPartQuantity ?? 0);
+      if (!Number.isInteger(qty) || qty < 1 || qty > 99) {
+        throw new BadRequestException('部位数量必须为 1~99 的整数');
+      }
+      if (!Number.isInteger(newQty) || newQty < 0 || newQty > qty) {
+        throw new BadRequestException('新件数量必须为不小于 0 且不大于部位数量的整数');
+      }
+      if (item.overridePaintCount !== undefined && item.overridePaintCount !== null) {
+        if (!Number.isFinite(Number(item.overridePaintCount)) || Math.abs(Number(item.overridePaintCount)) > 9999.99) {
+          throw new BadRequestException('覆盖幅数超出允许范围');
+        }
+      }
       // 手动覆盖幅数：直接使用用户指定的值，跳过自动计算
       if (item.overridePaintCount !== undefined && item.overridePaintCount !== null) {
         const specialPaint = item.specialPaintId ? specialPaintMap.get(item.specialPaintId) : null;
@@ -168,48 +218,32 @@ export class WorkOrderService {
     });
   }
 
-  async quickCreate(shopId: string, buffer: Buffer, filename: string, mimetype: string, settlementMonth?: string, plateNumber?: string, ocrOrderNo?: string, thumbnailBuffer?: Buffer | null, customerName?: string, phone?: string, carModel?: string, vin?: string, brand?: string, orderDate?: string, ocrItems?: { categoryId: string; quantity: number; newPartQuantity: number }[]) {
+  async quickCreate(shopId: string, buffer: Buffer, filename: string, mimetype: string, settlementMonth?: string, plateNumber?: string, ocrOrderNo?: string, thumbnailBuffer?: Buffer | null, customerName?: string, phone?: string, carModel?: string, vin?: string, brand?: string, orderDate?: string) {
+    this.assertMonthFormat(settlementMonth);
     const finalOrderDate: Date | null = orderDate ? new Date(orderDate) : null;
+    if (finalOrderDate && Number.isNaN(finalOrderDate.getTime())) {
+      throw new BadRequestException('工单日期格式不正确');
+    }
+    const finalSettlementMonth = resolveOrderSettlementMonth(settlementMonth, finalOrderDate);
+    // 封单校验放在写文件之前，避免已封单月份产生孤儿文件
+    if (finalSettlementMonth) await this.sealService.assertNotSealed(shopId, finalSettlementMonth);
 
     // 先保存图片文件（事务外操作，不涉及数据库一致性）
-    const url = await this.imageService.saveImageFile(buffer, filename, shopId, settlementMonth);
+    const url = await this.imageService.saveImageFile(buffer, filename, shopId, finalSettlementMonth, mimetype);
     let thumbnailUrl: string | undefined;
     if (thumbnailBuffer) {
       thumbnailUrl = await this.imageService.saveImageFile(thumbnailBuffer, `thumb_${filename}`, shopId, settlementMonth);
     }
 
-    // 预计算 OCR 部位项目的幅数（事务外查询模板）
-    let calculatedItems: OrderItemCreateData[] = [];
-    if (ocrItems && ocrItems.length > 0) {
-      const templateItemMap = await this.getShopTemplateItemMap(shopId);
-      calculatedItems = ocrItems.map(item => {
-        const templateItem = templateItemMap.get(item.categoryId);
-        const coefficient = templateItem?.coefficient ?? 0;
-        const newPartAddition = templateItem?.newPartAddition ?? 0;
-        const result = calculatePaintCount({
-          coefficient,
-          newPartAddition,
-          quantity: item.quantity || 1,
-          newPartQuantity: item.newPartQuantity || 0,
-          specialPaintMultiplier: null,
-        });
-        return {
-          categoryId: item.categoryId,
-          quantity: result.quantity,
-          paintCount: result.paintCount,
-          newPartQuantity: result.newPartQuantity,
-          specialPaintId: null,
-          specialPaintMultiplier: null,
-        };
-      });
-    }
-    const totalPaintCount = calculatedItems.reduce((sum, item) => sum + item.paintCount, 0);
+    // 快速创建只录入基础信息，部位由用户后续在工单编辑页手动选择
+    const totalPaintCount = 0;
 
     // 车牌精确命中系统车辆时，工单的不变属性（VIN/车型/品牌/客户名）优先采用系统沉淀值——
     // OCR 对这些字段的识别质量远低于多次工单沉淀 + 人工修正后的主档。
     // 电话是易变联系方式，保留纸质单上的 OCR 识别值。
-    const existingVehicle = plateNumber?.trim()
-      ? await this.vehicleService.findExactByPlate(plateNumber)
+    const normalizedPlate = normalizePlateNumber(plateNumber).slice(0, 50);
+    const existingVehicle = normalizedPlate
+      ? await this.vehicleService.findExactByPlate(normalizedPlate)
       : null;
     const orderVin = existingVehicle?.vin || vin || '';
     const orderCarModel = existingVehicle?.carModel || carModel || '';
@@ -220,9 +254,9 @@ export class WorkOrderService {
     const order = await this.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
       // 按车牌号 upsert 车辆主数据（自动沉淀，全局唯一）
       let vehicleId: string | undefined;
-      if (plateNumber && plateNumber.trim()) {
+      if (normalizedPlate) {
         vehicleId = await this.vehicleService.upsertByPlateWithTx(tx, {
-          plateNumber: normalizePlateNumber(plateNumber).slice(0, 50),
+          plateNumber: normalizedPlate,
           vin: vin || undefined,
           carModel: carModel || undefined,
           brand: brand || undefined,
@@ -239,7 +273,7 @@ export class WorkOrderService {
           orderNo: ocrOrderNo || null,
           shopId,
           orderDate: finalOrderDate,
-          plateNumber: normalizePlateNumber(plateNumber).slice(0, 50),
+          plateNumber: normalizedPlate,
           carModel: orderCarModel,
           vin: orderVin,
           brand: orderBrand,
@@ -248,7 +282,7 @@ export class WorkOrderService {
           vehicleId: vehicleId || null,
           totalPaintCount,
           status: 'PENDING',
-          settlementMonth: settlementMonth || null,
+          settlementMonth: finalSettlementMonth,
         },
         include: { items: { include: { category: true, specialPaint: true } }, shop: true },
       });
@@ -257,24 +291,17 @@ export class WorkOrderService {
         data: { orderId: created.id, url, thumbnailUrl, imageType: PaintImageType.BEFORE, fileSize: buffer.length },
       });
 
-      // 创建 OCR 识别的部位项目
-      if (calculatedItems.length > 0) {
-        await tx.paintWorkOrderItem.createMany({
-          data: calculatedItems.map(item => ({ orderId: created.id, ...item })),
-        });
-      }
-
       return created;
     });
 
     // 事务提交后异步刷新车辆统计（不阻塞主流程）
-    if (plateNumber && plateNumber.trim()) {
-      this.vehicleService.refreshStats(order.vehicleId || '').catch((e) => {
+    if (order.vehicleId) {
+      this.vehicleService.refreshStats(order.vehicleId).catch((e) => {
         this.logger?.error?.(`刷新车辆统计失败: ${e instanceof Error ? e.message : e}`);
       });
     }
 
-    this.invalidateStatsCache(settlementMonth || null);
+    this.invalidateStatsCache(finalSettlementMonth);
 
     return this.findById(order.id);
   }
@@ -295,16 +322,24 @@ export class WorkOrderService {
         this.getSpecialPaintMap(dto.items.map(i => i.specialPaintId).filter((id): id is string => Boolean(id))),
       ]);
       itemsData.push(...this.calculateItemsPaintCount(dto.items, templateItemMap, specialPaintMap));
-      totalPaintCount = itemsData.reduce((sum, item) => sum + item.paintCount, 0);
+      totalPaintCount = this.sumPaintCount(itemsData);
     } else if (typeof dto.importTotalPaintCount === 'number' && Number.isFinite(dto.importTotalPaintCount)) {
       // 幅数汇总表（如「盛通别克油漆幅数」）：无明细部位列，直接以副数列作为总幅数
       totalPaintCount = dto.importTotalPaintCount;
     }
 
-    return this.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+    this.assertMonthFormat(dto.settlementMonth);
+    const orderDateObj = dto.orderDate ? new Date(dto.orderDate) : null;
+    if (orderDateObj && Number.isNaN(orderDateObj.getTime())) {
+      throw new BadRequestException('工单日期格式不正确');
+    }
+    const isAdjustment = dto.isAdjustment ?? totalPaintCount < 0;
+    const orderStatus: PaintOrderStatus = (isAdjustment ? 'AUDITED' : 'PENDING') as PaintOrderStatus;
+    const finalSettlementMonth = resolveOrderSettlementMonth(dto.settlementMonth, orderDateObj);
+    if (finalSettlementMonth) await this.sealService.assertNotSealed(dto.shopId, finalSettlementMonth);
+    const created = await this.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
       // 按车牌号 upsert 车辆主数据（自动沉淀，全局唯一）
       let vehicleId: string | undefined;
-      const orderDateObj = dto.orderDate ? new Date(dto.orderDate) : null;
       if (dto.plateNumber && dto.plateNumber.trim()) {
         vehicleId = await this.vehicleService.upsertByPlateWithTx(tx, {
           plateNumber: normalizePlateNumber(dto.plateNumber).slice(0, 50),
@@ -318,15 +353,12 @@ export class WorkOrderService {
       }
 
       const orderNo = dto.orderNo || null;
-      // 负幅数自动识别为调整单（用于抵消/订正月报）：前端未显式传值时按总幅数判定，
-      // 保证「有负数的工单就是调整单」这一不变量在后端也成立
-      const isAdjustment = dto.isAdjustment ?? totalPaintCount < 0;
       const order = await tx.paintWorkOrder.create({
         data: {
           orderNo,
           shopId: dto.shopId,
           orderDate: orderDateObj,
-          settlementMonth: dto.settlementMonth || null,
+          settlementMonth: finalSettlementMonth,
           carModel: dto.carModel,
           plateNumber: dto.plateNumber === undefined ? undefined : normalizePlateNumber(dto.plateNumber).slice(0, 50),
           vin: dto.vin,
@@ -339,24 +371,23 @@ export class WorkOrderService {
           totalPaintCount,
           remark: dto.remark,
           isAdjustment,
-          status: (isAdjustment ? 'AUDITED' : 'DRAFT') as PaintOrderStatus,
+          status: orderStatus,
           items: { create: itemsData },
         },
         include: { items: { include: { category: true, specialPaint: true } }, shop: true },
       });
-      this.metricsService.recordWorkOrderCreation(dto.shopId, 'manual');
-
-      // 事务提交后异步刷新车辆统计
-      if (vehicleId) {
-        this.vehicleService.refreshStats(vehicleId).catch((e) => {
-          this.logger?.error?.(`刷新车辆统计失败: ${e instanceof Error ? e.message : e}`);
-        });
-      }
-
-      this.invalidateStatsCache(dto.settlementMonth || null);
-
       return order;
     });
+
+    this.metricsService.recordWorkOrderCreation(dto.shopId, 'manual');
+    // 事务提交后再刷新车辆统计与失效缓存，避免回滚后基于未提交数据计算
+    if (created.vehicleId) {
+      this.vehicleService.refreshStats(created.vehicleId).catch((e) => {
+        this.logger?.error?.(`刷新车辆统计失败: ${e instanceof Error ? e.message : e}`);
+      });
+    }
+    this.invalidateStatsCache(created.settlementMonth || finalSettlementMonth);
+    return created;
   }
 
   async update(dto: UpdateWorkOrderDto) {
@@ -372,8 +403,12 @@ export class WorkOrderService {
     const audited = existing.status === 'AUDITED' || existing.status === 'SETTLED' || existing.status === 'ABNORMAL';
 
     // 已审核（含已结算、异常）的工单只允许修正 OCR 基础字段或返工标记，不能修改项目、门店、结算月份等
+    this.assertMonthFormat(dto.settlementMonth);
+    if ((existing.status === 'SETTLED' || existing.status === 'VOID') && (dto.isRework !== undefined || dto.reworkRemark !== undefined)) {
+      throw new BadRequestException('已结算或已作废工单不允许修改返工标记');
+    }
     const safeOcrFields = ['orderNo', 'plateNumber', 'customerName', 'phone', 'carModel', 'vin', 'brand', 'orderDate'] as const;
-    const unsafeFields = ['shopId', 'settlementMonth', 'contactPerson', 'description', 'remark', 'items'] as const;
+    const unsafeFields = ['shopId', 'settlementMonth', 'contactPerson', 'description', 'remark', 'items', 'isAdjustment'] as const;
     const hasUnsafeField = unsafeFields.some(field => dto[field] !== undefined);
     const isOcrCorrection = safeOcrFields.some(field => dto[field] !== undefined);
     const isReworkUpdate = dto.isRework !== undefined || dto.reworkRemark !== undefined;
@@ -412,7 +447,17 @@ export class WorkOrderService {
 
     // 支持编辑工单日期
     if (dto.orderDate !== undefined) {
-      updateData.orderDate = dto.orderDate ? new Date(dto.orderDate) : new Date();
+      updateData.orderDate = dto.orderDate ? new Date(dto.orderDate) : null;
+    }
+
+    // 校验目标门店+目标月份未封单（防止跨店/跨月改入已封单月份）
+    const targetShopId = dto.shopId || existing.shopId;
+    const nextOrderDate = updateData.orderDate !== undefined ? (updateData.orderDate as Date | null) : existing.orderDate;
+    const targetMonth = dto.settlementMonth !== undefined
+      ? (dto.settlementMonth || resolveOrderSettlementMonth(null, nextOrderDate))
+      : (existing.settlementMonth || resolveOrderSettlementMonth(null, nextOrderDate));
+    if (targetShopId !== existing.shopId || targetMonth !== month) {
+      if (targetMonth) await this.sealService.assertNotSealed(targetShopId, targetMonth);
     }
 
     // 支持编辑门店
@@ -434,38 +479,40 @@ export class WorkOrderService {
     if (!audited) {
       // 如果更新项目，一次性查询模板和特殊车漆，避免 N+1
       let calculatedItems: OrderItemCreateData[] | undefined;
-      if (dto.items?.length) {
+      if (dto.items !== undefined) {
         const categoryIds = dto.items.map(i => i.categoryId);
         const duplicates = findDuplicateCategoryIds(categoryIds);
         if (duplicates.length > 0) {
           throw new BadRequestException('不能重复选择同一部位');
         }
 
-        const [templateItemMap, specialPaintMap] = await Promise.all([
-          this.getShopTemplateItemMap(existing.shopId),
-          this.getSpecialPaintMap(dto.items.map(i => i.specialPaintId).filter((id): id is string => Boolean(id))),
-        ]);
-        calculatedItems = this.calculateItemsPaintCount(dto.items, templateItemMap, specialPaintMap);
+        if (dto.items.length) {
+          const [templateItemMap, specialPaintMap] = await Promise.all([
+            this.getShopTemplateItemMap(existing.shopId),
+            this.getSpecialPaintMap(dto.items.map(i => i.specialPaintId).filter((id): id is string => Boolean(id))),
+          ]);
+          calculatedItems = this.calculateItemsPaintCount(dto.items, templateItemMap, specialPaintMap);
+        } else {
+          // 显式传空数组表示清空全部部位，总幅数归零
+          calculatedItems = [];
+        }
       }
 
-      if (dto.settlementMonth !== undefined) {
-        const oldMonth = existing.settlementMonth;
-        const newMonth = dto.settlementMonth || null;
+      if (dto.settlementMonth !== undefined || dto.orderDate !== undefined) {
+        const oldMonth = existing.settlementMonth || this.getMonthFromDate(existing.orderDate);
+        const newMonth = targetMonth;
         updateData.settlementMonth = newMonth;
         // 结算月份变更时迁移图片文件
         if (shouldMigrateSettlementMonth(oldMonth, newMonth)) {
-          const targetMonth = newMonth as string;
-          await this.imageService.migrateImages(dto.id, oldMonth, targetMonth);
+          // 物理文件迁移放到事务提交后执行，避免事务回滚后文件已搬走的错配
         }
       }
 
       if (calculatedItems) {
-        const totalPaintCount = calculatedItems.reduce((sum, item) => sum + item.paintCount, 0);
-        updateData.totalPaintCount = totalPaintCount;
-        updateData.items = {
-          deleteMany: {},
-          create: calculatedItems,
-        };
+        updateData.totalPaintCount = this.sumPaintCount(calculatedItems);
+        updateData.items = calculatedItems.length
+          ? { deleteMany: {}, create: calculatedItems }
+          : { deleteMany: {} };
       } else {
         updateData.totalPaintCount = existing.totalPaintCount;
       }
@@ -536,6 +583,16 @@ export class WorkOrderService {
       return { result, vehicleId, oldVehicleId };
     });
 
+    if (!audited && updateData.settlementMonth !== undefined) {
+      const oldM = existing.settlementMonth;
+      const newM = (updateData.settlementMonth as string | null) || null;
+      if (shouldMigrateSettlementMonth(oldM, newM)) {
+        await this.imageService.migrateImages(dto.id, oldM, newM).catch((e) => {
+          this.logger?.error?.(`结算月份变更后迁移图片失败（URL 保留原目录仍可用）: ${e instanceof Error ? e.message : e}`);
+        });
+      }
+    }
+
     // 事务提交后异步刷新车辆统计
     // 1) 新车辆（或未变更的当前车辆）统计刷新
     if (updated.vehicleId) {
@@ -572,6 +629,7 @@ export class WorkOrderService {
     if (existing.status !== 'AUDITED' && existing.status !== 'ABNORMAL') {
       throw new BadRequestException('工单未审核，不能标记异常');
     }
+    await this.sealService.assertOrderNotSealed(id);
 
     const updated = await this.prisma.paintWorkOrder.update({
       where: { id },
@@ -580,7 +638,7 @@ export class WorkOrderService {
         status: isAbnormal ? ('ABNORMAL' as any) : ('AUDITED' as any),
       },
     });
-    this.invalidateStatsCache(existing.settlementMonth || null);
+    this.invalidateStatsCache(existing.settlementMonth || null, this.getMonthFromDate(existing.orderDate));
     return updated;
   }
 
@@ -590,7 +648,7 @@ export class WorkOrderService {
     if (!existing) throw new NotFoundException('工单不存在');
     if (existing.status === 'VOID') throw new BadRequestException('该工单已作废');
     // 封单的工单不允许作废
-    const delMonth = existing.settlementMonth || (existing as any).settlement_month;
+    const delMonth = existing.settlementMonth || this.getMonthFromDate(existing.orderDate) || this.getMonthFromDate(existing.createdAt);
     if (existing.shopId && delMonth) {
       await this.sealService.assertNotSealed(existing.shopId, delMonth);
     }
@@ -618,7 +676,7 @@ export class WorkOrderService {
     const existing = await this.prisma.paintWorkOrder.findUnique({ where: { id } });
     if (!existing) throw new NotFoundException('工单不存在');
     if (existing.status !== 'VOID') throw new BadRequestException('该工单未作废，无法恢复');
-    const restoreMonth = existing.settlementMonth || (existing as any).settlement_month;
+    const restoreMonth = existing.settlementMonth || this.getMonthFromDate(existing.orderDate) || this.getMonthFromDate(existing.createdAt);
     if (existing.shopId && restoreMonth) {
       await this.sealService.assertNotSealed(existing.shopId, restoreMonth);
     }
@@ -648,9 +706,9 @@ export class WorkOrderService {
     });
     if (!existing) throw new NotFoundException('工单不存在');
 
-    // 封单校验（幅数调整单不受封单限制，可随时订正月报）
+    // 封单校验：已封单月份所有工单（含调整单）都不允许删除，需先解封
     const delMonth = existing.settlementMonth || this.getMonthFromDate(existing.orderDate);
-    if (delMonth && !existing.isAdjustment) await this.sealService.assertNotSealed(existing.shopId, delMonth);
+    if (delMonth) await this.sealService.assertNotSealed(existing.shopId, delMonth);
 
     // 已审核（含已结算、异常）的工单不允许删除；但幅数调整单（纠正极）可删除
     if (!existing.isAdjustment && (existing.status === 'AUDITED' || existing.status === 'SETTLED' || existing.status === 'ABNORMAL')) {
@@ -683,11 +741,6 @@ export class WorkOrderService {
     return result;
   }
 
-  /** 补充展示状态（status 已由各操作直接写入数据库，此处不再覆盖） */
-  private applyDerivedStatus(record: any) {
-    return record;
-  }
-
   async findById(id: string, viewCustomer = true) {
     const record = await this.prisma.paintWorkOrder.findUnique({
       where: { id },
@@ -697,7 +750,7 @@ export class WorkOrderService {
         shop: true,
       },
     });
-    const normalized = this.applyDerivedStatus(record);
+    const normalized: any = record;
     if (!record) return normalized;
 
     // 附带封单状态：详情页据此隐藏审核/结算/取消结算等修改入口（与列表口径一致）
@@ -725,10 +778,12 @@ export class WorkOrderService {
    * 只读汇总且不受查看人在岗期限制：跨月标签本身就是门店维度的事实，
    * 否则后入职员工看不到入职前月份的已结记录，标签幅数也就无从展示。
    */
-  async findSettlementsByOrderNo(orderNo: string, shopId?: string) {
+  async findSettlementsByOrderNo(orderNo: string, shopId?: string, orderScope?: OrderAccessScope) {
     if (!orderNo) throw new BadRequestException('orderNo 不能为空');
+    const accessWhere =
+      !orderScope || orderScope.kind === 'all' ? undefined : toOrderAccessWhere(orderScope);
     return this.prisma.paintWorkOrder.findMany({
-      where: { orderNo, ...(shopId ? { shopId } : {}) },
+      where: { orderNo, status: { not: 'VOID' }, ...(shopId ? { shopId } : {}), ...(accessWhere ? { AND: [accessWhere] } : {}) },
       select: {
         id: true,
         orderNo: true,
@@ -747,8 +802,8 @@ export class WorkOrderService {
     orderScope?: OrderAccessScope,
     viewCustomer = true,
   ): Promise<PaginationResult<any>> {
-    const current = dto.current ?? 1;
-    const size = dto.size ?? 10;
+    const current = Math.max(1, Number(dto.current) || 1);
+    const size = Math.min(200, Math.max(1, Number(dto.size) || 10));
 
     // 状态筛选：直接按 status 字段筛选
     let statusFilter: Prisma.PaintWorkOrderWhereInput = {};
@@ -799,51 +854,53 @@ export class WorkOrderService {
         dto.shopId &&
         !orderScope.tenures.some(t => t.shopId === dto.shopId))
     ) {
-      return { current, size, total: 0, records: [] };
+      const empty: any = { current, size, total: 0, records: [] };
+      if (dto.withCounts) {
+        empty.statusCounts = { total: 0, draft: 0, pending: 0, audited: 0, settled: 0, abnormal: 0, void: 0 };
+      }
+      return empty;
     }
 
-    // 总数与总幅数聚合（数据库侧计算，避免全量载入内存）
-    const [total, totalPaintCountAgg] = await Promise.all([
+    // 总数、总幅数聚合、状态计数（可选，一次请求返回，减少 H5 往返）
+    // 列表总幅数与月报口径一致：默认排除作废单（显式筛选 VOID 时按筛选条件统计）
+    const sumWhere = bizStatus ? where : { ...where, status: { not: 'VOID' as const } };
+    const [total, totalPaintCountAgg, statusCounts] = await Promise.all([
       this.prisma.paintWorkOrder.count({ where }),
       this.prisma.paintWorkOrder.aggregate({
-        where,
+        where: sumWhere,
         _sum: { totalPaintCount: true },
       }),
+      dto.withCounts
+        ? this.getStatusCounts(dto.shopId, dto.settlementMonth, orderScope)
+        : Promise.resolve(undefined),
     ]);
 
-    // 重复工单识别：仅对去重的 orderNo+settlementMonth 组合做 groupBy（结果集远小于全部工单，内存可控），
-    // 避免为全局重复置顶而把全部门店工单一次性载入内存
-    const orderNoMonthGroups = await this.prisma.paintWorkOrder.groupBy({
-      by: ['orderNo', 'settlementMonth'],
-      where,
-      _count: { _all: true },
-    });
-    const duplicateCountMap = new Map<string, number>();
-    for (const g of orderNoMonthGroups) {
-      if (g.orderNo && (g._count._all ?? 0) > 1) {
-        duplicateCountMap.set(`${g.orderNo}|${g.settlementMonth || ''}`, g._count._all);
-      }
-    }
-
     // 全局重复置顶：先取轻量字段（id/orderNo/settlementMonth/createdAt）全量排序，
-    // 仅载入 id 列表（内存可控），再按分页切片回查完整记录（完整记录只查一页）。
+    // 重复计数直接从轻量结果一次遍历统计，避免再一次 groupBy 全表扫描。
     const lightweight = await this.prisma.paintWorkOrder.findMany({
       where,
-      select: { id: true, orderNo: true, settlementMonth: true, createdAt: true },
+      select: { id: true, shopId: true, orderNo: true, settlementMonth: true, status: true, createdAt: true },
       orderBy: [{ orderNo: 'asc' }, { createdAt: 'asc' }],
     });
-    // 全局稳定排序：重复工单优先，再按 orderNo/createdAt 维持原顺序
+    // 查重键 = 门店 + 工单号 + 结算月；作废单不算重复，也不触发其它工单被判重
+    const dupKeyOf = (shopId: string, orderNo?: string | null, m?: string | null) => `${shopId}|${orderNo || ''}|${m || ''}`;
+    const duplicateCountMap = new Map<string, number>();
+    for (const r of lightweight) {
+      if (!r.orderNo || r.status === 'VOID') continue;
+      const monthKey = dupKeyOf(r.shopId, r.orderNo, r.settlementMonth);
+      duplicateCountMap.set(monthKey, (duplicateCountMap.get(monthKey) || 1) + 1);
+    }
+    // 全局稳定排序：有效重复工单优先，空工单号排最后，其余按 orderNo/createdAt
     const sortedIds = lightweight
       .map(r => {
-        const monthKey = `${r.orderNo || ''}|${r.settlementMonth || ''}`;
-        const isDup = (duplicateCountMap.get(monthKey) || 1) > 1;
-        return { ...r, _isDuplicate: isDup };
+        const monthKey = dupKeyOf(r.shopId, r.orderNo, r.settlementMonth);
+        const isDup = r.status !== 'VOID' && !!r.orderNo && (duplicateCountMap.get(monthKey) || 1) > 1;
+        return { id: r.id, orderNo: r.orderNo, createdAt: r.createdAt, _isDuplicate: isDup };
       })
       .sort((a, b) => {
-        const ad = a._isDuplicate ? 0 : 1;
-        const bd = b._isDuplicate ? 0 : 1;
-        if (ad !== bd) return ad - bd;
-        if ((a.orderNo || '') !== (b.orderNo || '')) return (a.orderNo || '').localeCompare(b.orderNo || '');
+        if (a._isDuplicate !== b._isDuplicate) return a._isDuplicate ? -1 : 1;
+        if (!!a.orderNo !== !!b.orderNo) return a.orderNo ? -1 : 1;
+        if (a.orderNo !== b.orderNo) return (a.orderNo || '').localeCompare(b.orderNo || '');
         return new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
       })
       .map(r => r.id);
@@ -851,13 +908,21 @@ export class WorkOrderService {
     const pageIds = sortedIds.slice((current - 1) * size, current * size);
 
     if (pageIds.length === 0) {
-      return { current, size, total, totalPaintCount: Number(totalPaintCountAgg._sum.totalPaintCount || 0), records: [] };
+      return {
+        current,
+        size,
+        total,
+        totalPaintCount: Number(totalPaintCountAgg._sum.totalPaintCount || 0),
+        records: [],
+        ...(statusCounts ? { statusCounts } : {}),
+      };
     }
 
     const pageRecords = await this.prisma.paintWorkOrder.findMany({
       where: { id: { in: pageIds } },
       include: {
-        items: { include: { category: true, specialPaint: true } },
+        // H5 列表精简模式：列表卡片不展示工单项明细，跳过 items 联表查询与传输
+        ...(dto.lite ? {} : { items: { include: { category: true, specialPaint: true } } }),
         // 列表页仅查询首图用于缩略图，避免图片过多导致响应臃肿
         images: { orderBy: { createdAt: 'desc' }, take: 1 },
         // 返回真实图片总数，供列表展示图片数量（不受首图 take:1 限制影响）
@@ -876,37 +941,40 @@ export class WorkOrderService {
     const pageShopIds = Array.from(new Set(pageRecords.map(r => r.shopId).filter((v): v is string => !!v)));
     const crossMonthGroups = pageOrderNos.length
       ? await this.prisma.paintWorkOrder.groupBy({
-          by: ['orderNo', 'settlementMonth'],
+          by: ['shopId', 'orderNo', 'settlementMonth'],
           where: {
+            status: { not: 'VOID' },
             orderNo: { in: pageOrderNos },
             ...(dto.shopId ? { shopId: dto.shopId } : (pageShopIds.length > 0 && { shopId: { in: pageShopIds } })),
           },
           _sum: { totalPaintCount: true },
         })
       : [];
-    // orderNo -> (结算月 -> 该月结算幅数合计)
+    // shopId|orderNo -> (结算月 -> 该月结算幅数合计)；按门店隔离，杜绝跨店同单号混算
     const monthsByOrderNo = new Map<string, Map<string, number>>();
     for (const g of crossMonthGroups) {
       if (!g.orderNo) continue;
-      const byMonth = monthsByOrderNo.get(g.orderNo) ?? new Map<string, number>();
+      const key = `${g.shopId}|${g.orderNo}`;
+      const byMonth = monthsByOrderNo.get(key) ?? new Map<string, number>();
       const monthKey = g.settlementMonth || '';
       byMonth.set(monthKey, (byMonth.get(monthKey) ?? 0) + Number(g._sum.totalPaintCount ?? 0));
-      monthsByOrderNo.set(g.orderNo, byMonth);
+      monthsByOrderNo.set(key, byMonth);
     }
     const enrichedRecords = pageIds
       .map(id => recordById.get(id))
       .filter((r): r is NonNullable<typeof r> => !!r)
       .map(record => {
-        const normalized = this.applyDerivedStatus(record);
-        const monthKey = `${record.orderNo || ''}|${record.settlementMonth || ''}`;
-        const dupCount = duplicateCountMap.get(monthKey) || 1;
-        const byMonth = monthsByOrderNo.get(record.orderNo || '');
-        const hasOtherMonthSettlement = (byMonth?.size || 1) > 1;
+        const normalized: any = record;
+        const isVoid = record.status === 'VOID';
+        const monthDupKey = dupKeyOf(record.shopId, record.orderNo, record.settlementMonth);
+        const dupCount = !isVoid && record.orderNo ? (duplicateCountMap.get(monthDupKey) || 1) : 1;
+        const byMonth = record.orderNo ? monthsByOrderNo.get(`${record.shopId}|${record.orderNo}`) : undefined;
         const currentMonthKey = record.settlementMonth || '';
         let otherMonthPaintCount = 0;
-        for (const [monthKey, monthSum] of byMonth ?? []) {
-          if (monthKey !== currentMonthKey) otherMonthPaintCount += monthSum;
+        for (const [mKey, monthSum] of byMonth ?? []) {
+          if (mKey !== currentMonthKey) otherMonthPaintCount += monthSum;
         }
+        const hasOtherMonthSettlement = !isVoid && (byMonth?.size || 1) > 1;
         return {
           ...normalized,
           _duplicateCount: dupCount,
@@ -962,10 +1030,17 @@ export class WorkOrderService {
         }
       }
     }
-    return { current, size, total, totalPaintCount, records: enrichedRecords };
+    return {
+      current,
+      size,
+      total,
+      totalPaintCount,
+      records: enrichedRecords,
+      ...(statusCounts ? { statusCounts } : {}),
+    };
   }
 
-  /** 统计各状态的工单数量 */
+  /** 统计各状态的工单数量（单次 groupBy，替代 7 次 count 查询） */
   async getStatusCounts(
     shopId?: string,
     settlementMonth?: string,
@@ -991,17 +1066,28 @@ export class WorkOrderService {
       return { total: 0, draft: 0, pending: 0, audited: 0, settled: 0, abnormal: 0, void: 0 };
     }
 
-    const [total, draft, pending, audited, settled, abnormal, voidCount] = await Promise.all([
-      this.prisma.paintWorkOrder.count({ where: baseWhere }),
-      this.prisma.paintWorkOrder.count({ where: { ...baseWhere, status: 'DRAFT' as any } }),
-      this.prisma.paintWorkOrder.count({ where: { ...baseWhere, status: 'PENDING' as any } }),
-      this.prisma.paintWorkOrder.count({ where: { ...baseWhere, status: 'AUDITED' as any } }),
-      this.prisma.paintWorkOrder.count({ where: { ...baseWhere, status: 'SETTLED' as any } }),
-      this.prisma.paintWorkOrder.count({ where: { ...baseWhere, status: 'ABNORMAL' as any } }),
-      this.prisma.paintWorkOrder.count({ where: { ...baseWhere, status: 'VOID' as any } }),
-    ]);
-
-    return { total, draft, pending, audited, settled, abnormal, void: voidCount };
+    const groups = await this.prisma.paintWorkOrder.groupBy({
+      by: ['status'],
+      where: baseWhere,
+      _count: { _all: true },
+      orderBy: { status: 'asc' },
+    });
+    const counts = { total: 0, draft: 0, pending: 0, audited: 0, settled: 0, abnormal: 0, void: 0 };
+    const keyByStatus: Record<string, keyof typeof counts> = {
+      DRAFT: 'draft',
+      PENDING: 'pending',
+      AUDITED: 'audited',
+      SETTLED: 'settled',
+      ABNORMAL: 'abnormal',
+      VOID: 'void',
+    };
+    for (const g of groups) {
+      const n = g._count?._all ?? 0;
+      counts.total += n;
+      const key = keyByStatus[g.status as string];
+      if (key) counts[key] += n;
+    }
+    return counts;
   }
 
   async addItems(orderId: string, items: WorkOrderItemDto[]) {
@@ -1042,7 +1128,7 @@ export class WorkOrderService {
     ]);
     const calculatedItems = this.calculateItemsPaintCount(items, templateItemMap, specialPaintMap);
     const itemsData: ItemDataWithOrderId[] = calculatedItems.map(item => ({ orderId, ...item }));
-    const addedPaintCount = calculatedItems.reduce((sum, item) => sum + item.paintCount, 0);
+    const addedPaintCount = this.sumPaintCount(calculatedItems);
 
     const updated = await this.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
       await tx.paintWorkOrderItem.createMany({ data: itemsData });
@@ -1095,6 +1181,7 @@ export class WorkOrderService {
   async saveAndUploadImage(orderId: string, buffer: Buffer, filename: string, mimetype: string, imageType: PaintImageType, description?: string, thumbnailBuffer?: Buffer | null) {
     const order = await this.prisma.paintWorkOrder.findUnique({ where: { id: orderId } });
     if (!order) throw new NotFoundException('工单不存在');
+    await this.assertImageMutable(order);
 
     const url = await this.imageService.saveImageFile(buffer, filename, order.shopId, order.settlementMonth);
     let thumbnailUrl: string | undefined;
@@ -1109,11 +1196,21 @@ export class WorkOrderService {
   async removeImage(imageId: string) {
     const image = await this.prisma.paintWorkOrderImage.findUnique({ where: { id: imageId } });
     if (!image) throw new NotFoundException('图片不存在');
+    const owner = await this.prisma.paintWorkOrder.findUnique({ where: { id: image.orderId } });
+    if (owner) await this.assertImageMutable(owner);
 
     // 删除物理文件
     await this.imageService.deletePhysicalFiles(image.url, image.thumbnailUrl);
 
     return this.prisma.paintWorkOrderImage.delete({ where: { id: imageId } });
+  }
+
+  /** 图片增删限制：封单月份或已结算/已作废工单不允许变更原始凭证图片 */
+  private async assertImageMutable(order: { id: string; status: string }) {
+    if (order.status === 'SETTLED' || order.status === 'VOID') {
+      throw new BadRequestException('已结算或已作废工单不允许增删图片');
+    }
+    await this.sealService.assertOrderNotSealed(order.id);
   }
 
   /** 查询图片信息（供权限校验使用） */
@@ -1147,60 +1244,6 @@ export class WorkOrderService {
   /** 保存门店的 OCR 品牌/车型映射配置 */
   async saveShopOcrConfig(shopId: string, config: any): Promise<void> {
     await this.prisma.paintShop.update({ where: { id: shopId }, data: { ocrConfig: JSON.stringify(config) } });
-  }
-
-  private async generateOrderNo(shopId: string, tx?: Prisma.TransactionClient): Promise<string> {
-    const client = tx || this.prisma;
-    const shop = await client.paintShop.findUnique({ where: { id: shopId } });
-    const shopCode = shop?.code || '';
-    const date = new Date();
-    const dateStr = `${date.getFullYear()}${String(date.getMonth() + 1).padStart(2, '0')}${String(date.getDate()).padStart(2, '0')}`;
-    const seqKey = `paint:order_seq:${shopCode}:${dateStr}`;
-
-    // 使用 Redis INCR 原子递增，避免并发重复；Redis 不可用时回退数据库兜底，保证录单不中断
-    let seq: number;
-    try {
-      seq = await RedisUtility.instance.incr(seqKey);
-
-      // 新 key 时从数据库同步当天实际最大序号作为初始值
-      if (seq === 1) {
-        const todayStart = new Date(date.getFullYear(), date.getMonth(), date.getDate());
-        const todayEnd = new Date(date.getFullYear(), date.getMonth(), date.getDate(), 23, 59, 59, 999);
-        const todayOrders = await client.paintWorkOrder.findMany({
-          where: { shopId, orderDate: { gte: todayStart, lte: todayEnd } },
-          select: { orderNo: true },
-          orderBy: { orderNo: 'desc' },
-          take: 1,
-        });
-        const maxSeq = todayOrders.length > 0 && todayOrders[0].orderNo
-          ? parseOrderNoSeq(todayOrders[0].orderNo)
-          : 0;
-
-        // 设置初始值（NX 避免覆盖其他并发请求已设置的值），然后再次递增获取真实序号
-        await RedisUtility.instance.set(seqKey, maxSeq, 'EX', 2 * 24 * 60 * 60, 'NX');
-        seq = await RedisUtility.instance.incr(seqKey);
-      }
-
-      // 确保 key 有过期时间，避免长期残留
-      await RedisUtility.instance.expire(seqKey, 2 * 24 * 60 * 60);
-    } catch {
-      // Redis 故障兜底：查当日最大序号 +1 继续生成。降级窗口内无原子递增，极端并发下
-      // 同店同日可能重号，属可接受代价；Redis 恢复后自动回到 INCR 路径（seq===1 时会重同步）。
-      const todayStart = new Date(date.getFullYear(), date.getMonth(), date.getDate());
-      const todayEnd = new Date(date.getFullYear(), date.getMonth(), date.getDate(), 23, 59, 59, 999);
-      const todayOrders = await client.paintWorkOrder.findMany({
-        where: { shopId, orderDate: { gte: todayStart, lte: todayEnd } },
-        select: { orderNo: true },
-        orderBy: { orderNo: 'desc' },
-        take: 1,
-      });
-      const maxSeq = todayOrders.length > 0 && todayOrders[0].orderNo
-        ? parseOrderNoSeq(todayOrders[0].orderNo)
-        : 0;
-      seq = maxSeq + 1;
-    }
-
-    return formatOrderNo(shopCode, date, seq);
   }
 
   /** 生成图片缩略图 base64 */

@@ -40,6 +40,4 @@ export interface BatchCreateItem {
   orderDate?: string;
   /** 结算月份 */
   settlementMonth?: string;
-  /** OCR识别的部位列表 */
-  items?: { categoryId: string; quantity: number; newPartQuantity: number }[];
 }

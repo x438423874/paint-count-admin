@@ -1,8 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
-import { loginModuleRecord } from '@/constants/app';
 import { useAuthStore } from '@/store/modules/auth';
-import { useRouterPush } from '@/hooks/common/router';
 import { useFormRules, useNaiveForm } from '@/hooks/common/form';
 import { $t } from '@/locales';
 
@@ -11,7 +9,6 @@ defineOptions({
 });
 
 const authStore = useAuthStore();
-const { toggleLoginModule } = useRouterPush();
 const { formRef, validate } = useNaiveForm();
 
 interface FormModel {
@@ -20,78 +17,46 @@ interface FormModel {
 }
 
 const model: FormModel = reactive({
-  identifier: 'Soybean',
-  password: '123456'
+  identifier: '',
+  password: ''
 });
 
-// 记住密码：勾选后在本地保存账号与密码，下次进入自动回填
-const rememberPwd = ref(false);
-const CREDENTIAL_KEY = 'paint-admin-login-credential';
+/** 只记住账号，不保存密码（旧版曾存加密密码，进入时清理） */
+const rememberAccount = ref(false);
+const ACCOUNT_KEY = 'paint-admin-login-account';
+const LEGACY_CREDENTIAL_KEY = 'paint-admin-login-credential';
 
-// 轻量可逆加密：XOR 混淆后再 base64，避免密码以明文存于 localStorage
-const PWD_SECRET = 'paint-count-admin@2026';
+const errorMsg = ref('');
+const submitting = ref(false);
 
-function encryptPwd(pwd: string): string {
-  if (!pwd) return '';
-  let out = '';
-  for (let i = 0; i < pwd.length; i++) {
-    out += String.fromCharCode(pwd.charCodeAt(i) ^ PWD_SECRET.charCodeAt(i % PWD_SECRET.length));
-  }
-  const bytes = new TextEncoder().encode(out);
-  let bin = '';
-  bytes.forEach(b => {
-    bin += String.fromCharCode(b);
-  });
-  return btoa(bin);
-}
-
-function decryptPwd(cipher: string): string {
-  const bin = atob(cipher);
-  const out = new TextDecoder().decode(Uint8Array.from(bin, c => c.charCodeAt(0)));
-  let text = '';
-  for (let i = 0; i < out.length; i++) {
-    text += String.fromCharCode(out.charCodeAt(i) ^ PWD_SECRET.charCodeAt(i % PWD_SECRET.length));
-  }
-  return text;
-}
-
-function safeDecrypt(cipher: string): string {
+function loadAccount() {
   try {
-    return decryptPwd(cipher);
-  } catch {
-    return cipher; // 兼容未加密的旧数据
-  }
-}
-
-function loadCredential() {
-  try {
-    const raw = localStorage.getItem(CREDENTIAL_KEY);
-    if (raw) {
-      const cred = JSON.parse(raw) as Record<string, string>;
-      model.identifier = cred.identifier ?? model.identifier;
-      if (cred.password) {
-        model.password = safeDecrypt(cred.password);
-      }
-      rememberPwd.value = true;
+    localStorage.removeItem(LEGACY_CREDENTIAL_KEY);
+    const account = localStorage.getItem(ACCOUNT_KEY);
+    if (account) {
+      model.identifier = account;
+      rememberAccount.value = true;
     }
-  } catch {}
-}
-
-function saveCredential() {
-  if (rememberPwd.value) {
-    localStorage.setItem(
-      CREDENTIAL_KEY,
-      JSON.stringify({ identifier: model.identifier, password: encryptPwd(model.password) })
-    );
-  } else {
-    localStorage.removeItem(CREDENTIAL_KEY);
+  } catch {
+    // 本地存储不可用时忽略
   }
 }
 
-onMounted(loadCredential);
+onMounted(loadAccount);
+
+function saveAccount() {
+  try {
+    if (rememberAccount.value) {
+      localStorage.setItem(ACCOUNT_KEY, model.identifier.trim());
+    } else {
+      localStorage.removeItem(ACCOUNT_KEY);
+    }
+  } catch {
+    // 本地存储不可用时忽略
+  }
+}
 
 const rules = computed<Record<keyof FormModel, App.Global.FormRule[]>>(() => {
-  // inside computed to make locale reactive, if not apply i18n, you can define it without computed
   const { formRules } = useFormRules();
 
   return {
@@ -101,85 +66,112 @@ const rules = computed<Record<keyof FormModel, App.Global.FormRule[]>>(() => {
 });
 
 async function handleSubmit() {
-  await validate();
-  await authStore.login(model.identifier, model.password);
-  saveCredential();
-}
+  if (submitting.value) return;
 
-type AccountKey = 'super' | 'admin' | 'user';
+  errorMsg.value = '';
 
-interface Account {
-  key: AccountKey;
-  label: string;
-  identifier: string;
-  password: string;
-}
-
-const accounts = computed<Account[]>(() => [
-  {
-    key: 'super',
-    label: $t('page.login.pwdLogin.superAdmin'),
-    identifier: 'Soybean',
-    password: '123456'
-  },
-  {
-    key: 'admin',
-    label: $t('page.login.pwdLogin.admin'),
-    identifier: 'Administrator',
-    password: '123456'
-  },
-  {
-    key: 'user',
-    label: $t('page.login.pwdLogin.user'),
-    identifier: 'GeneralUser',
-    password: '123456'
+  try {
+    await validate();
+  } catch {
+    return;
   }
-]);
 
-async function handleAccountLogin(account: Account) {
-  await authStore.login(account.identifier, account.password);
+  submitting.value = true;
+
+  try {
+    const ok = await authStore.login(model.identifier.trim(), model.password);
+
+    if (ok) {
+      saveAccount();
+    } else {
+      errorMsg.value = '账号或密码不正确';
+    }
+  } catch {
+    errorMsg.value = '登录失败，请稍后重试';
+  } finally {
+    submitting.value = false;
+  }
 }
 </script>
 
 <template>
-  <NForm ref="formRef" :model="model" :rules="rules" size="large" :show-label="false" @keyup.enter="handleSubmit">
-    <NFormItem path="identifier">
-      <NInput v-model:value="model.identifier" :placeholder="$t('page.login.common.userNamePlaceholder')" />
+  <NForm
+    ref="formRef"
+    :model="model"
+    :rules="rules"
+    label-placement="top"
+    :show-require-mark="false"
+    @keyup.enter="handleSubmit"
+  >
+    <NFormItem path="identifier" label="账号">
+      <NInput
+        v-model:value="model.identifier"
+        size="large"
+        placeholder="请输入账号"
+        :input-props="{ autocomplete: 'username' }"
+        @update:value="errorMsg = ''"
+      />
     </NFormItem>
-    <NFormItem path="password">
+    <NFormItem path="password" label="密码">
       <NInput
         v-model:value="model.password"
         type="password"
+        size="large"
         show-password-on="click"
         :placeholder="$t('page.login.common.passwordPlaceholder')"
+        :input-props="{ autocomplete: 'current-password' }"
+        @update:value="errorMsg = ''"
       />
     </NFormItem>
-    <NSpace vertical :size="24">
-      <div class="flex-y-center justify-between">
-        <NCheckbox v-model:checked="rememberPwd">{{ $t('page.login.pwdLogin.rememberMe') }}</NCheckbox>
-        <NButton quaternary @click="toggleLoginModule('reset-pwd')">
-          {{ $t('page.login.pwdLogin.forgetPassword') }}
-        </NButton>
-      </div>
-      <NButton type="primary" size="large" round block :loading="authStore.loginLoading" @click="handleSubmit">
-        {{ $t('common.confirm') }}
-      </NButton>
-      <div class="flex-y-center justify-between gap-12px">
-        <NButton class="flex-1" block @click="toggleLoginModule('code-login')">
-          {{ $t(loginModuleRecord['code-login']) }}
-        </NButton>
-        <NButton class="flex-1" block @click="toggleLoginModule('register')">
-          {{ $t(loginModuleRecord.register) }}
-        </NButton>
-      </div>
-      <NDivider class="text-14px text-#666 !m-0">{{ $t('page.login.pwdLogin.otherAccountLogin') }}</NDivider>
-      <div class="flex-center gap-12px">
-        <NButton v-for="item in accounts" :key="item.key" type="primary" @click="handleAccountLogin(item)">
-          {{ item.label }}
-        </NButton>
-      </div>
-    </NSpace>
+
+    <div class="login-row">
+      <NCheckbox v-model:checked="rememberAccount">{{ $t('page.login.pwdLogin.rememberMe') }}</NCheckbox>
+    </div>
+
+    <div v-if="errorMsg" class="login-error" role="alert">
+      <SvgIcon icon="mdi:alert-circle-outline" class="text-15px" />
+      <span>{{ errorMsg }}</span>
+    </div>
+
+    <NButton
+      type="primary"
+      size="large"
+      block
+      class="login-submit"
+      :loading="submitting || authStore.loginLoading"
+      :disabled="submitting || authStore.loginLoading"
+      @click="handleSubmit"
+    >
+      {{ submitting || authStore.loginLoading ? '正在登录…' : '登录' }}
+    </NButton>
   </NForm>
 </template>
 
-<style scoped></style>
+<style scoped>
+.login-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: -4px 0 14px;
+}
+
+.login-error {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--w-red);
+  border-radius: 9px;
+  background: var(--w-red-50);
+  color: var(--w-red-t);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.login-submit {
+  height: 42px;
+  font-size: 14px;
+  font-weight: 700;
+}
+</style>

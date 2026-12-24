@@ -1,90 +1,189 @@
 <script setup lang="ts">
-import { computed } from 'vue';
-import type { Component } from 'vue';
-import { getPaletteColorByNumber, mixColor } from '@sa/color';
-import { loginModuleRecord } from '@/constants/app';
-import { useAppStore } from '@/store/modules/app';
-import { useThemeStore } from '@/store/modules/theme';
-import { $t } from '@/locales';
 import PwdLogin from './modules/pwd-login.vue';
-import CodeLogin from './modules/code-login.vue';
-import Register from './modules/register.vue';
-import ResetPwd from './modules/reset-pwd.vue';
-import BindWechat from './modules/bind-wechat.vue';
 
 interface Props {
   /** The login module */
   module?: UnionKey.LoginModule;
 }
 
-const props = defineProps<Props>();
-
-const appStore = useAppStore();
-const themeStore = useThemeStore();
-
-interface LoginModule {
-  label: string;
-  component: Component;
-}
-
-const moduleMap: Record<UnionKey.LoginModule, LoginModule> = {
-  'pwd-login': { label: loginModuleRecord['pwd-login'], component: PwdLogin },
-  'code-login': { label: loginModuleRecord['code-login'], component: CodeLogin },
-  register: { label: loginModuleRecord.register, component: Register },
-  'reset-pwd': { label: loginModuleRecord['reset-pwd'], component: ResetPwd },
-  'bind-wechat': { label: loginModuleRecord['bind-wechat'], component: BindWechat }
-};
-
-const activeModule = computed(() => moduleMap[props.module || 'pwd-login']);
-
-const bgThemeColor = computed(() =>
-  themeStore.darkMode ? getPaletteColorByNumber(themeStore.themeColor, 600) : themeStore.themeColor
-);
-
-const bgColor = computed(() => {
-  const COLOR_WHITE = '#ffffff';
-
-  const ratio = themeStore.darkMode ? 0.5 : 0.2;
-
-  return mixColor(COLOR_WHITE, themeStore.themeColor, ratio);
-});
+defineProps<Props>();
 </script>
 
 <template>
-  <div class="relative size-full flex-center overflow-hidden" :style="{ backgroundColor: bgColor }">
-    <WaveBg :theme-color="bgThemeColor" />
-    <NCard :bordered="false" class="relative z-4 w-auto rd-12px">
-      <div class="w-400px lt-sm:w-300px">
-        <header class="flex-y-center justify-between">
-          <SystemLogo class="text-64px text-primary lt-sm:text-48px" />
-          <h3 class="text-28px text-primary font-500 lt-sm:text-22px">{{ $t('system.title') }}</h3>
-          <div class="i-flex-col">
-            <ThemeSchemaSwitch
-              :theme-schema="themeStore.themeScheme"
-              :show-tooltip="false"
-              class="text-20px lt-sm:text-18px"
-              @switch="themeStore.toggleThemeScheme"
-            />
-            <LangSwitch
-              v-if="themeStore.header.multilingual.visible"
-              :lang="appStore.locale"
-              :lang-options="appStore.localeOptions"
-              :show-tooltip="false"
-              @change-lang="appStore.changeLocale"
-            />
-          </div>
-        </header>
-        <main class="pt-24px">
-          <h3 class="text-18px text-primary font-medium">{{ $t(activeModule.label) }}</h3>
-          <div class="pt-24px">
-            <Transition :name="themeStore.page.animateMode" mode="out-in" appear>
-              <component :is="activeModule.component" />
-            </Transition>
-          </div>
-        </main>
+  <div class="login-page">
+    <section class="login-brand">
+      <div class="login-brand__top">
+        <SystemLogo class="login-brand__logo" />
+        <div>
+          <div class="login-brand__name">漆账本</div>
+          <div class="login-brand__en">PAINTLEDGER</div>
+        </div>
       </div>
-    </NCard>
+      <div class="login-brand__body">
+        <h1 class="login-brand__slogan">把每一幅漆，<br />算清楚。</h1>
+        <p class="login-brand__desc">工单是流水，幅数是账，封单是月结。</p>
+      </div>
+      <div class="login-brand__foot">车间用 H5 快速录单 · 办公室用工位台批量核对</div>
+    </section>
+
+    <section class="login-main">
+      <div class="login-mobile-brand">
+        <SystemLogo class="text-28px text-primary" />
+        <span>漆账本</span>
+      </div>
+      <div class="login-card">
+        <div class="login-card__head">
+          <h2 class="login-card__title">登录漆账本</h2>
+          <p class="login-card__sub">使用门店账号进入清漆工位台</p>
+        </div>
+        <PwdLogin />
+        <div class="login-card__foot">忘记密码请联系门店管理员重置</div>
+      </div>
+      <div class="login-copy">漆账本 PAINTLEDGER · 喷漆幅数统计系统</div>
+    </section>
   </div>
 </template>
 
-<style scoped></style>
+<style scoped>
+.login-page {
+  display: flex;
+  min-height: 100vh;
+  background: var(--w-bg);
+}
+
+.login-brand {
+  display: flex;
+  flex-shrink: 0;
+  flex-direction: column;
+  justify-content: space-between;
+  width: 560px;
+  padding: 48px 48px 36px;
+  background: var(--w-blue-d);
+  color: var(--w-on-blue);
+}
+
+.login-brand__top {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.login-brand__logo {
+  font-size: 44px;
+  color: var(--w-on-blue);
+}
+
+.login-brand__name {
+  font-size: 22px;
+  font-weight: 800;
+  line-height: 1.2;
+  letter-spacing: 0.02em;
+}
+
+.login-brand__en {
+  margin-top: 2px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.22em;
+  opacity: 0.72;
+}
+
+.login-brand__body {
+  padding: 24px 0;
+}
+
+.login-brand__slogan {
+  margin: 0;
+  font-size: 44px;
+  font-weight: 800;
+  line-height: 1.24;
+  letter-spacing: 0.01em;
+}
+
+.login-brand__desc {
+  margin: 18px 0 0;
+  font-size: 15px;
+  line-height: 1.6;
+  opacity: 0.82;
+}
+
+.login-brand__foot {
+  font-size: 12px;
+  letter-spacing: 0.02em;
+  opacity: 0.66;
+}
+
+.login-main {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 40px 24px;
+}
+
+.login-mobile-brand {
+  display: none;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 20px;
+  color: var(--w-ink);
+  font-size: 20px;
+  font-weight: 800;
+}
+
+.login-card {
+  width: 392px;
+  max-width: 100%;
+  padding: 28px 28px 20px;
+  border: 1px solid var(--w-line);
+  border-radius: 16px;
+  background: var(--w-surf);
+  box-shadow: 0 8px 24px rgba(11, 21, 38, 0.06);
+}
+
+.login-card__head {
+  margin-bottom: 20px;
+}
+
+.login-card__title {
+  margin: 0;
+  color: var(--w-ink);
+  font-size: 20px;
+  font-weight: 800;
+  line-height: 1.3;
+}
+
+.login-card__sub {
+  margin: 6px 0 0;
+  color: var(--w-ink3);
+  font-size: 12.5px;
+}
+
+.login-card__foot {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--w-line);
+  color: var(--w-ink4);
+  font-size: 12px;
+  text-align: center;
+}
+
+.login-copy {
+  margin-top: 20px;
+  color: var(--w-ink4);
+  font-size: 11.5px;
+  letter-spacing: 0.02em;
+}
+
+@media (max-width: 960px) {
+  .login-brand {
+    display: none;
+  }
+
+  .login-mobile-brand {
+    display: flex;
+  }
+}
+</style>

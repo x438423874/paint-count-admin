@@ -1,20 +1,33 @@
+import crypto from 'crypto';
+import fs from 'fs/promises';
+import path from 'path';
+
 import { Injectable, BadRequestException, NotFoundException, Inject, Logger, OnApplicationBootstrap } from '@nestjs/common';
-import { PrismaService } from '@lib/shared/prisma/prisma.service';
-import { PaginationResult, pageArgs } from '@lib/shared/prisma/pagination';
 import { OcrStatus, PaintImageType, PendingImageStatus, Prisma } from '@prisma/client';
 import { WINSTON_MODULE_PROVIDER } from 'nest-winston';
 import { Logger as WinstonLogger } from 'winston';
-import { PaintImageService } from './paint-image.service';
-import { OcrService } from './ocr.service';
-import { PaintVehicleService } from './paint-vehicle.service';
-import { SealService } from '../seal/seal.service';
-import { WorkOrderLogService, WorkOrderLogAction } from './work-order-log.service';
-import { correctOrderNo, OrderNoRule } from './order-no-corrector';
+
+import { PaginationResult, pageArgs } from '@lib/shared/prisma/pagination';
+import { PrismaService } from '@lib/shared/prisma/prisma.service';
+
 import { CorrectPendingImageOcrDto, PagePendingImageDto } from '../pending-image/dto/pending-image.dto';
+import { SealService } from '../seal/seal.service';
+
+import { OcrService } from './ocr.service';
+import { correctOrderNo, OrderNoRule } from './order-no-corrector';
+import {
+  isValidMonthString,
+  monthFromDate,
+  normalizePlateNumber,
+  resolveOrderSettlementMonth,
+} from './paint-calculation';
+import { PaintImageService } from './paint-image.service';
+import { PaintVehicleService } from './paint-vehicle.service';
 import { BACKEND_ROOT } from './upload-root';
-import crypto from 'crypto';
-import path from 'path';
-import fs from 'fs/promises';
+import { WorkOrderLogService, WorkOrderLogAction } from './work-order-log.service';
+
+
+
 
 /**
  * 图片池服务：上传图片到中间池 → OCR 识别（basic 模式，仅基础资料）→
@@ -106,7 +119,7 @@ export class PendingImageService implements OnApplicationBootstrap {
         data: { ocrStatus: OcrStatus.PROCESSING },
       });
 
-      const ocr = await this.ocrService.recognizeWithTemplate(buffer, shopId, 'basic');
+      const ocr = await this.ocrService.recognizeWithTemplate(buffer, shopId);
 
       // 工单号规则引导纠正：OCR 常见 O↔0、丢前导 0 等混淆，用门店规则做有界搜索，
       // 仅唯一候选匹配规则时才自动纠正（多候选/无候选保留原值走人工流程）
@@ -447,11 +460,16 @@ export class PendingImageService implements OnApplicationBootstrap {
 
     // 防重复建单：工单可能已通过 Excel 导入存在（先录台账后补图片的场景）。
     // 业务规则：同一结算月内同工单号不允许重复（幅数会重复计入结算）；跨结算月允许。
-    const settlementMonth = settlementMonthOverride || pending.settlementMonth || undefined;
-    // 封单防线：补建目标结算月已封单时不允许操作
-    if (settlementMonth) {
-      await this.sealService.assertNotSealed(pending.shopId, settlementMonth);
+    if (settlementMonthOverride && !isValidMonthString(settlementMonthOverride)) {
+      throw new BadRequestException('结算月份格式不正确');
     }
+    const orderDate = pending.ocrDate ? new Date(pending.ocrDate) : null;
+    // 统一写入非空结算月份：显式月份优先，否则按工单日期推导，再兜底当月
+    const finalSettlementMonth =
+      resolveOrderSettlementMonth(settlementMonthOverride || pending.settlementMonth, orderDate) ||
+      monthFromDate(new Date())!;
+    // 封单防线：补建目标结算月已封单时不允许操作
+    await this.sealService.assertNotSealed(pending.shopId, finalSettlementMonth);
     const ocrOrderNo = (pending.ocrOrderNo || '').trim();
     // 同号处理按上传来源区分（业务规则）：
     //  POOL（图片池上传）→ 同号工单已存在时自动把图片归档到该工单
@@ -464,7 +482,7 @@ export class PendingImageService implements OnApplicationBootstrap {
         where: {
           shopId: pending.shopId,
           orderNo: ocrOrderNo,
-          settlementMonth: settlementMonth ?? null,
+          settlementMonth: finalSettlementMonth,
           status: { not: 'VOID' },
         },
         select: { id: true, orderNo: true, status: true, settlementMonth: true },
@@ -484,8 +502,7 @@ export class PendingImageService implements OnApplicationBootstrap {
         duplicateOf = { id: duplicated.id, orderNo: ocrOrderNo };
       }
     }
-    const orderDate = pending.ocrDate ? new Date(pending.ocrDate) : null;
-    const plate = (pending.ocrPlateNumber || '').trim();
+    const plate = normalizePlateNumber(pending.ocrPlateNumber || '');
 
     // 车牌精确命中系统车辆时，工单的不变属性（VIN/车型/品牌/客户名）优先采用系统沉淀值
     const existingVehicle = plate ? await this.vehicleService.findExactByPlate(plate) : null;
@@ -531,7 +548,7 @@ export class PendingImageService implements OnApplicationBootstrap {
           vehicleId: vehicleId || null,
           totalPaintCount: 0, // 无幅数
           status: 'PENDING',
-          settlementMonth: settlementMonth || null,
+          settlementMonth: finalSettlementMonth,
         },
       });
 

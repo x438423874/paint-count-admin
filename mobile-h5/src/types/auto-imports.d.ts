@@ -217,6 +217,7 @@ declare global {
   const useIntervalFn: typeof import('@vueuse/core').useIntervalFn
   const useKeyModifier: typeof import('@vueuse/core').useKeyModifier
   const useLastChanged: typeof import('@vueuse/core').useLastChanged
+  const useLeaveGuard: typeof import('../composables/useLeaveGuard').useLeaveGuard
   const useLink: typeof import('vue-router/auto').useLink
   const useLocalStorage: typeof import('@vueuse/core').useLocalStorage
   const useMagicKeys: typeof import('@vueuse/core').useMagicKeys
@@ -341,6 +342,9 @@ declare global {
   // @ts-ignore
   export type { UploadRetryOptions, UploadAttemptResult } from '../composables/useImageUpload'
   import('../composables/useImageUpload')
+  // @ts-ignore
+  export type { LeaveGuardOptions } from '../composables/useLeaveGuard'
+  import('../composables/useLeaveGuard')
   // @ts-ignore
   export type { ShopOption, UseShopOptionsOptions } from '../composables/useShopOptions'
   import('../composables/useShopOptions')

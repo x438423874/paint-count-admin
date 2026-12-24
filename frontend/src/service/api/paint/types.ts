@@ -324,19 +324,7 @@ export interface ImportResult {
   mode?: 'quantity' | 'paintCount';
 }
 
-/** OCR 识别的部位项 */
-export interface OcrRecognizedItem {
-  categoryId?: string;
-  matchedName: string;
-  rawText: string;
-  quantity: number;
-  newPartQuantity: number;
-  matched: boolean;
-}
-
-/** OCR 识别模式：basic 仅基础资料 / items 仅部位 / all 全部 */
-export type OcrMode = 'basic' | 'items' | 'all';
-
+/** OCR 识别结果 */
 export interface BatchOcrPreviewItem {
   id: string;
   fileName: string;
@@ -351,7 +339,6 @@ export interface BatchOcrPreviewItem {
     brand: string;
     date: string;
     rawText: string;
-    items?: OcrRecognizedItem[];
   };
   warnings: string[];
   valid: boolean;
@@ -368,7 +355,6 @@ export interface BatchCreateItem {
   brand?: string;
   orderDate?: string;
   settlementMonth?: string;
-  items?: { categoryId: string; quantity: number; newPartQuantity: number }[];
 }
 
 export interface StatisticsOverview {
@@ -450,9 +436,12 @@ export interface ReconcileResult {
   items: ReconcileItem[];
 }
 
-/** 用户绑定的门店信息（含在岗期） */
+/** 用户绑定的门店信息（含在岗期；同一门店可能有多段任期记录） */
 export interface UserBoundShop {
+  /** 门店 ID */
   id: string;
+  /** 任期记录主键 ID（调整单段任期时传给后端） */
+  tenureId?: string;
   name: string;
   code: string;
   brand: string;

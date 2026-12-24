@@ -1,13 +1,17 @@
-import { Test, TestingModule } from '@nestjs/testing';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
-import { PrismaService } from '@lib/shared/prisma/prisma.service';
-import { MetricsService } from '@lib/shared/metrics/metrics.service';
+import { Test, TestingModule } from '@nestjs/testing';
 import { WINSTON_MODULE_PROVIDER } from 'nest-winston';
-import { WorkOrderService } from './work-order.service';
-import { PaintImageService } from './paint-image.service';
+
+import { MetricsService } from '@lib/shared/metrics/metrics.service';
+import { PrismaService } from '@lib/shared/prisma/prisma.service';
+
+
 import { SealService } from '../seal/seal.service';
-import { PaintVehicleService } from './paint-vehicle.service';
 import { CreateWorkOrderDto } from '../work-order/dto/work-order.dto';
+
+import { PaintImageService } from './paint-image.service';
+import { PaintVehicleService } from './paint-vehicle.service';
+import { WorkOrderService } from './work-order.service';
 
 // Mock RedisUtility（工单号生成依赖 Redis）
 jest.mock('@lib/shared/redis/redis.util', () => ({
@@ -49,7 +53,7 @@ describe('WorkOrderService', () => {
         update: jest.fn(),
         delete: jest.fn(),
       },
-      paintWorkOrderItem: { deleteMany: jest.fn() },
+      paintWorkOrderItem: { deleteMany: jest.fn(), count: jest.fn().mockResolvedValue(1) },
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -174,18 +178,16 @@ describe('WorkOrderService', () => {
       expect(createCall.data.totalPaintCount).toBe(0);
     });
 
-    it('未提供工单号时应自动生成', async () => {
+    it('未提供工单号时保存为空（由后续 OCR 或人工填写）且状态为待审核', async () => {
       const dto: CreateWorkOrderDto = { ...baseDto, orderNo: undefined } as any;
-      // generateOrderNo 内部查询当日工单
-      prisma.paintWorkOrder.findFirst.mockResolvedValue(null);
-      prisma.paintWorkOrder.findMany = jest.fn().mockResolvedValue([]);
 
       await service.create(dto);
 
       const createCall = prisma.paintWorkOrder.create.mock.calls[0][0];
-      // 工单号格式: 店铺码(空) + 日期 + 序号
-      expect(createCall.data.orderNo).toBeDefined();
-      expect(typeof createCall.data.orderNo).toBe('string');
+      expect(createCall.data.orderNo).toBeNull();
+      expect(createCall.data.status).toBe('PENDING');
+      // 归属结算月由 orderDate 推导补齐
+      expect(createCall.data.settlementMonth).toBe('2026-05');
     });
   });
 

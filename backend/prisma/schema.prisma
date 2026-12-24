@@ -109,6 +109,7 @@ model SysUserRole {
 // - start_at：在岗开始时间，绑定时可指定（支持回填历史日期）
 // - end_at：离岗时间，空 = 在岗中；离岗后保留绑定行，可只读查看任期内数据
 model SysUserShop {
+  id        String    @id @default(cuid())
   userId    String    @map("user_id")
   shopId    String    @map("shop_id")
   startAt   DateTime  @default(now()) @map("start_at")
@@ -118,7 +119,8 @@ model SysUserShop {
   user SysUser   @relation(fields: [userId], references: [id], onDelete: Cascade)
   shop PaintShop @relation(fields: [shopId], references: [id], onDelete: Cascade)
 
-  @@id([userId, shopId])
+  @@index([userId, shopId])
+  @@index([userId, endAt])
   @@map("sys_user_shop")
 }
 
@@ -337,7 +339,6 @@ model PaintShop {
   settlementMonths PaintSettlementMonth[]
   userShops        SysUserShop[]
   pendingImages    PaintPendingImage[]
-  adjustments      PaintAdjustment[]
 
   @@map("paint_shop")
 }
@@ -355,7 +356,6 @@ model PaintItemCategory {
   standards     PaintStandard[]
   templateItems PaintStandardTemplateItem[]
   items         PaintWorkOrderItem[]
-  adjustments   PaintAdjustment[]
 
   @@unique([code, shopId]) // 同一门店内code唯一，全局类别shopId为null时code唯一
   @@map("paint_item_category")
@@ -459,23 +459,6 @@ model PaintWorkOrderItem {
   @@map("paint_work_order_item")
 }
 
-/// OCR 部位别名学习表：人工把图上原文改判为正确部位后回写，下次识别优先命中
-model PaintOcrCategoryAlias {
-  id           String   @id @default(cuid())
-  shopId       String   @map("shop_id") @db.VarChar(30)
-  rawText      String   @map("raw_text") @db.VarChar(100)
-  categoryId   String   @map("category_id") @db.VarChar(30)
-  hitCount     Int      @default(1) @map("hit_count")
-  confirmCount Int      @default(0) @map("confirm_count")
-  status       String   @default("CONFIRMED") @db.VarChar(20)
-  createdAt    DateTime @default(now()) @map("created_at")
-  updatedAt    DateTime @updatedAt @map("updated_at")
-
-  @@unique([shopId, rawText])
-  @@index([shopId, status])
-  @@map("paint_ocr_category_alias")
-}
-
 /// 工单样式规则：识别特征（表头关键词/工单号前缀）→ 字段映射（车型/品牌来源），按店可多条
 model PaintOcrStyleRule {
   id             String   @id @default(cuid())
@@ -532,39 +515,6 @@ model PaintSettlementMonth {
 
   @@unique([shopId, month])
   @@map("paint_settlement_month")
-}
-
-// 【已废弃 / DEPRECATED】历史遗留的幅数调整单表
-//
-// 幅数调整现已改为「isAdjustment 工单」（paint_work_order.is_adjustment = true），
-// 统一走工单流程，统计口径也只认工单。
-//
-// ⚠️ 注意：本表仍在数据库中存在（保留存量数据），但：
-//   1. 后端 /paint/adjustment 接口已移除，没有任何代码会写入或读取本表
-//   2. 统计服务（PaintStatisticsService）不会读取本表
-//   3. 请勿再基于本表开发新功能
-//
-// 存量数据清空后，可通过一次 migration 安全 DROP TABLE `paint_adjustment`。
-model PaintAdjustment {
-  id              String    @id @default(cuid())
-  shopId          String    @map("shop_id")
-  targetMonth     String    @map("target_month") @db.VarChar(7) // 被纠错的结算月份 YYYY-MM
-  applyMonth      String    @map("apply_month") @db.VarChar(7) // 调整实际计入的结算月份 YYYY-MM（默认当前月）
-  categoryId      String?   @map("category_id") // 关联部位；为空表示整体幅数调整
-  paintCount      Decimal   @default(0) @map("paint_count") @db.Decimal(8, 2) // 幅数调整量（可正可负）
-  newPartQuantity Int       @default(0) @map("new_part_quantity") // 新件数量调整量（可正可负）
-  reason          String?   @db.Text
-  operatorId      String?   @map("operator_id") @db.VarChar(100)
-  operatorName    String?   @map("operator_name") @db.VarChar(100)
-  createdAt       DateTime  @default(now()) @map("created_at")
-  updatedAt       DateTime? @updatedAt @map("updated_at")
-
-  shop     PaintShop          @relation(fields: [shopId], references: [id])
-  category PaintItemCategory? @relation(fields: [categoryId], references: [id])
-
-  @@index([shopId, applyMonth])
-  @@index([shopId, targetMonth])
-  @@map("paint_adjustment")
 }
 
 // 车辆/客户主数据：按车牌号全局唯一，跨门店共享

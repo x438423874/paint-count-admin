@@ -6,7 +6,7 @@ defineOptions({
 
 <template>
   <DarkModeContainer class="h-full flex-center">
-    <span>Copyright © 2026 车漆管家</span>
+    <span>漆账本 PAINTLEDGER · 把每一幅漆，算清楚。</span>
   </DarkModeContainer>
 </template>
 

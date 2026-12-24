@@ -6,66 +6,40 @@ import { LOGIN_CREDENTIAL_KEY } from '@/utils/auth'
 const router = useRouter()
 const userStore = useUserStore()
 const loading = ref(false)
+// 内联错误（替代只有 toast 的提示，见 4.11）
+const errorMsg = ref('')
 
 const form = reactive({
   identifier: '',
   password: '',
 })
 
-// 记住密码：勾选后在本地保存账号与密码，下次进入自动回填
-const rememberPwd = ref(false)
-
-// 轻量可逆加密：XOR 混淆后再 base64，避免密码以明文存于 localStorage
-const PWD_SECRET = 'paint-count-h5@2026'
-
-function encryptPwd(pwd: string): string {
-  if (!pwd) return ''
-  let out = ''
-  for (let i = 0; i < pwd.length; i++) {
-    out += String.fromCharCode(pwd.charCodeAt(i) ^ PWD_SECRET.charCodeAt(i % PWD_SECRET.length))
-  }
-  const bytes = new TextEncoder().encode(out)
-  let bin = ''
-  bytes.forEach(b => (bin += String.fromCharCode(b)))
-  return btoa(bin)
-}
-
-function decryptPwd(cipher: string): string {
-  const bin = atob(cipher)
-  const out = new TextDecoder().decode(Uint8Array.from(bin, c => c.charCodeAt(0)))
-  let text = ''
-  for (let i = 0; i < out.length; i++) {
-    text += String.fromCharCode(out.charCodeAt(i) ^ PWD_SECRET.charCodeAt(i % PWD_SECRET.length))
-  }
-  return text
-}
-
-function safeDecrypt(cipher: string): string {
-  try {
-    return decryptPwd(cipher)
-  } catch (e) {
-    return cipher // 兼容未加密的旧数据
-  }
-}
+// 记住账号：只保存账号（不保存密码），下次进入自动回填
+const rememberAccount = ref(false)
 
 function loadCredential() {
   try {
     const raw = localStorage.getItem(LOGIN_CREDENTIAL_KEY)
     if (raw) {
       const cred = JSON.parse(raw)
-      form.identifier = cred.identifier ?? form.identifier
-      if (cred.password) {
-        form.password = safeDecrypt(cred.password)
+      if (cred.identifier) {
+        form.identifier = cred.identifier
+        rememberAccount.value = true
       }
-      rememberPwd.value = true
+      // 兼容旧版本：清除历史遗留的本地密码
+      if (cred.password) {
+        localStorage.setItem(LOGIN_CREDENTIAL_KEY, JSON.stringify({ identifier: cred.identifier || '' }))
+      }
     }
-  } catch (e) {}
+  }
+  catch { /* ignore */ }
 }
 
 function saveCredential() {
-  if (rememberPwd.value) {
-    localStorage.setItem(LOGIN_CREDENTIAL_KEY, JSON.stringify({ identifier: form.identifier, password: encryptPwd(form.password) }))
-  } else {
+  if (rememberAccount.value) {
+    localStorage.setItem(LOGIN_CREDENTIAL_KEY, JSON.stringify({ identifier: form.identifier }))
+  }
+  else {
     localStorage.removeItem(LOGIN_CREDENTIAL_KEY)
   }
 }
@@ -73,20 +47,23 @@ function saveCredential() {
 onMounted(loadCredential)
 
 async function handleLogin() {
+  if (loading.value)
+    return
+  errorMsg.value = ''
   if (!form.identifier.trim()) {
-    showNotify({ type: 'warning', message: '请输入用户名' })
+    errorMsg.value = '请输入用户名'
     return
   }
   if (form.identifier.trim().length < 4) {
-    showNotify({ type: 'warning', message: '用户名不能少于4位' })
+    errorMsg.value = '用户名不能少于4位'
     return
   }
   if (!form.password.trim()) {
-    showNotify({ type: 'warning', message: '请输入密码' })
+    errorMsg.value = '请输入密码'
     return
   }
   if (form.password.trim().length < 6) {
-    showNotify({ type: 'warning', message: '密码不能少于6位' })
+    errorMsg.value = '密码不能少于6位'
     return
   }
 
@@ -104,8 +81,7 @@ async function handleLogin() {
   }
   catch (error: any) {
     // 优先取后端返回的业务文案；axios HTTP 错误的 error.message 是英文默认值，放最后
-    const message = error?.response?.data?.message || error?.response?.data?.error?.message || error?.message || '登录失败'
-    showNotify({ type: 'danger', message })
+    errorMsg.value = error?.response?.data?.message || error?.response?.data?.error?.message || error?.message || '登录失败，请检查账号密码'
   }
   finally {
     loading.value = false
@@ -115,66 +91,86 @@ async function handleLogin() {
 
 <template>
   <div class="login-page">
-    <!-- 顶部装饰 -->
-    <div class="login-header">
-      <div class="header-bg" />
-      <div class="header-content">
-        <div class="logo-wrap">
-          <div class="logo-icon">
-            <van-icon name="brush-o" size="40" color="#fff" />
-          </div>
-        </div>
-        <div class="app-title">
-          喷漆幅数管理
-        </div>
-        <div class="app-subtitle">
-          移动端工作台
-        </div>
+    <!-- 品牌区：去渐变 / 毛玻璃，蓝底白标 + 应用名 -->
+    <div class="login-brand">
+      <div class="brand-logo">
+        <van-icon name="brush-o" size="28" />
       </div>
+      <h1 class="brand-title">
+        漆账本
+      </h1>
+      <p class="brand-sub">
+        PAINTLEDGER · 移动端工作台
+      </p>
     </div>
 
     <!-- 登录表单 -->
     <div class="login-form">
-      <div class="form-card">
-        <van-field
-          v-model="form.identifier"
-          placeholder="请输入用户名"
-          left-icon="manager-o"
-          clearable
-          @keyup.enter="handleLogin"
-        />
-        <van-field
-          v-model="form.password"
-          type="password"
-          placeholder="请输入密码"
-          left-icon="lock"
-          clearable
-          @keyup.enter="handleLogin"
-        />
-      </div>
+      <label class="lf-field" :class="{ error: !!errorMsg && !form.identifier }">
+        <span class="lf-label">用户名</span>
+        <div class="lf-input-wrap">
+          <van-icon name="manager-o" size="17" class="lf-ico" />
+          <input
+            v-model="form.identifier"
+            class="lf-input"
+            type="text"
+            autocomplete="username"
+            placeholder="请输入用户名"
+            @input="errorMsg = ''"
+            @keyup.enter="handleLogin"
+          >
+        </div>
+      </label>
+
+      <label class="lf-field">
+        <span class="lf-label">密码</span>
+        <div class="lf-input-wrap">
+          <van-icon name="lock" size="17" class="lf-ico" />
+          <input
+            v-model="form.password"
+            class="lf-input"
+            type="password"
+            autocomplete="current-password"
+            placeholder="请输入密码"
+            @input="errorMsg = ''"
+            @keyup.enter="handleLogin"
+          >
+        </div>
+      </label>
+
+      <p v-if="errorMsg" class="login-error" role="alert">
+        {{ errorMsg }}
+      </p>
 
       <div class="remember-row">
-        <van-checkbox v-model="rememberPwd">记住密码</van-checkbox>
+        <van-checkbox v-model="rememberAccount" icon-size="18px" checked-color="var(--signal-action)">
+          记住账号
+        </van-checkbox>
       </div>
 
-      <van-button
-        type="primary"
-        block
-        round
-        :loading="loading"
-        loading-text="登录中..."
-        class="login-btn"
+      <button
+        type="button"
+        class="cc-btn login-btn block"
+        :class="{ disabled: loading }"
+        :disabled="loading"
         @click="handleLogin"
       >
-        登 录
-      </van-button>
+        {{ loading ? '登录中…' : '登录' }}
+      </button>
+
+      <p class="login-hint">
+        忘记密码请联系门店管理员重置
+      </p>
     </div>
   </div>
 </template>
 
 <route lang="json5">
 {
-  name: 'Login'
+  name: 'Login',
+  meta: {
+    hideNavBar: true
+  }
 }
 </route>
 
@@ -182,95 +178,135 @@ async function handleLogin() {
 .login-page {
   min-height: 100vh;
   background: var(--color-bg);
+  padding: 0 20px calc(24px + env(safe-area-inset-bottom));
+  box-sizing: border-box;
 }
 
-.login-header {
-  position: relative;
-  height: 250px;
-  overflow: hidden;
-}
-
-.header-bg {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: linear-gradient(135deg, var(--color-primary) 0%, color-mix(in srgb, var(--color-primary) 60%, #fff) 50%, #fff 100%);
-  border-radius: 0 0 30px 30px;
-}
-
-.header-content {
-  position: relative;
+.login-brand {
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding-top: 70px;
+  padding: calc(72px + env(safe-area-inset-top)) 0 0;
 }
 
-.logo-wrap {
-  margin-bottom: 12px;
-}
-
-.logo-icon {
-  width: 60px;
-  height: 60px;
-  background: rgba(255, 255, 255, 0.2);
-  border-radius: 15px;
+.brand-logo {
   display: flex;
   align-items: center;
   justify-content: center;
-  backdrop-filter: blur(10px);
+  width: 56px;
+  height: 56px;
+  border-radius: 16px;
+  background: var(--signal-action);
+  color: var(--text-invert);
+  box-shadow: 0 8px 18px rgba(21, 94, 239, 0.24);
 }
 
-.app-title {
+.brand-title {
+  margin: 16px 0 0;
   font-size: 22px;
   font-weight: 700;
-  color: #fff;
-  letter-spacing: 2px;
+  letter-spacing: 0.5px;
+  color: var(--text-primary);
 }
 
-.app-subtitle {
-  font-size: 14px;
-  color: rgba(255, 255, 255, 0.8);
-  margin-top: 4px;
+.brand-sub {
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: var(--text-secondary);
 }
 
 .login-form {
-  padding: 30px 24px 0;
+  margin-top: 40px;
 }
 
-.form-card {
+.lf-field {
+  display: block;
+  margin-bottom: 14px;
+}
+
+.lf-label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.lf-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 52px;
+  padding: 0 13px;
+  border: 1px solid var(--color-border);
+  border-radius: 13px;
   background: var(--color-surface);
-  border-radius: 12px;
-  overflow: hidden;
-  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.06);
+  transition: border-color 0.12s ease;
 
-  :deep(.van-field) {
-    padding: 14px 16px;
+  &:focus-within {
+    border-color: var(--signal-action);
+    box-shadow: 0 0 0 3px rgba(21, 94, 239, 0.1);
   }
+}
 
-  :deep(.van-field + .van-field) {
-    border-top: 1px solid var(--neutral-100);
+.lf-ico {
+  flex: none;
+  color: var(--text-tertiary);
+}
+
+.lf-input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--text-primary);
+
+  &::placeholder {
+    color: var(--text-tertiary);
+    font-weight: 400;
   }
+}
+
+.login-error {
+  margin: -4px 0 0;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: var(--signal-danger-bg);
+  color: var(--signal-danger-text);
+  font-size: 12.5px;
+  line-height: 1.45;
 }
 
 .remember-row {
   display: flex;
-  justify-content: flex-start;
-  padding: 16px 4px 0;
-  font-size: 14px;
-  color: var(--color-text, #323233);
+  align-items: center;
+  min-height: 44px;
+  padding: 6px 2px 0;
+  font-size: 13.5px;
+  color: var(--text-regular);
+
+  :deep(.van-checkbox) {
+    min-height: 44px;
+  }
 }
 
 .login-btn {
-  margin-top: 30px;
-  height: 48px;
-  font-size: 17px;
+  margin-top: 14px;
+  height: 52px;
+  font-size: 16px;
   font-weight: 600;
-  letter-spacing: 4px;
-  background: linear-gradient(135deg, var(--color-primary), color-mix(in srgb, var(--color-primary) 60%, #fff));
-  border: none;
-  box-shadow: 0 4px 12px rgba(22, 119, 255, 0.35);
+  letter-spacing: 2px;
+}
+
+.login-hint {
+  margin: 18px 0 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+  text-align: center;
 }
 </style>

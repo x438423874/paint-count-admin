@@ -376,10 +376,9 @@ watch(visible, () => {
           <NTag type="warning" size="small" round style="margin-left: 8px">{{ model.specialPaints.length }} 种</NTag>
         </NDivider>
 
-        <NAlert type="info" :bordered="false" class="mb-8px">
-          特殊车漆作为倍数应用到工单明细，计算幅数时会乘以对应倍数。例如：水晶珍珠漆 x1.3，则该项目的幅数 = 基础幅数 x
-          1.3。
-        </NAlert>
+        <p class="cc-note mb-8px">
+          特殊车漆作为倍数应用到工单明细，计算幅数时会乘以对应倍数。例如：水晶珍珠漆 x1.3，则该项目的幅数 = 基础幅数 x 1.3。
+        </p>
 
         <NButton type="warning" dashed block class="mb-12px" @click="addSpecialPaint">
           <template #icon><icon-ic-round-plus /></template>

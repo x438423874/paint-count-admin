@@ -1,9 +1,12 @@
 import { Injectable, NotFoundException, BadRequestException, Logger } from '@nestjs/common';
-import { PrismaService } from '@lib/shared/prisma/prisma.service';
 import { Prisma, PaintVehicle } from '@prisma/client';
+
 import { PaginationResult, pageArgs } from '@lib/shared/prisma/pagination';
+import { PrismaService } from '@lib/shared/prisma/prisma.service';
+
 import { CreateVehicleDto, UpdateVehicleDto, PageVehicleDto, UpsertVehicleByPlateDto } from '../vehicle/dto/vehicle.dto';
-import { toPaintCents } from './paint-calculation';
+
+import { normalizePlateNumber, toPaintCents } from './paint-calculation';
 
 /** 车辆主数据中可由工单回写的字段 */
 export type VehicleFieldKey = 'vin' | 'carModel' | 'brand' | 'customerName' | 'phone' | 'contactPerson';
@@ -52,7 +55,7 @@ export class PaintVehicleService {
    * 与前端校验逻辑（value.trim().toUpperCase()）保持一致
    */
   static normalizePlate(plate: string): string {
-    return (plate || '').trim().toUpperCase();
+    return normalizePlateNumber(plate);
   }
 
   async create(dto: CreateVehicleDto) {
@@ -438,10 +441,10 @@ export class PaintVehicleService {
   async normalizeLegacyPlateNumbers(): Promise<number> {
     const affected = await this.prisma.$executeRaw`
       UPDATE paint_work_order
-      SET plate_number = UPPER(TRIM(plate_number))
+      SET plate_number = UPPER(REGEXP_REPLACE(TRIM(plate_number), '[[:space:]·•・-]', ''))
       WHERE plate_number IS NOT NULL
         AND plate_number <> ''
-        AND plate_number <> UPPER(TRIM(plate_number))
+        AND plate_number <> UPPER(REGEXP_REPLACE(TRIM(plate_number), '[[:space:]·•・-]', ''))
     `;
     return Number(affected);
   }

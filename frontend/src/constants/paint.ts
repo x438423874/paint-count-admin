@@ -10,16 +10,30 @@ import type { PaintOrderStatus } from '@/service/api';
 
 type TagType = 'default' | 'primary' | 'info' | 'success' | 'warning' | 'error';
 
-/** NaiveUI NTag 的 type */
+/** 清漆状态胶囊色（唯一 6 种：灰 / 橙 / 蓝 / 绿 / 红） */
+export type PaintStatusTone = 'gray' | 'orange' | 'blue' | 'green' | 'red';
+
+/** NaiveUI NTag 的 type（保留兼容；作废归灰，不再用红色） */
 export const PAINT_ORDER_STATUS_TAG_TYPE: Record<string, TagType> = {
   DRAFT: 'default',
   PENDING: 'warning',
   AUDITED: 'info',
   SETTLED: 'success',
   ABNORMAL: 'error',
-  VOID: 'error',
+  VOID: 'default',
   /** 后端遗留状态，兜底保留 */
   COMPLETED: 'success'
+};
+
+/** 清漆状态胶囊：草稿灰 / 待审核橙 / 已审核蓝 / 已结算绿 / 异常红 / 作废灰 */
+export const PAINT_ORDER_STATUS_TONE: Record<string, PaintStatusTone> = {
+  DRAFT: 'gray',
+  PENDING: 'orange',
+  AUDITED: 'blue',
+  SETTLED: 'green',
+  ABNORMAL: 'red',
+  VOID: 'gray',
+  COMPLETED: 'green'
 };
 
 /** 完整文案 */
@@ -53,3 +67,34 @@ export const paintOrderStatusLabel: Record<PaintOrderStatus, string> = {
   ABNORMAL: '异常',
   VOID: '作废'
 };
+
+/** 状态胶囊色，未识别回退 gray */
+export function getPaintOrderStatusTone(status?: string | null): PaintStatusTone {
+  return PAINT_ORDER_STATUS_TONE[status || ''] || 'gray';
+}
+
+/** 图片池状态（清漆口径：待匹配 / 待确认 / 已归类 / 失败） */
+export const PENDING_IMAGE_STATUS_LABEL: Record<string, string> = {
+  PENDING: '待匹配',
+  NEEDS_REVIEW: '待确认',
+  MATCHED: '已归类',
+  MANUAL: '已归类',
+  FAILED: '识别失败'
+};
+
+export const PENDING_IMAGE_STATUS_TONE: Record<string, PaintStatusTone> = {
+  PENDING: 'orange',
+  NEEDS_REVIEW: 'blue',
+  MATCHED: 'green',
+  MANUAL: 'green',
+  FAILED: 'red'
+};
+
+export function getPendingImageStatusLabel(status?: string | null): string {
+  if (!status) return '-';
+  return PENDING_IMAGE_STATUS_LABEL[status] || status;
+}
+
+export function getPendingImageStatusTone(status?: string | null): PaintStatusTone {
+  return PENDING_IMAGE_STATUS_TONE[status || ''] || 'gray';
+}

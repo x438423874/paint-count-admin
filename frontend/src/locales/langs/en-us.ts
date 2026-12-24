@@ -163,6 +163,11 @@ const local: App.I18n.Schema = {
     500: 'Server Error',
     'iframe-page': 'Iframe',
     home: 'Home',
+    group_work: 'Work',
+    group_settle: 'Settlement',
+    group_base: 'Master Data',
+    group_system: 'System',
+    group_other: 'Other',
     manage: 'System Manage',
     manage_user: 'User Manage',
     'manage_user-detail': 'User Detail',
@@ -183,7 +188,7 @@ const local: App.I18n.Schema = {
     'paint_scheduled-task': 'Scheduled Tasks',
     'paint_pending-image': 'Pending Image',
     paint_seal: 'Seal Management',
-    'paint_ocr-alias': 'OCR Part Mapping',
+    'paint_ocr-alias': 'OCR Settings',
     paint_adjustment: 'Paint Adjustment'
   },
   page: {

@@ -3,20 +3,62 @@ import type { MyScope } from '@/api/paint'
 
 /**
  * 模块级缓存：一次页面会话只请求一次 my-scope，所有组件实例/页面共享，
- * 避免多实例重复请求（失败触发限流或结果不一致导致月份显示不统一）
+ * 避免多实例重复请求（失败触发限流或结果不一致导致月份显示不统一）。
+ * 同时按会话写入 sessionStorage：页面刷新后直接命中，减少首屏请求。
  */
+const SCOPE_CACHE_KEY = 'paint-h5-my-scope'
+const SCOPE_CACHE_TTL = 30 * 60 * 1000
 let scopePromise: Promise<MyScope | null> | null = null
+
+function readCachedScope(): MyScope | null {
+  try {
+    const raw = sessionStorage.getItem(SCOPE_CACHE_KEY)
+    if (!raw)
+      return null
+    const parsed = JSON.parse(raw)
+    if (!parsed?.data || Date.now() - (parsed.ts || 0) > SCOPE_CACHE_TTL)
+      return null
+    return parsed.data as MyScope
+  }
+  catch {
+    return null
+  }
+}
+
+/** 同步读取会话级 my-scope 缓存（未命中/过期返回 null），供页面初始化默认月份用 */
+export function getMyScopeSync(): MyScope | null {
+  if (typeof sessionStorage === 'undefined')
+    return null
+  return readCachedScope()
+}
 
 /** 退出/切换账号后调用：清除 my-scope 会话缓存，避免新账号读到上一账号的数据权限与在岗期 */
 export function resetScopeCache(): void {
   scopePromise = null
+  try {
+    sessionStorage.removeItem(SCOPE_CACHE_KEY)
+  }
+  catch { /* ignore */ }
 }
 
 export function getMyScopeCached(): Promise<MyScope | null> {
   if (!scopePromise) {
-    scopePromise = getMyScope()
-      .then(v => v as any as MyScope)
-      .catch(() => null)
+    const cached = typeof sessionStorage !== 'undefined' ? readCachedScope() : null
+    if (cached) {
+      scopePromise = Promise.resolve(cached)
+    }
+    else {
+      scopePromise = getMyScope()
+        .then((v) => {
+          const scope = v as any as MyScope
+          try {
+            sessionStorage.setItem(SCOPE_CACHE_KEY, JSON.stringify({ data: scope, ts: Date.now() }))
+          }
+          catch { /* ignore */ }
+          return scope
+        })
+        .catch(() => null)
+    }
   }
   return scopePromise
 }

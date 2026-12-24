@@ -48,8 +48,10 @@ export class PendingImageController {
       if (part.type === 'file') {
         if (part.fieldname === 'thumbnail') {
           thumbnailBuffer = await part.toBuffer();
+          if (part.file?.truncated) throw new BadRequestException('缩略图大小不能超过20MB');
         } else if (!buffer) {
           buffer = await part.toBuffer();
+          if (part.file?.truncated) throw new BadRequestException('图片大小不能超过20MB');
           filename = part.filename;
           mimetype = part.mimetype;
         } else {
@@ -107,11 +109,13 @@ export class PendingImageController {
       if (part.type === 'file') {
         if (!buffer) {
           buffer = await part.toBuffer();
+          if (part.file?.truncated) throw new BadRequestException('图片大小不能超过20MB');
           filename = part.filename;
           mimetype = part.mimetype;
         } else if (!thumbnailBuffer) {
           // 第二个文件视为缩略图（列表展示用），与 upload/quick-create 端点约定一致
           thumbnailBuffer = await part.toBuffer();
+          if (part.file?.truncated) throw new BadRequestException('缩略图大小不能超过20MB');
         } else {
           await part.toBuffer();
         }
@@ -159,6 +163,7 @@ export class PendingImageController {
       if (part.type === 'file') {
         if (!['image/jpeg', 'image/png', 'image/gif', 'image/webp'].includes(part.mimetype)) continue;
         const buffer = await part.toBuffer();
+        if (part.file?.truncated) continue;
         if (buffer.length > 20 * 1024 * 1024) continue;
         files.push({ buffer, filename: part.filename, mimetype: part.mimetype });
       } else {

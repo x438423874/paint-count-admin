@@ -5,7 +5,6 @@ import type {
   CreateWorkOrderData,
   ExcelTemplateConfig,
   ImportResult,
-  OcrRecognizedItem,
   OrderNoRule,
   PageResult,
   PaintShop,
@@ -32,6 +31,25 @@ export function fetchWorkOrderPage(params: {
 }) {
   return request<PageResult<PaintWorkOrder>>({
     url: '/paint/work-order/page',
+    method: 'get',
+    params
+  });
+}
+
+export interface WorkOrderStatusCounts {
+  total: number;
+  draft: number;
+  pending: number;
+  audited: number;
+  settled: number;
+  abnormal: number;
+  void: number;
+}
+
+/** 各状态工单数量（后端单次聚合；仅支持 shopId + settlementMonth 维度） */
+export function fetchWorkOrderStatusCounts(params: { shopId?: string; settlementMonth?: string }) {
+  return request<WorkOrderStatusCounts>({
+    url: '/paint/work-order/status-counts',
     method: 'get',
     params
   });
@@ -77,7 +95,6 @@ export function ocrRecognizeImage(formData: FormData) {
     orderNoCandidates?: string[];
     vinCorrected?: boolean;
     vinOriginal?: string;
-    items?: OcrRecognizedItem[];
   }>({
     url: '/paint/work-order/ocr',
     method: 'post',
@@ -168,11 +185,15 @@ export function unauditWorkOrder(id: string) {
 
 // ==================== 工单合并 ====================
 
-export function findDuplicateOrders(orderNo: string, excludeId?: string, settlementMonth?: string) {
+export function findDuplicateOrders(orderNo: string, excludeId?: string, settlementMonth?: string, shopId?: string) {
   return request<PaintWorkOrder[]>({
     url: `/paint/work-order/duplicates/${orderNo}`,
     method: 'get',
-    params: { ...(excludeId ? { excludeId } : {}), ...(settlementMonth ? { settlementMonth } : {}) }
+    params: {
+      ...(excludeId ? { excludeId } : {}),
+      ...(settlementMonth ? { settlementMonth } : {}),
+      ...(shopId ? { shopId } : {})
+    }
   });
 }
 
@@ -365,20 +386,11 @@ export function getExcelTemplateConfig(shopId: string) {
   });
 }
 
-/** 门店部位历史频次（categoryId -> 出现次数），用于部位下拉按使用量排序 */
+/** 门店部位历史频次（categoryId -> 出现次数），用于手动选部位下拉按使用量排序 */
 export function fetchCategoryFrequency(shopId: string) {
   return request<Record<string, number>>({
     url: '/paint/work-order/category-frequency',
     method: 'get',
     params: { shopId }
-  });
-}
-
-/** 人工把「图上原文」改判为某系统部位：写入本店学习表，下次 OCR 自动命中 */
-export function submitOcrCorrection(data: { shopId: string; rawText: string; categoryId: string }) {
-  return request<null>({
-    url: '/paint/work-order/ocr-correction',
-    method: 'post',
-    data
   });
 }

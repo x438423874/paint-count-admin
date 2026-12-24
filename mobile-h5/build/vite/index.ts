@@ -104,9 +104,11 @@ export function createVitePlugins(mode: string) {
       registerType: 'autoUpdate',
       includeAssets: ['favicon.svg', 'safari-pinned-tab.svg'],
       manifest: {
-        name: 'vue3-vant-mobile',
-        short_name: 'vue3-vant-mobile',
+        name: '漆账本',
+        short_name: '漆账本',
+        description: '漆账本 PAINTLEDGER - 移动端工作台',
         theme_color: '#ffffff',
+        background_color: '#ffffff',
         icons: [
           {
             src: '/pwa-192x192.png',
@@ -123,6 +125,33 @@ export function createVitePlugins(mode: string) {
             sizes: '512x512',
             type: 'image/png',
             purpose: 'any maskable',
+          },
+        ],
+      },
+      workbox: {
+        // 首访只预缓存应用壳与入口资源，其余页面分包按需走运行时缓存。
+        // 同时排除现代浏览器不会加载的 legacy 产物，避免首访后台抢带宽拖慢接口请求。
+        globPatterns: [
+          'index.html',
+          'manifest.webmanifest',
+          'favicon.svg',
+          'safari-pinned-tab.svg',
+          'pwa-*.png',
+          'assets/index-*.js',
+          'assets/vue-router-*.js',
+          'assets/permission-*.js',
+          'assets/style-*.css',
+        ],
+        globIgnores: ['**/*-legacy-*'],
+        runtimeCaching: [
+          {
+            urlPattern: /\/assets\/.*\.(?:js|css|woff2?|png|jpe?g|svg)$/,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'paint-h5-assets',
+              expiration: { maxEntries: 120, maxAgeSeconds: 30 * 24 * 60 * 60 },
+              cacheableResponse: { statuses: [0, 200] },
+            },
           },
         ],
       },

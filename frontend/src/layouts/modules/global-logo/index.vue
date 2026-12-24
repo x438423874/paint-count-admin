@@ -16,11 +16,12 @@ withDefaults(defineProps<Props>(), {
 </script>
 
 <template>
-  <RouterLink to="/" class="w-full flex-center nowrap-hidden">
-    <SystemLogo class="text-32px text-primary" />
-    <h2 v-show="showTitle" class="pl-8px text-16px text-primary font-bold transition duration-300 ease-in-out">
-      {{ $t('system.title') }}
-    </h2>
+  <RouterLink to="/" class="w-full flex-center nowrap-hidden px-16px" aria-label="漆账本首页">
+    <SystemLogo class="shrink-0 text-28px text-primary" />
+    <div v-show="showTitle" class="min-w-0 pl-8px leading-tight">
+      <div class="truncate text-15px text-primary font-800">{{ $t('system.title') }}</div>
+      <div class="truncate text-9px tracking-[0.14em] text-[var(--w-ink4)] font-600">PAINTLEDGER</div>
+    </div>
   </RouterLink>
 </template>
 

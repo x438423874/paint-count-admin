@@ -92,6 +92,105 @@ export function getGlobalMenusByAuthRoutes(routes: ElegantConstRoute[]) {
 }
 
 /**
+ * 侧栏四组（清漆 · 工位台）：只做前端展示分组，不改后端菜单与角色授权。
+ * 组内顺序即展示顺序；未归类的路由进入「其他」组，避免新增菜单被吞掉。
+ */
+const MENU_GROUP_DEFS: { key: string; i18nKey: App.I18n.I18nKey; items: string[] }[] = [
+  {
+    key: 'group-work',
+    i18nKey: 'route.group_work',
+    items: ['home', 'paint_work-order', 'paint_pending-image', 'paint_statistics']
+  },
+  {
+    key: 'group-settle',
+    i18nKey: 'route.group_settle',
+    items: ['paint_work-order_reconcile', 'paint_seal', 'paint_adjustment']
+  },
+  {
+    key: 'group-base',
+    i18nKey: 'route.group_base',
+    items: [
+      'paint_shop',
+      'paint_vehicle',
+      'paint_standard-template',
+      'paint_category',
+      'paint_ocr-alias',
+      'paint_scheduled-task'
+    ]
+  },
+  {
+    key: 'group-system',
+    i18nKey: 'route.group_system',
+    items: ['manage_user', 'manage_role', 'manage_menu', 'access-key', 'log_operation', 'log_login']
+  }
+];
+
+/** 拍平目录节点，只保留可点击的叶子菜单（同名只保留一个，避免对账双挂） */
+function flattenGlobalMenus(menus: App.Global.Menu[]): App.Global.Menu[] {
+  const leaves: App.Global.Menu[] = [];
+  const seen = new Set<string>();
+
+  function walk(list: App.Global.Menu[]) {
+    list.forEach(menu => {
+      if (menu.children?.length) {
+        walk(menu.children);
+        return;
+      }
+      if (!seen.has(menu.key)) {
+        seen.add(menu.key);
+        leaves.push(menu);
+      }
+    });
+  }
+
+  walk(menus);
+
+  return leaves;
+}
+
+/**
+ * 将后端/静态路由生成的平铺菜单重排为「工作 / 结算 / 基础资料 / 系统」四组
+ *
+ * @param menus Global menus
+ */
+export function groupGlobalMenus(menus: App.Global.Menu[]): App.Global.Menu[] {
+  const leaves = flattenGlobalMenus(menus);
+  const leafMap = new Map(leaves.map(menu => [menu.key, menu]));
+  const used = new Set<string>();
+  const groups: App.Global.Menu[] = [];
+
+  MENU_GROUP_DEFS.forEach(def => {
+    const children = def.items.map(key => leafMap.get(key)).filter(Boolean) as App.Global.Menu[];
+
+    if (!children.length) return;
+
+    children.forEach(child => used.add(child.key));
+
+    groups.push({
+      key: def.key,
+      label: $t(def.i18nKey),
+      i18nKey: def.i18nKey,
+      type: 'group',
+      children
+    } as unknown as App.Global.Menu);
+  });
+
+  const rest = leaves.filter(menu => !used.has(menu.key));
+
+  if (rest.length) {
+    groups.push({
+      key: 'group-other',
+      label: $t('route.group_other'),
+      i18nKey: 'route.group_other',
+      type: 'group',
+      children: rest
+    } as unknown as App.Global.Menu);
+  }
+
+  return groups;
+}
+
+/**
  * Update locale of global menus
  *
  * @param menus
@@ -294,7 +393,10 @@ export function getBreadcrumbsByRoute(
       return [transformMenuToBreadcrumb(menu)];
     }
 
-    if (menu.key === activeKey) {
+    // 分组节点只用于侧栏展示，不进入面包屑层级
+    const isGroup = menu.type === 'group';
+
+    if (!isGroup && menu.key === activeKey) {
       const ROUTE_DEGREE_SPLITTER = '_';
 
       const parentKey = key.split(ROUTE_DEGREE_SPLITTER).slice(0, -1).join(ROUTE_DEGREE_SPLITTER);
@@ -310,7 +412,7 @@ export function getBreadcrumbsByRoute(
     if (menu.children?.length) {
       const result = getBreadcrumbsByRoute(route, menu.children);
       if (result.length > 0) {
-        return [transformMenuToBreadcrumb(menu), ...result];
+        return isGroup ? result : [transformMenuToBreadcrumb(menu), ...result];
       }
     }
   }

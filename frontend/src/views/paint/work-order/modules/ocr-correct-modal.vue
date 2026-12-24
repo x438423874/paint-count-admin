@@ -2,6 +2,7 @@
 import { computed, reactive, ref, watch } from 'vue';
 import { NAlert, NButton, NCard, NForm, NFormItem, NGrid, NGridItem, NImage, NInput, NModal, NSpace } from 'naive-ui';
 import { updateWorkOrder } from '@/service/api';
+import { canUpdateWorkOrder } from '@/utils/permission';
 import { resolveUploadUrl } from '@/utils/upload-url';
 
 interface Props {
@@ -19,6 +20,7 @@ interface Emits {
 const emit = defineEmits<Emits>();
 
 const loading = ref(false);
+const allowSave = computed(() => canUpdateWorkOrder());
 
 const form = reactive({
   orderNo: '',
@@ -79,6 +81,10 @@ watch(
 );
 
 async function handleSave() {
+  if (!allowSave.value) {
+    window.$message?.warning('无权限修正工单');
+    return;
+  }
   if (!props.order) return;
 
   loading.value = true;
@@ -119,7 +125,7 @@ async function handleSave() {
     :segmented="{ content: true }"
     @update:show="(v: boolean) => emit('update:visible', v)"
   >
-    <NAlert type="info" :show-icon="false" class="mb-16px">修正后的结果会同步更新到工单。</NAlert>
+    <p class="cc-note mb-16px">修正后的结果会同步更新到工单。</p>
 
     <div class="ocr-layout">
       <!-- 左侧：图片（点击打开全屏预览，缩放在预览层完成，不撑占弹窗布局） -->
@@ -166,7 +172,7 @@ async function handleSave() {
 
     <div class="mt-16px flex justify-end gap-12px">
       <NButton @click="emit('update:visible', false)">取消</NButton>
-      <NButton type="primary" :loading="loading" @click="handleSave">保存修正</NButton>
+      <NButton type="primary" :loading="loading" :disabled="!allowSave" @click="handleSave">保存修正</NButton>
     </div>
   </NModal>
 </template>
@@ -181,7 +187,7 @@ async function handleSave() {
 .section-title {
   font-size: 16px;
   font-weight: 600;
-  color: #333;
+  color: var(--w-ink);
   margin-bottom: 12px;
 }
 .ocr-layout {
@@ -213,7 +219,7 @@ async function handleSave() {
 }
 .image-hint {
   font-size: 12px;
-  color: #999;
+  color: var(--w-ink4);
   text-align: center;
 }
 .ocr-form-section {

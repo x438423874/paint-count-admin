@@ -1,21 +1,18 @@
 <script setup lang="ts">
 import { nextTick, ref, watch } from 'vue';
 import {
-  NAlert,
   NButton,
   NCard,
   NGrid,
   NGridItem,
   NModal,
-  NRadioButton,
-  NRadioGroup,
   NSpace,
   NTag,
-  NText,
-  NTooltip
+  NText
 } from 'naive-ui';
 import { ocrRecognizeImage } from '@/service/api';
 import { useThemeStore } from '@/store/modules/theme';
+import { canCreateWorkOrder } from '@/utils/permission';
 import { resolveUploadUrl } from '@/utils/upload-url';
 
 defineOptions({
@@ -36,14 +33,11 @@ interface Props {
   shopId?: string;
   /** 打开后自动执行全图识别（快速识别入口用） */
   autoRecognize?: boolean;
-  /** 智能推荐的识别范围（由调用方根据表单已填字段计算，传入后显示推荐按钮） */
-  smartMode?: 'all' | 'basic' | 'items';
 }
 
 const props = withDefaults(defineProps<Props>(), {
   shopId: '',
-  autoRecognize: false,
-  smartMode: undefined
+  autoRecognize: false
 });
 
 const emit = defineEmits<{
@@ -55,11 +49,6 @@ const visible = defineModel<boolean>('visible', {
 });
 
 const themeStore = useThemeStore();
-
-/** OCR 识别模式：basic 仅基础资料 / items 仅部位 / all 全部 */
-const ocrMode = defineModel<'all' | 'basic' | 'items'>('ocrMode', {
-  default: 'basic'
-});
 
 const ocrLoading = ref(false);
 const ocrCanvasRef = ref<HTMLCanvasElement | null>(null);
@@ -176,6 +165,11 @@ function onMouseUp() {
 
 // 调用后端 OCR 识别（blob 来源：本地文件 / fetch 高清图 / canvas 降级）
 async function recognize(initialBlob: Blob | null, fallbackCanvas?: () => Promise<Blob | null>) {
+  // 后端 OCR 接口（POST /paint/work-order/ocr）需 paint:work-order:create
+  if (!canCreateWorkOrder()) {
+    window.$message?.warning('无权限使用 OCR 识别');
+    return;
+  }
   ocrLoading.value = true;
   try {
     let blob = initialBlob;
@@ -190,7 +184,6 @@ async function recognize(initialBlob: Blob | null, fallbackCanvas?: () => Promis
     const formData = new FormData();
     formData.append('file', blob, 'ocr_image.png');
     if (props.shopId) formData.append('shopId', props.shopId);
-    formData.append('ocrMode', ocrMode.value);
     const { data, error } = await ocrRecognizeImage(formData);
     if (!error && data) {
       emit('recognized', data as Record<string, any>);
@@ -329,10 +322,10 @@ async function ocrRecognizeCrop() {
         </NGridItem>
       </NGrid>
 
-      <!-- 可识别字段：分组展示 -->
+      <!-- 可识别字段 -->
       <div class="ocr-fields-group">
         <div class="ocr-fields-row">
-          <NText depth="3" style="font-size: 12px; white-space: nowrap">基础资料：</NText>
+          <NText depth="3" style="font-size: 12px; white-space: nowrap">可识别字段：</NText>
           <NSpace :size="6" wrap>
             <NTag
               v-for="field in ['工单号', '车牌号', '客户名称', '联系电话', '车型', '车架号', '品牌', '日期']"
@@ -345,40 +338,7 @@ async function ocrRecognizeCrop() {
             </NTag>
           </NSpace>
         </div>
-        <div class="ocr-fields-row">
-          <NText depth="3" style="font-size: 12px; white-space: nowrap">部位项目：</NText>
-          <NSpace :size="6" wrap>
-            <NTag size="small" type="success" round>喷漆部位×数量</NTag>
-          </NSpace>
-        </div>
       </div>
-
-      <!-- 识别范围选择 -->
-      <NCard size="small" :bordered="true">
-        <NSpace vertical :size="8">
-          <NText strong style="font-size: 13px">识别范围</NText>
-          <NSpace align="center" :size="12" wrap>
-            <NRadioGroup v-model:value="ocrMode" size="small">
-              <NRadioButton value="basic">仅基础资料</NRadioButton>
-              <NRadioButton value="items">仅部位</NRadioButton>
-              <NRadioButton value="all">全部识别</NRadioButton>
-            </NRadioGroup>
-            <NTooltip v-if="smartMode">
-              <template #trigger>
-                <NButton type="primary" size="small" ghost @click="ocrMode = smartMode">智能推荐</NButton>
-              </template>
-              根据已填字段自动选择最省 token 的识别范围（当前推荐：{{
-                smartMode === 'all' ? '全部' : smartMode === 'basic' ? '基础资料' : '部位'
-              }}）
-            </NTooltip>
-          </NSpace>
-          <NText depth="3" style="font-size: 12px">
-            <template v-if="ocrMode === 'basic'">仅识别车牌号、工单号、客户名称等基础字段</template>
-            <template v-else-if="ocrMode === 'items'">仅识别喷漆部位项目明细</template>
-            <template v-else>同时识别基础字段和部位项目</template>
-          </NText>
-        </NSpace>
-      </NCard>
 
       <div style="position: relative; display: inline-block; cursor: crosshair">
         <canvas
@@ -391,15 +351,11 @@ async function ocrRecognizeCrop() {
         />
       </div>
 
-      <NAlert v-if="hasCropRegion" type="success" :bordered="false" style="padding: 8px 12px">
-        <NSpace align="center" :size="8">
-          <NText type="success" style="font-size: 13px; font-weight: 500">已框选标记区域</NText>
-          <NText depth="3" style="font-size: 12px">点击"标记区域识别"进行精准识别</NText>
-        </NSpace>
-      </NAlert>
-      <NAlert v-else type="default" :bordered="false" style="padding: 8px 12px">
-        <NText depth="3" style="font-size: 12px">提示：按住鼠标左键在图片上拖拽，可框选需要识别的文字区域</NText>
-      </NAlert>
+      <div v-if="hasCropRegion" class="cc-note cc-note--ok ocr-canvas-note">
+        <span class="ocr-canvas-note__strong">已框选标记区域</span>
+        <span>点击「标记区域识别」进行精准识别</span>
+      </div>
+      <div v-else class="cc-note ocr-canvas-note">提示：按住鼠标左键在图片上拖拽，可框选需要识别的文字区域</div>
     </NSpace>
 
     <template #footer>
@@ -424,5 +380,16 @@ async function ocrRecognizeCrop() {
 .ocr-fields-row {
   display: flex;
   align-items: center;
+}
+
+.ocr-canvas-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ocr-canvas-note__strong {
+  font-size: 13px;
+  font-weight: 600;
 }
 </style>

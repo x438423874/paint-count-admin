@@ -2,6 +2,7 @@
 import { computed, reactive, ref, watch } from 'vue';
 import { createPaintVehicle, fetchVehicleByPlate, updatePaintVehicle } from '@/service/api';
 import { useNaiveForm } from '@/hooks/common/form';
+import { canManageVehicle, canVehicleUpdate } from '@/utils/permission';
 import { plateNumberRegex } from '@/utils/validators';
 import { $t } from '@/locales';
 
@@ -27,6 +28,9 @@ const visible = defineModel<boolean>('visible', {
 });
 
 const { formRef, validate, restoreValidation } = useNaiveForm();
+
+// 新增走 paint:vehicle:create，编辑走 paint:vehicle:update
+const allowSave = computed(() => (props.operateType === 'edit' ? canVehicleUpdate() : canManageVehicle()));
 
 const title = computed(() => {
   const titles: Record<NaiveUI.TableOperateType, string> = {
@@ -117,6 +121,10 @@ function closeDrawer() {
 }
 
 async function handleSubmit() {
+  if (!allowSave.value) {
+    window.$message?.warning(props.operateType === 'edit' ? '无权限编辑车辆' : '无权限新增车辆');
+    return;
+  }
   await validate();
   if (plateConflict.value) {
     window.$message?.warning(plateConflict.value);
@@ -200,7 +208,7 @@ watch(visible, () => {
       <template #footer>
         <NSpace :size="16">
           <NButton @click="closeDrawer">{{ $t('common.cancel') }}</NButton>
-          <NButton type="primary" @click="handleSubmit">{{ $t('common.confirm') }}</NButton>
+          <NButton type="primary" :disabled="!allowSave" @click="handleSubmit">{{ $t('common.confirm') }}</NButton>
         </NSpace>
       </template>
     </NDrawerContent>

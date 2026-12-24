@@ -5,14 +5,17 @@
 }
 
 html {
-  background: var(--van-gray-1);
+  background: var(--color-bg);
   font-size: var(--van-font-size-lg);
   color-scheme: light;
 }
 
-html.dark {
-  background: #222;
-  color-scheme: dark;
+body {
+  margin: 0;
+  font-family: var(--font-sans);
+  color: var(--text-regular);
+  background: var(--color-bg);
+  -webkit-tap-highlight-color: transparent;
 }
 
 #app {
@@ -35,5 +38,17 @@ html.dark {
   ::-webkit-scrollbar {
     width: 0;
     background: transparent;
+  }
+}
+
+/* 尊重系统「减少动态效果」 */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

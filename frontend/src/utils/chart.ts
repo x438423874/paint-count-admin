@@ -8,7 +8,7 @@ export interface ChartPalette {
   warning: string;
   error: string;
   info: string;
-  /** 多系列分类色板：品牌主色打头，语义色次之，末尾为文档化的装饰强调色 */
+  /** 多系列分类色板：品牌主色打头，四信号色次之，末尾为钴蓝单色阶（清漆规范，无装饰色） */
   series: string[];
   /** 坐标轴文字/轴线 */
   axis: string;
@@ -32,14 +32,12 @@ export function getChartPalette(): ChartPalette {
 
   const series = [
     primary,
-    info,
     success,
     warning,
     error,
+    info,
     getPaletteColorByNumber(primary, 300),
-    '#38bdf8', // 品牌青蓝（装饰强调色，见 DESIGN_TOKENS.md）
-    '#a78bfa', // 紫（装饰强调色）
-    '#fb7185' // 玫红（装饰强调色）
+    getPaletteColorByNumber(primary, 200)
   ];
 
   return {
@@ -49,10 +47,10 @@ export function getChartPalette(): ChartPalette {
     error,
     info,
     series,
-    axis: dark ? 'rgba(255, 255, 255, 0.65)' : 'rgba(0, 0, 0, 0.65)',
-    splitLine: dark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(0, 0, 0, 0.08)',
-    border: dark ? '#1f1f1f' : '#ffffff',
-    text: dark ? 'rgba(255, 255, 255, 0.85)' : 'rgba(0, 0, 0, 0.85)'
+    axis: dark ? '#93A3B8' : '#5B6B82',
+    splitLine: dark ? '#1E2C42' : '#E4EAF2',
+    border: dark ? '#111C2E' : '#FFFFFF',
+    text: dark ? '#E6EDF7' : '#0B1526'
   };
 }
 

@@ -41,8 +41,8 @@ const [DefineMixMenuItem, MixMenuItem] = createReusableTemplate<MixMenuItemProps
 const selectedBgColor = computed(() => {
   const { darkMode, themeColor } = props;
 
-  const light = transformColorWithOpacity(themeColor, 0.1, '#ffffff');
-  const dark = transformColorWithOpacity(themeColor, 0.3, '#000000');
+  const light = transformColorWithOpacity(themeColor, 0.1, 'white');
+  const dark = transformColorWithOpacity(themeColor, 0.3, 'black');
 
   return darkMode ? dark : light;
 });

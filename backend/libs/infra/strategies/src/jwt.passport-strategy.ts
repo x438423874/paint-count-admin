@@ -14,12 +14,9 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
     private readonly securityConfig: ISecurityConfig,
   ) {
     super({
-      // <img> 等资源请求无法携带 Authorization 头，允许通过 ?access_token= 查询参数鉴权
-      // （仅用于 /uploads 受控下载；token 会进入访问日志，主接口仍以 Header 为准）
-      jwtFromRequest: ExtractJwt.fromExtractors([
-        ExtractJwt.fromAuthHeaderAsBearerToken(),
-        ExtractJwt.fromUrlQueryParameter('access_token'),
-      ]),
+      // 仅支持 Authorization: Bearer 请求头鉴权；图片访问改用 UploadsController 的短期 HMAC 签名 URL，
+      // 不再从 URL 查询参数提取长期 JWT，避免令牌进入访问日志与浏览器历史。
+      jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
       ignoreExpiration: false,
       secretOrKey: securityConfig.jwtSecret,
     });

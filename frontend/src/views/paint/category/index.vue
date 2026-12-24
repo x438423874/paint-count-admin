@@ -1,8 +1,11 @@
 <script setup lang="tsx">
 import { ref } from 'vue';
-import { NButton, NPopconfirm, NSpace, NTag } from 'naive-ui';
+import { NButton, NPopconfirm, NTag } from 'naive-ui';
 import { deletePaintCategory, fetchPaintCategoryList } from '@/service/api';
+import { buttonIcon } from '@/utils/icon-slot';
 import EmptyState from '@/components/common/EmptyState.vue';
+import DataTableCard from '@/components/paint/DataTableCard.vue';
+import PageHeader from '@/components/paint/PageHeader.vue';
 import CategoryOperateDrawer from './modules/category-operate-drawer.vue';
 
 const loading = ref(false);
@@ -53,8 +56,10 @@ const columns = [
   {
     key: 'code',
     title: '编码',
-    width: 120,
-    align: 'center' as const
+    width: 140,
+    align: 'center' as const,
+    ellipsis: { tooltip: true },
+    render: (row: any) => <span class="pg-code">{row.code}</span>
   },
   {
     key: 'sortOrder',
@@ -86,14 +91,20 @@ const columns = [
     render: (row: any) => (
       <div class="flex-center gap-8px">
         <NButton type="primary" ghost size="small" onClick={() => handleEdit(row)}>
-          编辑
+          {{
+            icon: buttonIcon('mdi:pencil'),
+            default: () => '编辑'
+          }}
         </NButton>
         <NPopconfirm onPositiveClick={() => handleDelete(row.id)}>
           {{
             default: () => '确认删除此部位？如果被模板或工单引用则无法删除。',
             trigger: () => (
               <NButton type="error" ghost size="small">
-                删除
+                {{
+                  icon: buttonIcon('mdi:trash-can'),
+                  default: () => '删除'
+                }}
               </NButton>
             )
           }}
@@ -105,40 +116,43 @@ const columns = [
 </script>
 
 <template>
-  <div class="min-h-500px flex-col-stretch gap-16px overflow-hidden lt-sm:overflow-auto">
-    <NCard title="部位管理" :bordered="false" size="small" class="sm:flex-1-hidden card-wrapper">
-      <template #header-extra>
-        <NSpace :size="12">
-          <NButton type="primary" @click="handleAdd">
-            <template #icon><icon-ic-round-plus /></template>
-            新增部位
-          </NButton>
-          <NButton @click="getData">
-            <template #icon><icon-ic-outline-refresh /></template>
-            刷新
-          </NButton>
-        </NSpace>
+  <div class="pg-page">
+    <PageHeader icon="mdi:shape" title="部位管理">
+      <template #sub>
+        管理喷漆部位的基础数据（前杠、后杠、机盖等）；标准模板中可多选组合，相同系数的部位会自动合并显示
       </template>
+      <template #actions>
+        <NButton :loading="loading" @click="getData">
+          <template #icon><SvgIcon icon="mdi:refresh" /></template>
+          刷新
+        </NButton>
+        <NButton type="primary" @click="handleAdd">
+          <template #icon><SvgIcon icon="mdi:plus" /></template>
+          新增部位
+        </NButton>
+      </template>
+    </PageHeader>
 
-      <NAlert type="info" class="mb-12px">
-        管理喷漆部位的基础数据，如前杠、后杠、机盖等。这些部位在标准模板中可多选组合，相同系数的部位会自动合并显示（如：前杠/后杠/侧裙）。
-      </NAlert>
-
+    <DataTableCard>
       <NDataTable
         :columns="columns"
         :data="data"
-        size="small"
-        :bordered="true"
         :loading="loading"
-        :flex-height="true"
+        :bordered="false"
+        :single-line="false"
+        :pagination="false"
         :row-key="(row: any) => row.id"
-        class="sm:h-full"
+        :scroll-x="760"
       >
         <template #empty>
-          <EmptyState description="暂无漆面类目数据" />
+          <EmptyState
+            title="暂无部位数据"
+            description="新增喷漆部位后，可在标准模板中组合使用"
+            icon="mdi:format-list-bulleted"
+          />
         </template>
       </NDataTable>
-    </NCard>
+    </DataTableCard>
 
     <CategoryOperateDrawer
       v-model:visible="drawerVisible"
@@ -149,4 +163,21 @@ const columns = [
   </div>
 </template>
 
-<style scoped></style>
+<style scoped>
+.pg-page {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 500px;
+}
+
+.pg-code {
+  display: block;
+  overflow: hidden;
+  color: var(--w-ink2);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+</style>

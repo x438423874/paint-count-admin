@@ -13,27 +13,56 @@ import {
   updateWorkOrder,
 } from '@/api/paint'
 import type { MyScope } from '@/api/paint'
-import type { PageResult, PaintCategory, PaintOrderStatus, PaintWorkOrder } from '@/api/types/paint'
-import { getMyScopeCached, monthInTenure } from '@/utils/tenure'
-import { orderStatusTagType } from '@/constants/order-status'
+import type { PageResult, PaintCategory, PaintOrderStatus, PaintWorkOrder, WorkOrderStatusCounts } from '@/api/types/paint'
+import { getMyScopeCached, getMyScopeSync, latestTenureMonth, monthInTenure } from '@/utils/tenure'
 import { showNotify } from 'vant'
 import { compressImage } from '@/utils/image-compress'
 import { fetchImageAsFile } from '@/composables/useImageUpload'
 import { recentMonthOptions } from '@/utils/month-options'
-import { canBatchOcr as canBatchOcrRole, canEdit as canEditRole, canSettle, canManageVehicle, canExportWorkOrder } from '@/utils/permission'
+import {
+  canAccessPendingImage,
+  canAccessVehicle,
+  canBatchSettle,
+  canBatchUnsettle,
+  canExportWorkOrder,
+  canMergeWorkOrder,
+  canOcr as canOcrRole,
+} from '@/utils/permission'
 import { useShopOptions } from '@/composables/useShopOptions'
+import AppOrderTicket from '@/components/AppOrderTicket.vue'
+import AppSheet from '@/components/AppSheet.vue'
+import AppEmpty from '@/components/AppEmpty.vue'
+import OrderStatusTag from '@/components/OrderStatusTag.vue'
 
 const router = useRouter()
-const allowBatchOcr = canBatchOcrRole()
-const allowEdit = canEditRole()
-const allowSettle = canSettle()
-const allowVehicle = canManageVehicle()
-const allowExport = canExportWorkOrder()
+// 权限点异步加载完成后需自动刷新入口/按钮显隐，使用 computed 而非一次性取值
+const allowBatchOcr = computed(() => canOcrRole())
+const allowImagePool = computed(() => canAccessPendingImage())
+const allowBatchSettle = computed(() => canBatchSettle())
+const allowBatchUnsettle = computed(() => canBatchUnsettle())
+const allowVehicle = computed(() => canAccessVehicle())
+const allowExport = computed(() => canExportWorkOrder())
+const allowMerge = computed(() => canMergeWorkOrder())
+
+function getCurrentMonth() {
+  const now = new Date()
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
+}
+
+/** 默认结算月份：当前月；已缓存在岗期且不含当前月时回退到任期内最新月 */
+function getDefaultMonth() {
+  const cur = getCurrentMonth()
+  const cachedScope = getMyScopeSync()
+  if (cachedScope && !monthInTenure(cur, cachedScope))
+    return latestTenureMonth(cachedScope) ?? ''
+  return cur
+}
 
 const searchForm = reactive({
   plateNumber: '',
   shopId: '',
-  settlementMonth: '',
+  // 默认查看当前结算月份（在岗期不含当前月时由 loadScope 回退到任期内最新月）
+  settlementMonth: getDefaultMonth(),
   status: '' as PaintOrderStatus | '',
   isRework: undefined as boolean | undefined,
   categoryId: '' as string,
@@ -50,6 +79,15 @@ const current = ref(1)
 // 每页大小：平衡首屏速度和加载次数
 const size = 20
 const totalPaintCount = ref(0)
+// 汇总「共 N 单」来自分页接口 data.total（不随搜索词变化，见设计方案 5.2）
+const totalOrders = ref(0)
+// 四类加载状态（V2 P0-2）：加载失败原因 / 分页失败
+const loadError = ref('')
+const loadingMoreError = ref(false)
+// 列表请求序号：只接受最后一次响应，reset 可打断进行中的旧请求
+let listReqSeq = 0
+// 标记是否已初始化（区分 onMounted 首次加载和 onActivated 重新激活）
+let hasInitialized = false
 
 // 总幅数显示格式：默认1位小数，实际值有2位小数时显示2位（与编辑页幅数规则一致）
 function formatPaintCount(val?: number | null): string {
@@ -116,38 +154,66 @@ const scopeHintText = computed(() => {
 
 async function loadScope() {
   scope.value = await getMyScopeCached()
-  // 任期加载后，若已选结算月份超出在岗期则清空
+  // 任期加载后，若默认/已选结算月份超出在岗期则回退到任期内最新月并刷新列表
   if (searchForm.settlementMonth && !monthInTenure(searchForm.settlementMonth, scope.value)) {
-    searchForm.settlementMonth = ''
+    searchForm.settlementMonth = latestTenureMonth(scope.value) ?? ''
+    if (loading.value || hasInitialized)
+      reloadList()
   }
 }
 
+let categoriesLoaded = false
 async function loadCategories() {
   try {
     const res = await getCategories()
     categories.value = (res as any) || []
+    categoriesLoaded = true
   }
   catch {
     categories.value = []
   }
 }
 
+/** 部位选项只在首次打开筛选面板时加载，避免占用首屏请求；已选部位筛选时提前加载 */
+function openFilter() {
+  showFilterPopup.value = true
+  if (!categoriesLoaded)
+    loadCategories()
+}
+
+function applyStatusCounts(counts?: WorkOrderStatusCounts) {
+  if (!counts)
+    return
+  Object.assign(statusCounts, {
+    total: counts.total || 0,
+    draft: counts.draft || 0,
+    pending: counts.pending || 0,
+    audited: counts.audited || 0,
+    settled: counts.settled || 0,
+    abnormal: counts.abnormal || 0,
+    void: counts.void || 0,
+  })
+}
+
 async function loadStatusCounts() {
   try {
     const res = await getWorkOrderStatusCounts(searchForm.shopId || undefined, searchForm.settlementMonth || undefined)
-    const data = res as any as typeof statusCounts
-    Object.assign(statusCounts, data)
+    applyStatusCounts(res as any as WorkOrderStatusCounts)
   }
   catch {
     // ignore
   }
 }
 
-function buildOrderParams(page: number) {
+function buildOrderParams(page: number, withCounts = page === 1) {
   const params: any = {
     current: page,
     size,
+    // 列表卡不展示工单项明细，精简投影减小响应体与服务端联表开销
+    lite: true,
   }
+  if (withCounts)
+    params.withCounts = true
   if (searchForm.plateNumber)
     params.plateNumber = searchForm.plateNumber
   if (searchForm.shopId)
@@ -165,47 +231,92 @@ function buildOrderParams(page: number) {
   return params
 }
 
-async function loadOrders(reset = false) {
-  if (loading.value)
-    return
-  if (!reset && finished.value)
+async function loadOrders(reset = false, options: { clear?: boolean } = {}) {
+  // 分页加载：loading / 已结束 / 分页失败待重试时不再触发；reset 允许打断旧请求
+  if (!reset && (loading.value || finished.value || loadingMoreError.value))
     return
 
   if (reset) {
     current.value = 1
-    orders.value = []
     finished.value = false
+    loadingMoreError.value = false
+    loadError.value = ''
+    if (options.clear) {
+      orders.value = []
+      totalOrders.value = 0
+      totalPaintCount.value = 0
+    }
+  }
+  else {
+    loadingMoreError.value = false
   }
 
+  const seq = ++listReqSeq
+  const page = reset ? 1 : current.value
   loading.value = true
   try {
-    const params = buildOrderParams(current.value)
-
+    const params = buildOrderParams(page)
     const res = await getWorkOrderPage(params)
+    if (seq !== listReqSeq)
+      return
     const data = res as any as PageResult<PaintWorkOrder>
     const list = data.records || []
+    if (data.statusCounts)
+      applyStatusCounts(data.statusCounts)
+    else if (reset)
+      // 后端未升级 withCounts 时（分页响应不带 statusCounts）退回独立计数接口
+      void loadStatusCounts()
 
     if (reset) {
       orders.value = list
+      totalOrders.value = Number(data.total ?? list.length)
       totalPaintCount.value = data.totalPaintCount || 0
     }
     else {
       orders.value = [...orders.value, ...list]
+      if (data.total !== undefined)
+        totalOrders.value = Number(data.total)
+      if (data.totalPaintCount !== undefined)
+        totalPaintCount.value = data.totalPaintCount || 0
     }
+    loadError.value = ''
 
     if (list.length < size) {
       finished.value = true
     }
+    else if (reset) {
+      current.value = 2
+    }
     else {
-      current.value++
+      current.value = page + 1
     }
   }
-  catch {
-    showNotify({ type: 'danger', message: '加载工单失败' })
+  catch (e: any) {
+    if (seq !== listReqSeq)
+      return
+    if (reset) {
+      // 有旧数据（下拉刷新）时保留旧内容并标记更新失败；无旧数据时显示错误态
+      loadError.value = e?.message || '工单加载失败，请重试'
+      if (options.clear) {
+        orders.value = []
+        totalOrders.value = 0
+        totalPaintCount.value = 0
+      }
+    }
+    else {
+      // 分页失败：保留已加载列表，不把 finished 设为 true，允许点击重试
+      loadingMoreError.value = true
+    }
   }
   finally {
-    loading.value = false
+    if (seq === listReqSeq)
+      loading.value = false
   }
+}
+
+function retryLoadMore() {
+  loadingMoreError.value = false
+  loadOrders(false)
 }
 
 // ===== 列表脏标记：详情页/建单页删除或改状态后设置，列表返回时据此静默刷新 =====
@@ -226,18 +337,28 @@ function consumeListDirty(): boolean {
 async function refreshLoadedOrdersSilently() {
   if (loading.value)
     return
-  const pages = Math.max(current.value, 1)
+  const seq = ++listReqSeq
+  const pages = Math.max(1, Math.ceil(orders.value.length / size))
   const prevScroll = window.scrollY || document.documentElement.scrollTop || 0
   loading.value = true
   try {
     const collected: PaintWorkOrder[] = []
-    let total = totalPaintCount.value
+    let totalPaint = totalPaintCount.value
+    let totalCount = totalOrders.value
     let sawShortPage = false
     for (let page = 1; page <= pages; page++) {
-      const res = await getWorkOrderPage(buildOrderParams(page))
+      const res = await getWorkOrderPage(buildOrderParams(page, page === 1))
+      if (seq !== listReqSeq)
+        return
       const data = res as any as PageResult<PaintWorkOrder>
       const list = data.records || []
-      total = data.totalPaintCount || 0
+      if (data.statusCounts)
+        applyStatusCounts(data.statusCounts)
+      else
+        void loadStatusCounts()
+      totalPaint = data.totalPaintCount || 0
+      if (data.total !== undefined)
+        totalCount = Number(data.total)
       collected.push(...list)
       if (list.length < size) {
         sawShortPage = true
@@ -245,10 +366,11 @@ async function refreshLoadedOrdersSilently() {
       }
     }
     orders.value = collected
-    totalPaintCount.value = total
+    totalPaintCount.value = totalPaint
+    totalOrders.value = totalCount
     finished.value = sawShortPage
-    if (!sawShortPage)
-      current.value = pages
+    current.value = pages + 1
+    loadError.value = ''
     saveListState()
     nextTick(() => window.scrollTo(0, prevScroll))
   }
@@ -256,7 +378,8 @@ async function refreshLoadedOrdersSilently() {
     // 静默刷新失败时保留现有列表（状态计数仍会照常刷新）
   }
   finally {
-    loading.value = false
+    if (seq === listReqSeq)
+      loading.value = false
   }
 }
 
@@ -302,7 +425,7 @@ function onExport() {
     return
   if (!searchForm.shopId) {
     showNotify({ type: 'warning', message: '导出前请先在「筛选」中选择门店' })
-    showFilterPopup.value = true
+    openFilter()
     return
   }
   showExportSheet.value = true
@@ -338,39 +461,181 @@ async function doExport(mode: 'detail' | 'summary') {
   }
 }
 
+// 当前已生效筛选条件签名：避免点击月份已即时刷新后，再点「应用筛选」重复请求
+let lastLoadedFilterKey = ''
+
+function currentFilterKey() {
+  return JSON.stringify([
+    searchForm.plateNumber.trim(),
+    searchForm.shopId,
+    searchForm.settlementMonth,
+    searchForm.status,
+    searchForm.isRework ?? null,
+    searchForm.categoryId,
+    searchForm.isNewPart ?? null,
+  ])
+}
+
+/** 按当前筛选条件重新加载列表（分页结果同时带回状态计数，无需再单独请求） */
+function reloadList() {
+  lastLoadedFilterKey = currentFilterKey()
+  loadOrders(true, { clear: true })
+}
+
 async function onRefresh() {
   refreshing.value = true
+  lastLoadedFilterKey = currentFilterKey()
+  // 下拉刷新保留旧内容，失败时标记「更新失败」；分页结果同时带回状态计数
   await loadOrders(true)
-  await loadStatusCounts()
   refreshing.value = false
 }
 
-function onStatusChange(index: number) {
+function setStatus(index: number) {
+  const nextStatus = (statusOptions[index].value || '') as PaintOrderStatus | ''
+  if (index === activeStatus.value && (searchForm.status || '') === nextStatus)
+    return
   activeStatus.value = index
-  searchForm.status = statusOptions[index].value as any
-  loadOrders(true)
+  searchForm.status = nextStatus
+  reloadList()
 }
 
 function onSearch() {
-  loadOrders(true)
-  loadStatusCounts()
+  reloadList()
 }
 
 function resetFilter() {
   searchForm.shopId = shops.value.length === 1 ? shops.value[0].id : ''
-  searchForm.settlementMonth = ''
+  searchForm.settlementMonth = getDefaultMonth()
   searchForm.isRework = undefined
   searchForm.categoryId = ''
   searchForm.isNewPart = undefined
   showFilterPopup.value = false
-  loadOrders(true)
-  loadStatusCounts()
+  reloadList()
 }
 
 function confirmFilter() {
   showFilterPopup.value = false
-  loadOrders(true)
-  loadStatusCounts()
+  // 月份已点击即时刷新（签名一致）时不重复请求；上次加载失败则重试
+  if (lastLoadedFilterKey !== currentFilterKey() || loadError.value)
+    reloadList()
+}
+
+/** 月份点击即生效并刷新列表（筛选面板内仍需点「应用筛选」提交其他条件） */
+function onMonthSelect(month: string) {
+  if (searchForm.settlementMonth === month)
+    return
+  searchForm.settlementMonth = month
+  reloadList()
+}
+
+// ===== 筛选胶囊：已生效条件可单独移除 =====
+const filterCount = computed(() => {
+  let n = 0
+  if (searchForm.settlementMonth)
+    n++
+  if (searchForm.shopId && shops.value.length > 1)
+    n++
+  if (searchForm.isRework !== undefined)
+    n++
+  if (searchForm.categoryId)
+    n++
+  if (searchForm.isNewPart !== undefined)
+    n++
+  return n
+})
+
+const activeFilterChips = computed(() => {
+  const chips: { key: string, label: string }[] = []
+  if (searchForm.plateNumber.trim())
+    chips.push({ key: 'keyword', label: `搜索：${searchForm.plateNumber.trim()}` })
+  if (searchForm.settlementMonth)
+    chips.push({ key: 'month', label: searchForm.settlementMonth })
+  if (searchForm.shopId && shops.value.length > 1)
+    chips.push({ key: 'shop', label: getShopName(searchForm.shopId) })
+  if (searchForm.isRework !== undefined)
+    chips.push({ key: 'rework', label: searchForm.isRework ? '返工' : '非返工' })
+  if (searchForm.categoryId) {
+    const c = categories.value.find(x => x.id === searchForm.categoryId)
+    chips.push({ key: 'category', label: c?.name || '部位' })
+  }
+  if (searchForm.isNewPart !== undefined)
+    chips.push({ key: 'newPart', label: '仅新件' })
+  return chips
+})
+
+const hasActiveCondition = computed(() =>
+  filterCount.value > 0 || !!searchForm.plateNumber.trim() || !!searchForm.status)
+
+function removeFilterChip(key: string) {
+  switch (key) {
+    case 'keyword':
+      searchForm.plateNumber = ''
+      break
+    case 'month':
+      searchForm.settlementMonth = ''
+      break
+    case 'shop':
+      searchForm.shopId = shops.value.length === 1 ? shops.value[0].id : ''
+      break
+    case 'rework':
+      searchForm.isRework = undefined
+      break
+    case 'category':
+      searchForm.categoryId = ''
+      break
+    case 'newPart':
+      searchForm.isNewPart = undefined
+      break
+  }
+  reloadList()
+}
+
+function clearAllFilters() {
+  searchForm.plateNumber = ''
+  // 空态「清除筛选」清掉默认月份，回到全部月份，避免清完仍停留在无数据的月份
+  searchForm.settlementMonth = ''
+  searchForm.isRework = undefined
+  searchForm.categoryId = ''
+  searchForm.isNewPart = undefined
+  searchForm.shopId = shops.value.length === 1 ? shops.value[0].id : ''
+  searchForm.status = ''
+  activeStatus.value = 0
+  reloadList()
+}
+
+// ===== 右上「⋯」：车辆管理 / 图片池 / 导出 / 批量选择（按权限显隐，修复 F10） =====
+const showMoreSheet = ref(false)
+const moreActions = computed(() => {
+  const list: { name: string, icon: string }[] = []
+  if (allowVehicle.value)
+    list.push({ name: '车辆管理', icon: 'logistics' })
+  // 图片池入口按图片池任一操作权限显隐，避免只读角色或无图片池权限者进入空操作页
+  if (allowImagePool.value)
+    list.push({ name: '图片池', icon: 'photo-o' })
+  if (allowExport.value)
+    list.push({ name: exporting.value ? '导出中…' : '导出工单', icon: 'description' })
+  if (allowBatchOcr.value)
+    list.push({ name: selectionMode.value ? '退出批量选择' : '批量选择', icon: 'checked' })
+  return list
+})
+
+function onMoreSelect(action: { name: string }) {
+  showMoreSheet.value = false
+  switch (action.name) {
+    case '车辆管理':
+      router.push({ name: 'Vehicle' })
+      break
+    case '图片池':
+      router.push({ name: 'PendingImage' })
+      break
+    case '导出工单':
+      onExport()
+      break
+    case '批量选择':
+    case '退出批量选择':
+      toggleSelectionMode()
+      break
+  }
 }
 
 function goToDetail(id: string) {
@@ -379,8 +644,39 @@ function goToDetail(id: string) {
   router.push({ name: 'WorkOrderDetail', query: { id } })
 }
 
-function goToCreate() {
-  router.push({ name: 'WorkOrderCreate' })
+function onPlateClick(order: PaintWorkOrder) {
+  if (selectionMode.value) {
+    toggleOrderChecked(order.id)
+    return
+  }
+  goVehicleHistory(order)
+}
+
+/** 票据卡第二行：车型 · 日期（多门店时追加门店；结算月仅跨月/筛选需要时展示） */
+function orderMeta(order: PaintWorkOrder) {
+  const parts: string[] = []
+  if (order.carModel)
+    parts.push(order.carModel)
+  if (order.orderDate)
+    parts.push(formatDate(order.orderDate).slice(5))
+  if (shops.value.length > 1)
+    parts.push(getShopName(order.shopId))
+  return parts.join(' · ')
+}
+
+/** 票据卡第三行中性标签（跨月另结在插槽中单独渲染，合计最多 2 个） */
+function ticketTags(order: PaintWorkOrder) {
+  const tags: Array<{ text: string }> = []
+  if (order._isSealed)
+    tags.push({ text: '已封单' })
+  if (order.isAdjustment)
+    tags.push({ text: '调整单' })
+  if (order.isRework)
+    tags.push({ text: '返工' })
+  const imgCount = order._count?.images ?? order.images?.length ?? 0
+  if (imgCount > 0)
+    tags.push({ text: `照片 ${imgCount}` })
+  return tags.slice(0, order._hasOtherMonthSettlement ? 1 : 2)
 }
 
 function goVehicleHistory(order: any) {
@@ -403,8 +699,6 @@ function formatDate(dateStr?: string) {
 // ===== 列表状态缓存 =====
 const LIST_STATE_KEY = 'work-order-list-state'
 const STATE_MAX_AGE = 30 * 60 * 1000
-// 标记是否已初始化（区分 onMounted 首次加载和 onActivated 重新激活）
-let hasInitialized = false
 
 function saveListState() {
   sessionStorage.setItem(
@@ -416,6 +710,7 @@ function saveListState() {
       orders: orders.value,
       finished: finished.value,
       totalPaintCount: totalPaintCount.value,
+      totalOrders: totalOrders.value,
       scrollTop: window.scrollY || document.documentElement.scrollTop || document.body.scrollTop || 0,
       timestamp: Date.now(),
     }),
@@ -433,6 +728,7 @@ function restoreListState(): boolean {
       return false
     }
     Object.assign(searchForm, state.searchForm || {})
+    lastLoadedFilterKey = currentFilterKey()
     if (state.activeStatus !== undefined)
       activeStatus.value = state.activeStatus
     if (state.current !== undefined)
@@ -443,6 +739,8 @@ function restoreListState(): boolean {
       finished.value = state.finished
     if (state.totalPaintCount !== undefined)
       totalPaintCount.value = state.totalPaintCount
+    if (state.totalOrders !== undefined)
+      totalOrders.value = state.totalOrders
     nextTick(() => {
       window.scrollTo(0, state.scrollTop || 0)
     })
@@ -484,18 +782,19 @@ function initOnMounted() {
     if (restored) {
       // 详情页有删除/改状态等操作时行数据可能过期：
       // 保留用户筛选条件与浏览位置，仅静默重载已加载页
-      // （等 restoreListState 的滚动恢复 nextTick 执行后再刷新，刷新前抓到的才是正确位置）
+      // （静默重载会一并刷新状态计数；等 restoreListState 的滚动恢复 nextTick 执行后）
       if (consumeListDirty()) {
         void nextTick(() => refreshLoadedOrdersSilently())
       }
-      loadStatusCounts()
+      else {
+        loadStatusCounts()
+      }
       return
     }
   }
   clearListState()
   applyStatusFromSession()
-  loadOrders(true)
-  loadStatusCounts()
+  reloadList()
 }
 
 /**
@@ -509,13 +808,13 @@ function initOnMounted() {
 function reactivateOnActivated(fromDetailExit: boolean) {
   if (fromDetailExit) {
     sessionStorage.removeItem('work-order-detail-from-list')
-    // 详情页删除/改状态后，静默重载已加载页修复过期的列表行
+    // 详情页删除/改状态后，静默重载已加载页修复过期的列表行（同时刷新状态计数）
     const dirty = consumeListDirty()
-    loadStatusCounts()
     if (dirty) {
       void refreshLoadedOrdersSilently()
     }
     else {
+      loadStatusCounts()
       // 恢复滚动位置（keepAlive 内存缓存保留了列表，但滚动位置可能丢失）
       const raw = sessionStorage.getItem(LIST_STATE_KEY)
       if (raw) {
@@ -539,7 +838,6 @@ const checkedOrderIds = ref<string[]>([])
 const showBatchOcr = ref(false)
 const batchOcrLoading = ref(false)
 const batchOcrMode = ref<'selected' | 'all'>('selected')
-const batchOcrFillMode = ref<'basic' | 'items' | 'all'>('all')
 const batchOcrCancelled = ref(false)
 const batchOcrProgress = ref({ current: 0, total: 0, success: 0, failed: 0, skipped: 0 })
 const batchOcrResult = ref<{ success: number, failed: number, skipped: number, details: string[] } | null>(null)
@@ -555,6 +853,14 @@ function toggleSelectionMode() {
   selectionMode.value = !selectionMode.value
   if (!selectionMode.value)
     checkedOrderIds.value = []
+}
+
+/** 从首页携带状态筛选进入时：清空旧筛选行并重新加载 */
+function reloadForStatusQuery() {
+  activeStatus.value = statusOptions.findIndex(o => o.value === (searchForm.status || ''))
+  if (activeStatus.value < 0)
+    activeStatus.value = 0
+  reloadList()
 }
 
 function toggleOrderChecked(id: string) {
@@ -578,6 +884,8 @@ function toggleSelectAll() {
 }
 
 function openBatchOcr() {
+  if (!allowBatchOcr.value)
+    return
   // 先检查是否有可处理的工单
   const pendingSelected = orders.value.filter(o => checkedOrderIds.value.includes(o.id) && canBatchOcr(o))
   const pendingAll = orders.value.filter(o => canBatchOcr(o))
@@ -635,7 +943,7 @@ async function handleBatchOcrFill() {
       const imageUrl = order.images![0].url
       const file = await fetchImageAsFile(imageUrl)
       const compressed = await compressImage(file)
-      const ocrResult = await ocrRecognizeImage(compressed, order.shopId, batchOcrFillMode.value)
+      const ocrResult = await ocrRecognizeImage(compressed, order.shopId)
 
       const updateData: any = { id: order.id }
       const filledFields: string[] = []
@@ -738,6 +1046,10 @@ const unsettleableIds = computed(() => {
 })
 
 async function handleBatchSettle() {
+  if (!allowBatchSettle.value) {
+    showNotify({ type: 'warning', message: '无批量结算权限' })
+    return
+  }
   const ids = settleableIds.value
   if (ids.length === 0) {
     showNotify({ type: 'warning', message: '选中的工单中没有可结算的（需为已审核且未封单）' })
@@ -764,6 +1076,10 @@ async function handleBatchSettle() {
 }
 
 async function handleBatchUnsettle() {
+  if (!allowBatchUnsettle.value) {
+    showNotify({ type: 'warning', message: '无批量取消结算权限' })
+    return
+  }
   const ids = unsettleableIds.value
   if (ids.length === 0) {
     showNotify({ type: 'warning', message: '选中的工单中没有可取消结算的（需为已结算且未封单）' })
@@ -803,6 +1119,10 @@ const mergeCandidates = ref<PaintWorkOrder[]>([])
 const mergeSelectedIds = ref<string[]>([])
 
 async function openMergePopup(order: PaintWorkOrder) {
+  if (!allowMerge.value) {
+    showNotify({ type: 'warning', message: '无合并工单权限' })
+    return
+  }
   if (!order.orderNo) {
     showNotify({ type: 'warning', message: '该工单缺少工单号，无法查找重复工单' })
     return
@@ -842,8 +1162,7 @@ async function handleMerge() {
     showNotify({ type: 'success', message: '工单合并成功' })
     showMergePopup.value = false
     mergeSelectedIds.value = []
-    await loadOrders(true)
-    await loadStatusCounts()
+    reloadList()
   }
   catch (e: any) {
     showNotify({ type: 'danger', message: e?.message || '合并失败' })
@@ -882,9 +1201,11 @@ onMounted(() => {
     if (list.length === 1 && !searchForm.shopId)
       searchForm.shopId = list[0].id
   })
-  loadCategories()
   loadScope()
   initOnMounted()
+  // 恢复的筛选条件含部位时需提前加载部位名称用于回显筛选胶囊
+  if (searchForm.categoryId)
+    loadCategories()
   nextTick(() => setupScrollObserver())
   hasInitialized = true
 })
@@ -909,8 +1230,7 @@ onActivated(() => {
   const fromDetail = sessionStorage.getItem('work-order-detail-from-list') === '1'
   if (!fromDetail && applyStatusFromSession()) {
     // 从首页携带状态筛选进入，重新加载列表
-    loadOrders(true)
-    loadStatusCounts()
+    reloadForStatusQuery()
   }
   else {
     reactivateOnActivated(fromDetail)
@@ -920,378 +1240,452 @@ onActivated(() => {
 
 <template>
   <div class="order-page">
-    <!-- 顶部搜索与快捷操作 -->
-    <div class="top-bar">
-      <div class="search-row">
-        <van-search
-          v-model="searchForm.plateNumber"
-          placeholder="搜索车牌号 / 工单号"
-          shape="round"
-          clearable
-          @search="onSearch"
-          @clear="onSearch"
-        />
-      </div>
-      <div class="action-row">
-        <div class="filter-trigger" @click="showFilterPopup = true">
-          <van-icon name="filter-o" size="20" color="var(--color-primary)" />
-          <span class="filter-text">筛选</span>
-        </div>
-        <div v-if="allowVehicle" class="filter-trigger" @click="router.push({ name: 'Vehicle' })">
-          <van-icon name="logistics" size="20" color="var(--color-primary)" />
-          <span class="filter-text">车辆</span>
-        </div>
-        <div class="filter-trigger" @click="router.push({ name: 'PendingImage' })">
-          <van-icon name="photo-o" size="20" color="var(--color-primary)" />
-          <span class="filter-text">图片池</span>
-        </div>
-        <div v-if="allowExport" class="filter-trigger" @click="onExport">
-          <van-icon name="description" size="20" color="var(--color-primary)" />
-          <span class="filter-text" :style="{ color: exporting ? 'var(--color-text-muted)' : 'var(--color-primary)' }">
-            {{ exporting ? '导出中…' : '导出' }}
-          </span>
-        </div>
-        <div v-if="allowBatchOcr" class="filter-trigger" @click="toggleSelectionMode">
-          <van-icon name="checked" size="20" :color="selectionMode ? '#52c41a' : 'var(--color-primary)'" />
-          <span class="filter-text" :style="{ color: selectionMode ? '#52c41a' : 'var(--color-primary)' }">
-            {{ selectionMode ? '取消' : '选择' }}
-          </span>
-        </div>
-      </div>
+    <!-- 顶部标题 + 右上「⋯」 -->
+    <div class="page-head">
+      <h1 class="cc-h1">工单</h1>
+      <button
+        v-if="moreActions.length"
+        type="button"
+        class="cc-icon-btn"
+        aria-label="更多操作"
+        @click="showMoreSheet = true"
+      >
+        <van-icon name="ellipsis" size="22" />
+      </button>
+    </div>
+
+    <!-- 搜索框：绑定 searchForm.plateNumber（后端已支持车牌号 OR 工单号） -->
+    <div class="search-box">
+      <van-icon name="search" size="16" class="search-ico" />
+      <input
+        v-model="searchForm.plateNumber"
+        class="search-input"
+        type="search"
+        placeholder="搜索车牌号 / 工单号"
+        enterkeyhint="search"
+        @keydown.enter="onSearch"
+      >
+      <button
+        v-if="searchForm.plateNumber"
+        type="button"
+        class="search-clear"
+        aria-label="清空搜索"
+        @click="searchForm.plateNumber = ''; onSearch()"
+      >
+        <van-icon name="clear" size="16" />
+      </button>
+    </div>
+
+    <!-- 筛选胶囊行：筛选入口 + 已生效条件（可单个 × 掉） -->
+    <div class="cc-chips filter-chips">
+      <button
+        type="button"
+        class="cc-chip"
+        :class="{ on: filterCount > 0 }"
+        @click="openFilter"
+      >
+        <van-icon name="filter-o" size="14" />
+        筛选<span v-if="filterCount > 0" class="chip-n">{{ filterCount }}</span>
+      </button>
+      <button
+        v-for="chip in activeFilterChips"
+        :key="chip.key"
+        type="button"
+        class="cc-chip on"
+        :aria-label="`移除筛选 ${chip.label}`"
+        @click="removeFilterChip(chip.key)"
+      >
+        {{ chip.label }}<span class="x">×</span>
+      </button>
     </div>
 
     <!-- 数据可见范围提示（在岗期口径） -->
-    <van-notice-bar
-      v-if="scopeHintText && !scopeHintDismissed"
-      mode="closeable"
-      :scrollable="true"
-      left-icon="info-o"
-      :text="scopeHintText"
-      color="#ed6a0c"
-      background="#fffbe8"
-      @close="dismissScopeHint"
-    />
-
-    <!-- 状态标签 -->
-    <div class="status-tabs-wrapper">
-      <van-tabs
-        v-model:active="activeStatus"
-        swipeable
-        sticky
-        offset-top="0"
-        @change="onStatusChange"
-      >
-        <van-tab v-for="item in statusOptions" :key="item.value">
-          <template #title>
-            <span class="tab-label">{{ item.label }}</span>
-            <span class="tab-count">{{ statusCounts[item.key as keyof typeof statusCounts] || 0 }}</span>
-          </template>
-        </van-tab>
-      </van-tabs>
+    <div v-if="scopeHintText && !scopeHintDismissed" class="scope-hint">
+      <van-icon name="info-o" size="14" />
+      <span>{{ scopeHintText }}</span>
+      <button type="button" class="scope-close" aria-label="关闭提示" @click="dismissScopeHint">
+        <van-icon name="cross" size="12" />
+      </button>
     </div>
 
-    <!-- 汇总 -->
-    <div v-if="orders.length > 0" class="summary-bar">
-      <span class="summary-text">共 {{ statusCounts[statusOptions[activeStatus].key as keyof typeof statusCounts] || 0 }} 单</span>
-      <span class="summary-text">搜索总幅数 {{ formatPaintCount(totalPaintCount) }} 幅</span>
-    </div>
-
-    <!-- 列表 -->
-    <van-pull-refresh v-model="refreshing" @refresh="onRefresh">
-      <div class="order-list">
-        <AppEmpty v-if="orders.length === 0 && !loading" description="暂无工单数据" />
-
-        <div
-          v-for="order in orders"
-          :key="order.id"
-          class="order-card"
-          :class="{ checked: selectionMode && checkedOrderIds.includes(order.id), selecting: selectionMode }"
-          @click="onCardClick(order)"
+    <!-- 状态页签（可横滑，带计数；不新增作废 Tab） -->
+    <div class="tabs-wrap">
+      <div class="cc-tabs">
+        <button
+          v-for="(item, index) in statusOptions"
+          :key="item.value"
+          type="button"
+          class="cc-tab"
+          :class="{ on: activeStatus === index }"
+          @click="setStatus(index)"
         >
-          <div class="status-stripe" :class="`stripe-${orderStatusTagType(order.status)}`" />
-          <van-checkbox
-            v-if="selectionMode"
-            :model-value="checkedOrderIds.includes(order.id)"
-            shape="square"
-            class="card-checkbox"
-            @click.stop="toggleOrderChecked(order.id)"
-          />
-          <div class="card-body">
-            <div class="card-top">
-              <div class="plate-wrap" @click.stop="goVehicleHistory(order)">
-                <van-icon name="logistics" size="16" color="var(--color-primary)" />
-                <span class="plate-number">{{ order.plateNumber || '未识别车牌' }}</span>
-              </div>
-              <div class="card-tags">
-                <van-tag v-if="order._isDuplicate" type="danger" size="medium" class="dup-tag">
-                  重复 {{ order._duplicateCount }} 条
-                </van-tag>
-                <van-tag v-if="order._isDuplicate" type="warning" size="medium" @click.stop="openMergePopup(order)">
-                  合并
-                </van-tag>
-                <van-tag v-if="order._isSealed" type="primary" size="medium">
-                  已封单
-                </van-tag>
-                <van-tag
-                  v-if="order._hasOtherMonthSettlement"
-                  type="success"
-                  size="medium"
-                  class="cross-month-tag"
-                  @click.stop="openCrossMonth(order)"
-                >
-                  跨月结算·另结{{ order._otherMonthPaintCount ?? 0 }}幅
-                </van-tag>
-                <van-tag v-if="order._count?.images || order.images?.length" type="primary" size="medium">
-                  <van-icon name="photo-o" size="12" />
-                  <span>{{ order._count?.images ?? order.images?.length }}</span>
-                </van-tag>
-                <OrderStatusTag :status="order.status" size="medium" />
-                <van-tag v-if="order.isAdjustment" type="warning" size="medium">
-                  调整
-                </van-tag>
-                <van-tag v-if="order.isRework" type="danger" size="medium">
-                  返工
-                </van-tag>
-              </div>
-            </div>
+          {{ item.label }}<span class="n">{{ statusCounts[item.key as keyof typeof statusCounts] || 0 }}</span>
+        </button>
+      </div>
+    </div>
 
-            <div class="card-info">
-              <div class="info-item">
-                <span class="info-label">工单号</span>
-                <span class="info-value">{{ order.orderNo || '-' }}</span>
-              </div>
-              <div class="info-item">
-                <span class="info-label">车型 / 品牌</span>
-                <span class="info-value">{{ order.carModel || '-' }} {{ order.brand ? `· ${order.brand}` : '' }}</span>
-              </div>
-              <div class="info-item">
-                <span class="info-label">门店</span>
-                <span class="info-value">{{ getShopName(order.shopId) }}</span>
-              </div>
-              <div class="info-item">
-                <span class="info-label">日期</span>
-                <span class="info-value">{{ formatDate(order.orderDate) }}</span>
-              </div>
-              <div class="info-item">
-                <span class="info-label">结算月份</span>
-                <span class="info-value">{{ order.settlementMonth || '未结算' }}</span>
-              </div>
-            </div>
+    <!-- 汇总行：共 N 单 · 合计 X 幅 来自接口聚合（不随搜索词变化） -->
+    <div v-if="orders.length > 0 || loading" class="summary-row">
+      <span class="sum-main">共 {{ totalOrders }} 单 · 合计 {{ formatPaintCount(totalPaintCount) }} 幅</span>
+      <span class="sum-sort">重复单置顶 · 工单号升序</span>
+    </div>
 
-            <div class="card-bottom">
-              <div class="customer">
-                <van-icon name="user-o" size="12" color="var(--text-tertiary)" />
-                <span>{{ order.customerName || '-' }}</span>
-              </div>
-              <div class="paint-count">
-                <span class="count-value">{{ formatPaintCount(order.totalPaintCount) }}</span>
-                <span class="count-unit">幅</span>
-              </div>
-            </div>
+    <van-pull-refresh v-model="refreshing" @refresh="onRefresh">
+      <div class="list-wrap">
+        <!-- 旧数据刷新失败：保留旧内容 + 更新失败提示 -->
+        <button
+          v-if="loadError && orders.length > 0"
+          type="button"
+          class="retry-strip"
+          @click="loadOrders(true)"
+        >
+          <van-icon name="warning-o" size="14" />
+          <span>更新失败，当前显示上次结果 · 点击重试</span>
+        </button>
+
+        <!-- 首屏加载骨架 -->
+        <div v-if="loading && orders.length === 0" class="skeleton-list">
+          <div v-for="i in 3" :key="i" class="skeleton-card">
+            <van-skeleton title :row="2" />
           </div>
         </div>
 
-        <AppLoading v-if="loading" />
+        <!-- 加载失败且无可用数据 -->
+        <div v-else-if="loadError && orders.length === 0 && !loading" class="state-card">
+          <div class="state-ico">
+            <van-icon name="warning-o" size="22" />
+          </div>
+          <b>工单加载失败</b>
+          <span>{{ loadError }}</span>
+          <button type="button" class="cc-btn sm" @click="loadOrders(true, { clear: true })">
+            重新加载
+          </button>
+        </div>
 
-        <div v-if="finished && orders.length > 0" class="finished-text">
-          没有更多了
+        <!-- 空态：区分「无数据」与「筛选无结果」 -->
+        <div v-else-if="orders.length === 0 && !loading" class="empty-wrap">
+          <AppEmpty
+            :description="hasActiveCondition ? '当前条件下暂无工单' : '暂无工单数据'"
+            :hint="hasActiveCondition ? '可调整筛选条件或清除筛选' : '点击底栏中央「建单」拍照上传，或手动录入工单'"
+            icon="orders-o"
+          />
+          <button
+            v-if="hasActiveCondition"
+            type="button"
+            class="cc-btn sec sm empty-clear"
+            @click="clearAllFilters"
+          >
+            清除筛选
+          </button>
+        </div>
+
+        <!-- 票据卡列表 -->
+        <div v-else class="ticket-list">
+          <AppOrderTicket
+            v-for="order in orders"
+            :key="order.id"
+            :order="order"
+            :meta="orderMeta(order)"
+            :tags="ticketTags(order)"
+            :duplicate-count="order._isDuplicate ? (order._duplicateCount || 2) : 0"
+            :plate-clickable="!!order.plateNumber"
+            :can-merge="allowMerge"
+            :class="{ selecting: selectionMode }"
+            @click="onCardClick(order)"
+            @merge="(o: Record<string, any>) => openMergePopup(o as PaintWorkOrder)"
+            @plate="(o: Record<string, any>) => onPlateClick(o as PaintWorkOrder)"
+          >
+            <template #leading>
+              <span v-if="selectionMode" class="tk-check">
+                <van-checkbox
+                  :model-value="checkedOrderIds.includes(order.id)"
+                  shape="square"
+                  @click.stop="toggleOrderChecked(order.id)"
+                />
+              </span>
+            </template>
+            <template v-if="order._hasOtherMonthSettlement" #tags>
+              <button
+                type="button"
+                class="cc-tag cross-tag"
+                @click.stop="openCrossMonth(order)"
+              >
+                跨月另结 {{ formatPaintCount(order._otherMonthPaintCount ?? 0) }} 幅
+              </button>
+            </template>
+          </AppOrderTicket>
+        </div>
+
+        <!-- 尾部提示：已显示最近 N / 总数 · 上滑加载更多 -->
+        <div v-if="loading && orders.length > 0" class="tail-loading">
+          <van-loading size="18">
+            加载中…
+          </van-loading>
+        </div>
+        <button
+          v-else-if="loadingMoreError"
+          type="button"
+          class="tail-retry"
+          @click="retryLoadMore"
+        >
+          加载失败，点击重试
+        </button>
+        <div v-else-if="orders.length > 0" class="tail-text">
+          <template v-if="finished">
+            已显示全部 {{ orders.length }} 单
+          </template>
+          <template v-else>
+            已显示最近 {{ orders.length }} / {{ totalOrders }} 单 · 上滑加载更多
+          </template>
         </div>
 
         <div ref="sentinelRef" class="scroll-sentinel" />
       </div>
     </van-pull-refresh>
 
-    <!-- 悬浮建单按钮 -->
-    <div v-if="allowEdit && !selectionMode" class="fab-create" @click="goToCreate">
-      <van-icon name="plus" size="24" color="#fff" />
-    </div>
-
-    <!-- 选择模式底部栏 -->
+    <!-- 批量选择底部栏 -->
     <div v-if="selectionMode" class="selection-bar">
-      <div class="selection-row">
-        <div class="selection-left" @click="toggleSelectAll">
+      <div class="sb-row">
+        <div class="sb-all" @click="toggleSelectAll">
           <van-checkbox :model-value="allChecked" shape="square" />
-          <span class="select-all-text">全选</span>
+          <span>全选</span>
         </div>
-        <div class="selection-info">
-          已选 <span class="count">{{ checkedOrderIds.length }}</span> 条
-        </div>
-        <van-button type="primary" size="small" round @click="openBatchOcr">
-          OCR ({{ ocrPendingSelectedCount }})
-        </van-button>
+        <span class="sb-info">已选 <b>{{ checkedOrderIds.length }}</b> 条</span>
+        <button type="button" class="cc-btn sec xs" @click="toggleSelectionMode">
+          取消
+        </button>
       </div>
-      <div v-if="allowSettle" class="selection-row selection-actions">
-        <van-button type="success" size="small" round block :disabled="settleableIds.length === 0" :loading="batchSettleLoading" @click="handleBatchSettle">
-          批量结算 ({{ settleableIds.length }})
-        </van-button>
-        <van-button type="warning" size="small" round block :disabled="unsettleableIds.length === 0" :loading="batchUnsettleLoading" @click="handleBatchUnsettle">
-          批量取消结算 ({{ unsettleableIds.length }})
-        </van-button>
+      <div class="sb-actions">
+        <button
+          v-if="allowBatchOcr"
+          type="button"
+          class="cc-btn ghost xs"
+          :disabled="ocrPendingSelectedCount === 0"
+          @click="openBatchOcr"
+        >
+          OCR ({{ ocrPendingSelectedCount }})
+        </button>
+        <button
+          v-if="allowBatchSettle"
+          type="button"
+          class="cc-btn xs"
+          :disabled="settleableIds.length === 0 || batchSettleLoading"
+          @click="handleBatchSettle"
+        >
+          {{ batchSettleLoading ? '结算中…' : `批量结算 (${settleableIds.length})` }}
+        </button>
+        <button
+          v-if="allowBatchUnsettle"
+          type="button"
+          class="cc-btn sec xs"
+          :disabled="unsettleableIds.length === 0 || batchUnsettleLoading"
+          @click="handleBatchUnsettle"
+        >
+          {{ batchUnsettleLoading ? '处理中…' : `取消结算 (${unsettleableIds.length})` }}
+        </button>
       </div>
     </div>
 
-    <!-- 筛选弹窗 -->
-    <van-popup v-model:show="showFilterPopup" position="right" :style="{ width: '80%', height: '100%' }">
-      <div class="filter-popup">
-        <div class="filter-popup-header">
-          <span class="filter-popup-title">筛选条件</span>
-          <van-icon name="cross" size="20" color="var(--text-tertiary)" @click="showFilterPopup = false" />
-        </div>
-        <div class="filter-popup-body">
-          <div class="filter-group">
-            <div class="filter-group-title">
-              结算月份
-            </div>
-            <div class="filter-options">
-              <div
-                v-for="m in monthColumns"
-                :key="m.value"
-                class="filter-option"
-                :class="{ active: searchForm.settlementMonth === m.value }"
-                @click="searchForm.settlementMonth = m.value"
-              >
-                {{ m.text }}
-              </div>
-            </div>
-          </div>
-          <div class="filter-group">
-            <div class="filter-group-title">
-              所属门店
-            </div>
-            <div class="filter-options">
-              <div
-                v-for="s in shopColumns"
-                :key="s.value"
-                class="filter-option"
-                :class="{ active: searchForm.shopId === s.value }"
-                @click="searchForm.shopId = s.value"
-              >
-                {{ s.text }}
-              </div>
-            </div>
-          </div>
-          <div class="filter-group">
-            <div class="filter-group-title">
-              返工标记
-            </div>
-            <div class="filter-options">
-              <div
-                class="filter-option"
-                :class="{ active: searchForm.isRework === undefined }"
-                @click="searchForm.isRework = undefined"
-              >
-                全部
-              </div>
-              <div
-                class="filter-option"
-                :class="{ active: searchForm.isRework === true }"
-                @click="searchForm.isRework = true"
-              >
-                是
-              </div>
-              <div
-                class="filter-option"
-                :class="{ active: searchForm.isRework === false }"
-                @click="searchForm.isRework = false"
-              >
-                否
-              </div>
-            </div>
-          </div>
-          <div class="filter-group">
-            <div class="filter-group-title">
-              部位
-            </div>
-            <div class="filter-options">
-              <div
-                class="filter-option"
-                :class="{ active: searchForm.categoryId === '' }"
-                @click="searchForm.categoryId = ''"
-              >
-                全部部位
-              </div>
-              <div
-                v-for="c in categories"
-                :key="c.id"
-                class="filter-option"
-                :class="{ active: searchForm.categoryId === c.id }"
-                @click="searchForm.categoryId = c.id"
-              >
-                {{ c.name }}
-              </div>
-            </div>
-          </div>
-          <div class="filter-group">
-            <div class="filter-group-title">
-              新件
-            </div>
-            <div class="filter-options">
-              <div
-                class="filter-option"
-                :class="{ active: searchForm.isNewPart === undefined }"
-                @click="searchForm.isNewPart = undefined"
-              >
-                全部
-              </div>
-              <div
-                class="filter-option"
-                :class="{ active: searchForm.isNewPart === true }"
-                @click="searchForm.isNewPart = true"
-              >
-                仅新件
-              </div>
-            </div>
-          </div>
-        </div>
-        <div class="filter-popup-footer">
-          <van-button round block @click="resetFilter">
-            重置
-          </van-button>
-          <van-button type="primary" round block @click="confirmFilter">
-            确定
-          </van-button>
-        </div>
-      </div>
-    </van-popup>
-
-    <!-- 跨月结算明细弹层 -->
-    <van-popup v-model:show="crossMonth.show" position="center" round class="cross-month-popup">
-      <div class="cross-month-title">跨月结算明细</div>
-      <div class="cross-month-sub">{{ crossMonth.orderNo }}</div>
-      <div v-if="crossMonth.loading" class="cross-month-loading">
-        <van-loading size="20">加载中…</van-loading>
-      </div>
-      <template v-else>
-        <div
-          v-for="item in crossMonth.list"
-          :key="item.id"
-          class="cross-month-item"
-          @click="goToDetail(item.id)"
+    <!-- 右上「⋯」更多操作面板 -->
+    <AppSheet v-model:show="showMoreSheet" title="更多操作">
+      <div class="cc-list-card sheet-list">
+        <button
+          v-for="a in moreActions"
+          :key="a.name"
+          type="button"
+          class="cc-list-row"
+          @click="onMoreSelect(a)"
         >
-          <div class="cm-month">
-            {{ item.settlementMonth || '未结算' }}
-            <span
-              v-if="(item.settlementMonth || '') === crossMonth.currentMonth"
-              class="cm-current-tag"
-            >当前</span>
+          <span class="cc-list-ico"><van-icon :name="a.icon" size="18" /></span>
+          <span>{{ a.name }}</span>
+          <van-icon name="arrow" class="arrow" size="14" />
+        </button>
+      </div>
+    </AppSheet>
+
+    <!-- 筛选面板 -->
+    <AppSheet v-model:show="showFilterPopup" title="筛选工单">
+      <div class="filter-body">
+        <div class="filter-group">
+          <div class="fg-title">
+            结算月份
           </div>
-          <div class="cm-count">{{ Number(item.totalPaintCount || 0) }} 幅</div>
-          <div class="cm-status">
-            <OrderStatusTag :status="item.status" size="medium" />
+          <div class="fg-opts">
+            <button
+              v-for="m in monthColumns"
+              :key="m.value"
+              type="button"
+              class="fg-opt"
+              :class="{ on: searchForm.settlementMonth === m.value }"
+              @click="onMonthSelect(m.value)"
+            >
+              {{ m.text }}
+            </button>
           </div>
         </div>
-        <div v-if="!crossMonth.list.length" class="cross-month-empty">暂无结算记录</div>
+        <div class="filter-group">
+          <div class="fg-title">
+            所属门店
+          </div>
+          <div class="fg-opts">
+            <button
+              v-for="s in shopColumns"
+              :key="s.value"
+              type="button"
+              class="fg-opt"
+              :class="{ on: searchForm.shopId === s.value }"
+              @click="searchForm.shopId = s.value"
+            >
+              {{ s.text }}
+            </button>
+          </div>
+        </div>
+        <div class="filter-group">
+          <div class="fg-title">
+            返工标记
+          </div>
+          <div class="fg-opts">
+            <button
+              type="button"
+              class="fg-opt"
+              :class="{ on: searchForm.isRework === undefined }"
+              @click="searchForm.isRework = undefined"
+            >
+              全部
+            </button>
+            <button
+              type="button"
+              class="fg-opt"
+              :class="{ on: searchForm.isRework === true }"
+              @click="searchForm.isRework = true"
+            >
+              是
+            </button>
+            <button
+              type="button"
+              class="fg-opt"
+              :class="{ on: searchForm.isRework === false }"
+              @click="searchForm.isRework = false"
+            >
+              否
+            </button>
+          </div>
+        </div>
+        <div class="filter-group">
+          <div class="fg-title">
+            部位
+          </div>
+          <div class="fg-opts">
+            <button
+              type="button"
+              class="fg-opt"
+              :class="{ on: searchForm.categoryId === '' }"
+              @click="searchForm.categoryId = ''"
+            >
+              全部部位
+            </button>
+            <button
+              v-for="c in categories"
+              :key="c.id"
+              type="button"
+              class="fg-opt"
+              :class="{ on: searchForm.categoryId === c.id }"
+              @click="searchForm.categoryId = c.id"
+            >
+              {{ c.name }}
+            </button>
+          </div>
+        </div>
+        <div class="filter-group">
+          <div class="fg-title">
+            新件
+          </div>
+          <div class="fg-opts">
+            <button
+              type="button"
+              class="fg-opt"
+              :class="{ on: searchForm.isNewPart === undefined }"
+              @click="searchForm.isNewPart = undefined"
+            >
+              全部
+            </button>
+            <button
+              type="button"
+              class="fg-opt"
+              :class="{ on: searchForm.isNewPart === true }"
+              @click="searchForm.isNewPart = true"
+            >
+              仅新件
+            </button>
+          </div>
+        </div>
+      </div>
+      <template #footer>
+        <button type="button" class="cc-btn sec" @click="resetFilter">
+          重置
+        </button>
+        <button type="button" class="cc-btn" @click="confirmFilter">
+          应用筛选
+        </button>
       </template>
-    </van-popup>
+    </AppSheet>
 
     <!-- 导出方式选择 -->
-    <van-action-sheet
-      v-model:show="showExportSheet"
-      :actions="exportActions"
-      cancel-text="取消"
-      close-on-click-action
-      @select="onExportSelect"
-    />
+    <AppSheet v-model:show="showExportSheet" title="导出工单">
+      <div class="cc-list-card sheet-list">
+        <button
+          v-for="(a, i) in exportActions"
+          :key="a.name"
+          type="button"
+          class="cc-list-row export-row"
+          @click="onExportSelect(a, i)"
+        >
+          <span class="cc-list-ico"><van-icon name="description" size="18" /></span>
+          <span class="exp-main">
+            <b>{{ a.name }}</b>
+            <small>{{ a.subname }}</small>
+          </span>
+          <van-icon name="arrow" class="arrow" size="14" />
+        </button>
+      </div>
+    </AppSheet>
+
+    <!-- 跨月结算明细 -->
+    <van-popup v-model:show="crossMonth.show" position="center" round class="cross-pop">
+      <div class="cross-pop-title">
+        跨月结算明细
+      </div>
+      <div class="cross-pop-sub">
+        {{ crossMonth.orderNo }}
+      </div>
+      <div v-if="crossMonth.loading" class="cross-pop-loading">
+        <van-loading size="20">
+          加载中…
+        </van-loading>
+      </div>
+      <template v-else>
+        <button
+          v-for="item in crossMonth.list"
+          :key="item.id"
+          type="button"
+          class="cm-item"
+          @click="goToDetail(item.id)"
+        >
+          <span class="cm-month">
+            {{ item.settlementMonth || '未结算' }}
+            <em v-if="(item.settlementMonth || '') === crossMonth.currentMonth">当前</em>
+          </span>
+          <span class="cm-count">{{ Number(item.totalPaintCount || 0) }} 幅</span>
+          <OrderStatusTag :status="item.status" />
+        </button>
+        <div v-if="!crossMonth.list.length" class="cross-pop-empty">
+          暂无结算记录
+        </div>
+      </template>
+      <button type="button" class="cc-btn sec sm cross-pop-close" @click="crossMonth.show = false">
+        关闭
+      </button>
+    </van-popup>
 
     <!-- 批量 OCR 弹窗 -->
     <van-popup
@@ -1320,24 +1714,8 @@ onActivated(() => {
             已加载全部
           </van-radio>
         </van-radio-group>
-        <div class="batch-ocr-section-title">
-          识别模式
-        </div>
-        <van-radio-group v-model="batchOcrFillMode" :disabled="batchOcrLoading" direction="horizontal" class="batch-ocr-mode">
-          <van-radio name="all">
-            全部
-          </van-radio>
-          <van-radio name="basic">
-            仅基础资料
-          </van-radio>
-          <van-radio name="items">
-            仅部位
-          </van-radio>
-        </van-radio-group>
         <div class="batch-ocr-pending">
-          可处理数量：<van-tag type="success">
-            {{ batchOcrMode === 'selected' ? ocrPendingSelectedCount : ocrPendingAllCount }} 条
-          </van-tag>
+          可处理数量：<b>{{ batchOcrMode === 'selected' ? ocrPendingSelectedCount : ocrPendingAllCount }} 条</b>
         </div>
         <div v-if="batchOcrLoading || batchOcrResult" class="batch-ocr-progress">
           <div class="progress-head">
@@ -1349,15 +1727,9 @@ onActivated(() => {
             stroke-width="6"
           />
           <div class="progress-stats">
-            <van-tag type="success" size="medium">
-              成功 {{ batchOcrProgress.success }}
-            </van-tag>
-            <van-tag type="danger" size="medium">
-              失败 {{ batchOcrProgress.failed }}
-            </van-tag>
-            <van-tag type="warning" size="medium">
-              跳过 {{ batchOcrProgress.skipped }}
-            </van-tag>
+            <span class="ps ok">成功 {{ batchOcrProgress.success }}</span>
+            <span class="ps fail">失败 {{ batchOcrProgress.failed }}</span>
+            <span class="ps skip">跳过 {{ batchOcrProgress.skipped }}</span>
           </div>
         </div>
         <div v-if="batchOcrResult" class="batch-ocr-result">
@@ -1371,90 +1743,81 @@ onActivated(() => {
           </div>
         </div>
         <div class="batch-ocr-actions">
-          <van-button v-if="batchOcrLoading" type="danger" round block @click="cancelBatchOcr">
+          <button v-if="batchOcrLoading" type="button" class="cc-btn block" @click="cancelBatchOcr">
             取消处理
-          </van-button>
-          <van-button v-else-if="batchOcrResult" type="primary" round block @click="closeBatchOcr">
+          </button>
+          <button v-else-if="batchOcrResult" type="button" class="cc-btn block" @click="closeBatchOcr">
             关闭
-          </van-button>
-          <van-button
+          </button>
+          <button
             v-else
-            type="primary"
-
-            round block
+            type="button"
+            class="cc-btn block"
+            :class="{ disabled: (batchOcrMode === 'selected' ? ocrPendingSelectedCount : ocrPendingAllCount) === 0 }"
             :disabled="(batchOcrMode === 'selected' ? ocrPendingSelectedCount : ocrPendingAllCount) === 0"
-            :loading="batchOcrLoading"
             @click="handleBatchOcrFill"
           >
             开始识别填充
-          </van-button>
+          </button>
         </div>
       </div>
     </van-popup>
 
-    <!-- 合并工单弹窗 -->
-    <van-popup v-model:show="showMergePopup" position="bottom" round :style="{ maxHeight: '80%' }">
-      <div class="merge-popup">
-        <div class="merge-popup-header">
-          <span class="merge-popup-title">合并重复工单</span>
-          <van-icon name="cross" size="20" color="var(--text-tertiary)" @click="showMergePopup = false" />
+    <!-- 合并重复工单 -->
+    <AppSheet v-model:show="showMergePopup" title="合并重复工单">
+      <div v-if="mergeLoading && mergeCandidates.length === 0" class="merge-loading">
+        <van-loading size="20">
+          查找中…
+        </van-loading>
+      </div>
+      <AppEmpty v-else-if="mergeCandidates.length === 0" description="未找到重复工单" icon="search" />
+      <div v-else class="merge-body">
+        <div class="cc-hint-strip merge-tip">
+          <van-icon name="info-o" class="cc-info-ico" />
+          <span>仅合并图片；若当前工单缺少车牌号、车型等基础信息会自动补齐；当前工单幅数明细保持不变。</span>
         </div>
-        <AppLoading v-if="mergeLoading && mergeCandidates.length === 0" />
-        <div v-else-if="mergeCandidates.length === 0" class="merge-empty">
-          未找到重复工单
+        <div class="merge-target">
+          <span class="mt-label">当前工单</span>
+          <span class="plate">{{ mergeTarget?.plateNumber || '未识别车牌' }}</span>
+          <span class="mt-no">{{ mergeTarget?.orderNo || '-' }}</span>
         </div>
-        <div v-else class="merge-body">
-          <div class="merge-tip">
-            仅合并图片；若当前工单缺少车牌号、车型等基础信息会自动补齐；当前工单幅数明细保持不变。
-          </div>
-          <div class="merge-target">
-            <div class="merge-target-title">
-              当前工单
-            </div>
-            <div class="merge-target-info">
-              <div class="merge-target-plate">
-                {{ mergeTarget?.plateNumber || '未识别车牌' }}
-              </div>
-              <div class="merge-target-no">
-                {{ mergeTarget?.orderNo || '-' }}
-              </div>
-            </div>
-          </div>
-          <div class="merge-candidates">
-            <div class="merge-candidates-title">
-              选择要合并的工单（已选 {{ mergeSelectedIds.length }} 条）
-            </div>
-            <div
-              v-for="order in mergeCandidates"
-              :key="order.id"
-              class="merge-candidate"
-              :class="{ selected: mergeSelectedIds.includes(order.id) }"
-              @click="toggleMergeSelect(order.id)"
-            >
-              <van-checkbox
-                :model-value="mergeSelectedIds.includes(order.id)"
-                shape="square"
-                class="merge-candidate-checkbox"
-                @click.stop
-              />
-              <div class="merge-candidate-main">
-                <div class="merge-candidate-plate">
-                  {{ order.plateNumber || '未识别车牌' }}
-                </div>
-                <div class="merge-candidate-meta">
-                  {{ order.shop?.name || getShopName(order.shopId) }} · {{ order.images?.length || 0 }} 张图片 · {{ formatDate(order.orderDate) }}
-                </div>
-              </div>
-            </div>
-          </div>
+        <div class="merge-cands-title">
+          选择要合并的工单（已选 {{ mergeSelectedIds.length }} 条）
         </div>
-        <div class="merge-actions">
-          <van-button round block :disabled="mergeSelectedIds.length === 0" :loading="mergeLoading" type="danger" @click="handleMerge">
-            合并选中的 {{ mergeSelectedIds.length }} 条工单
-          </van-button>
+        <div class="merge-cands">
+          <div
+            v-for="item in mergeCandidates"
+            :key="item.id"
+            class="merge-cand"
+            :class="{ on: mergeSelectedIds.includes(item.id) }"
+            @click="toggleMergeSelect(item.id)"
+          >
+            <van-checkbox
+              :model-value="mergeSelectedIds.includes(item.id)"
+              shape="square"
+              @click.stop
+            />
+            <span class="mc-main">
+              <b>{{ item.plateNumber || '未识别车牌' }}</b>
+              <small>{{ item.shop?.name || getShopName(item.shopId) }} · {{ item.images?.length || 0 }} 张图片 · {{ formatDate(item.orderDate) }}</small>
+            </span>
+          </div>
         </div>
       </div>
-    </van-popup>
+      <template #footer>
+        <button type="button" class="cc-btn sec" @click="showMergePopup = false">
+          取消
+        </button>
+        <button
+          type="button"
+          class="cc-btn danger-fill"
+          :disabled="mergeSelectedIds.length === 0 || mergeLoading"
+          @click="handleMerge"
+        >
+          {{ mergeLoading ? '合并中…' : `合并选中的 ${mergeSelectedIds.length} 条` }}
+        </button>
+      </template>
+    </AppSheet>
   </div>
 </template>
 
@@ -1471,658 +1834,764 @@ onActivated(() => {
 .order-page {
   min-height: 100vh;
   background: var(--color-bg);
-  padding-bottom: 120px;
+  padding: 0 16px calc(110px + env(safe-area-inset-bottom));
 }
 
-.top-bar {
+.page-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 0 4px;
+}
+
+/* 搜索框 */
+.search-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 44px;
+  margin-top: 8px;
+  padding: 0 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 13px;
   background: var(--color-surface);
-  border-bottom: 1px solid var(--color-border);
-}
+  transition: border-color 0.12s ease;
 
-.search-row {
-  padding: 8px 12px 0;
-
-  :deep(.van-search) {
-    padding: 0;
-    background: transparent;
+  &:focus-within {
+    border-color: var(--signal-action);
+    box-shadow: 0 0 0 3px rgba(21, 94, 239, 0.1);
   }
 }
 
-.action-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-around;
-  padding: 6px 8px 10px;
+.search-ico {
+  flex: none;
+  color: var(--text-tertiary);
 }
 
-.filter-trigger {
-  display: flex;
-  flex-direction: column;
+.search-input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-primary);
+
+  &::placeholder {
+    color: var(--text-tertiary);
+    font-weight: 400;
+  }
+
+  &::-webkit-search-cancel-button {
+    display: none;
+  }
+}
+
+.search-clear {
+  flex: none;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  flex: 1;
-  gap: 2px;
-}
-
-.filter-text {
-  font-size: 11px;
-  color: var(--color-primary);
-}
-
-.status-tabs-wrapper {
-  background: var(--color-surface);
-
-  :deep(.van-tabs__wrap) {
-    border-bottom: 1px solid var(--color-border);
-  }
-
-  :deep(.van-tab) {
-    padding: 0 12px;
-  }
-}
-
-.tab-label {
-  font-size: 14px;
-}
-
-.tab-count {
-  display: inline-block;
-  min-width: 16px;
-  height: 16px;
-  line-height: 16px;
-  padding: 0 5px;
-  margin-left: 4px;
-  font-size: 11px;
+  width: 32px;
+  height: 32px;
+  margin-right: -6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
   color: var(--text-tertiary);
-  background: var(--color-border);
-  border-radius: 8px;
-  text-align: center;
+  cursor: pointer;
 }
 
-:deep(.van-tab--active) .tab-count {
-  color: #fff;
-  background: var(--color-primary);
+.filter-chips {
+  margin-top: 10px;
+  padding-bottom: 0;
+
+  .chip-n {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: 999px;
+    background: var(--signal-action);
+    color: var(--text-invert);
+    font-family: var(--font-number);
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 1;
+  }
 }
 
-.summary-bar {
+/* 在岗期范围提示 */
+.scope-hint {
   display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 10px 16px;
-  background: var(--color-bg);
-  font-size: 13px;
-  color: var(--text-secondary);
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 10px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  background: var(--signal-pending-bg);
+  color: var(--signal-pending-text);
+  font-size: 12px;
+  line-height: 1.5;
+
+  > .van-icon {
+    flex: none;
+    margin-top: 2px;
+  }
+
+  span {
+    flex: 1;
+    min-width: 0;
+  }
 }
 
-.order-list {
-  padding: 12px;
+.scope-close {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin: -3px -3px 0 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+/* 状态页签 */
+.tabs-wrap {
+  position: sticky;
+  top: 0;
+  z-index: 15;
+  margin: 12px -16px 0;
+  padding: 0 8px;
+  background: var(--color-bg);
+
+  .cc-tabs {
+    border-bottom-color: var(--color-border);
+    padding: 0 4px;
+  }
+}
+
+/* 汇总行 */
+.summary-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 10px;
+  padding: 10px 2px 2px;
+
+  .sum-main {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--text-regular);
+  }
+
+  .sum-sort {
+    font-size: 11.5px;
+    color: var(--text-secondary);
+  }
+}
+
+.list-wrap {
+  min-height: 40vh;
+}
+
+.retry-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 40px;
+  margin-top: 10px;
+  padding: 8px 11px;
+  border: 1px solid var(--signal-pending-border);
+  border-radius: 10px;
+  background: var(--signal-pending-bg);
+  color: var(--signal-pending-text);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.skeleton-list {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
+  margin-top: 10px;
 }
 
-.order-card {
-  position: relative;
-  overflow: hidden;
+.skeleton-card {
   background: var(--color-surface);
-  border-radius: 12px;
-  padding: 14px 14px 14px 18px;
+  border: 1px solid var(--color-border);
+  border-radius: 16px;
+  padding: 14px;
+}
+
+.state-card {
   display: flex;
-  box-shadow: var(--shadow-card);
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  margin-top: 24px;
+  padding: 26px 16px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 18px;
+  text-align: center;
+
+  .state-ico {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 48px;
+    height: 48px;
+    border-radius: 14px;
+    background: var(--signal-danger-bg);
+    color: var(--signal-danger);
+  }
+
+  b {
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--text-primary);
+  }
+
+  span {
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--text-secondary);
+  }
+
+  .cc-btn {
+    margin-top: 8px;
+  }
 }
 
-.order-card.checked {
-  background: var(--color-info-bg);
-  border: 1px solid var(--color-primary);
+.empty-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
 }
 
-.order-card.selecting .card-top {
-  padding-right: 30px;
+.empty-clear {
+  margin-top: -20px;
 }
 
-.status-stripe {
+/* 票据卡列表 */
+.ticket-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 10px;
+
+  :deep(.ticket.selecting) {
+    padding-left: 48px;
+  }
+}
+
+.tk-check {
   position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 4px;
-
-  &.stripe-primary {
-    background: var(--color-primary);
-  }
-  &.stripe-success {
-    background: var(--color-success);
-  }
-  &.stripe-warning {
-    background: var(--color-warning);
-  }
-  &.stripe-danger {
-    background: var(--color-danger);
-  }
-}
-
-.card-checkbox {
-  position: absolute;
-  top: 12px;
-  right: 10px;
+  left: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 44px;
   z-index: 2;
 }
 
-.card-body {
-  flex: 1;
-  min-width: 0;
-}
-
-.card-top {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 8px;
-  margin-bottom: 10px;
-}
-
-.plate-wrap {
-  display: flex;
-  align-items: center;
-  gap: 6px;
+.cross-tag {
+  border: 0;
+  font-family: inherit;
   cursor: pointer;
-  padding: 2px 8px 2px 4px;
-  border-radius: 4px;
-  transition: background-color 0.2s;
-
-  &:active {
-    background-color: rgba(22, 119, 255, 0.1);
-  }
 }
 
-.plate-number {
-  font-size: 16px;
-  font-weight: 700;
-  color: var(--color-primary);
-}
-
-.card-tags {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-}
-
-.card-info {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 8px;
-  margin-bottom: 10px;
-}
-
-.info-item {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.info-label {
-  font-size: 11px;
-  color: var(--text-tertiary);
-}
-
-.info-value {
-  font-size: 13px;
-  color: var(--text-regular);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.card-bottom {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding-top: 10px;
-  border-top: 1px solid var(--neutral-100);
-}
-
-.customer {
-  display: flex;
-  align-items: center;
-  gap: 4px;
+/* 尾部提示 */
+.tail-loading,
+.tail-text,
+.tail-retry {
+  padding: 16px 0 4px;
+  text-align: center;
   font-size: 12px;
   color: var(--text-secondary);
 }
 
-.paint-count {
-  display: flex;
-  align-items: baseline;
-  gap: 2px;
-}
-
-.count-value {
-  font-size: 18px;
-  font-weight: 700;
-  color: var(--color-primary);
-}
-
-.count-unit {
-  font-size: 11px;
-  color: var(--text-tertiary);
-}
-
-.loading-wrap {
-  display: flex;
-  justify-content: center;
-  padding: 20px 0;
-}
-
-.finished-text {
-  text-align: center;
-  padding: 20px 0;
-  font-size: 12px;
-  color: var(--text-tertiary);
+.tail-retry {
+  display: block;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--signal-action-press);
+  font-family: inherit;
+  font-weight: 600;
+  cursor: pointer;
 }
 
 .scroll-sentinel {
   height: 1px;
 }
 
-.fab-create {
-  position: fixed;
-  right: 16px;
-  bottom: 80px;
-  width: 52px;
-  height: 52px;
-  border-radius: 26px;
-  background: linear-gradient(135deg, var(--color-primary), color-mix(in srgb, var(--color-primary) 60%, #fff));
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-shadow: 0 4px 16px rgba(22, 119, 255, 0.35);
-  z-index: 100;
-}
-
+/* 批量选择底部栏 */
 .selection-bar {
   position: fixed;
   left: 0;
   right: 0;
   bottom: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 10px 16px;
-  padding-bottom: calc(10px + env(safe-area-inset-bottom));
+  z-index: 30;
+  padding: 10px 14px calc(10px + env(safe-area-inset-bottom));
   background: var(--color-surface);
-  box-shadow: 0 -2px 10px rgba(0, 0, 0, 0.05);
-  z-index: 101;
+  border-top: 1px solid var(--color-border);
+  box-shadow: var(--shadow-bar);
 }
 
-.selection-row {
+.sb-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.selection-actions {
   gap: 10px;
 }
 
-.selection-left {
-  display: flex;
+.sb-all {
+  display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-height: 40px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  cursor: pointer;
 }
 
-.select-all-text {
-  font-size: 14px;
-  color: var(--text-regular);
-}
-
-.selection-info {
-  font-size: 14px;
+.sb-info {
+  flex: 1;
+  font-size: 12.5px;
   color: var(--text-secondary);
 
-  .count {
-    color: var(--color-primary);
+  b {
+    font-family: var(--font-number);
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--text-primary);
+  }
+}
+
+.sb-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+
+  .cc-btn {
+    flex: 1;
+    min-width: 0;
+    padding: 0 8px;
+    font-size: 12.5px;
+  }
+}
+
+/* 弹层内列表 */
+.sheet-list {
+  margin-top: 0;
+}
+
+.export-row {
+  height: auto;
+  min-height: 60px;
+  padding-top: 10px;
+  padding-bottom: 10px;
+
+  .exp-main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+
+    b {
+      font-size: 14.5px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    small {
+      font-size: 12px;
+      font-weight: 400;
+      color: var(--text-secondary);
+    }
+  }
+}
+
+/* 筛选面板 */
+.filter-body {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding-top: 4px;
+}
+
+.fg-title {
+  margin-bottom: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.fg-opts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.fg-opt {
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  background: var(--color-surface);
+  color: var(--text-regular);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+
+  &.on {
+    border-color: var(--signal-action-border);
+    background: var(--signal-action-bg);
+    color: var(--signal-action-press);
     font-weight: 600;
   }
 }
 
-.filter-popup {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  background: var(--color-bg);
-}
-
-.filter-popup-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 16px;
+/* 跨月结算明细 */
+.cross-pop {
+  width: 82%;
+  max-width: 320px;
+  padding: 18px 16px 14px;
   background: var(--color-surface);
+  border-radius: 20px;
 }
 
-.filter-popup-title {
+.cross-pop-title {
   font-size: 16px;
-  font-weight: 600;
-  color: var(--text-regular);
+  font-weight: 700;
+  color: var(--text-primary);
+  text-align: center;
 }
 
-.filter-popup-body {
-  flex: 1;
-  overflow-y: auto;
-  padding: 12px;
-}
-
-.filter-group {
-  background: var(--color-surface);
-  border-radius: 12px;
-  padding: 16px;
-  margin-bottom: 12px;
-}
-
-.filter-group-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text-regular);
-  margin-bottom: 12px;
-}
-
-.filter-options {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-
-.filter-option {
-  padding: 8px 14px;
-  background: var(--color-bg);
-  border-radius: 16px;
-  font-size: 13px;
+.cross-pop-sub {
+  margin-top: 4px;
+  font-family: var(--font-number);
+  font-size: 12px;
   color: var(--text-secondary);
+  text-align: center;
+  word-break: break-all;
 }
 
-.filter-option.active {
-  background: var(--color-info-bg);
-  color: var(--color-primary);
+.cross-pop-loading {
+  padding: 24px 0;
+  text-align: center;
 }
 
-.filter-popup-footer {
+.cm-item {
   display: flex;
-  gap: 12px;
-  padding: 12px 16px;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 52px;
+  margin-top: 8px;
+  padding: 0 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
   background: var(--color-surface);
-  border-top: 1px solid var(--color-border);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+
+  &:active {
+    background: var(--color-surface-alt);
+  }
+
+  .cm-month {
+    flex: 1;
+    min-width: 0;
+    font-family: var(--font-number);
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text-primary);
+
+    em {
+      margin-left: 5px;
+      padding: 1px 5px;
+      border-radius: 5px;
+      background: var(--signal-action-bg);
+      color: var(--signal-action-press);
+      font-family: var(--font-sans);
+      font-size: 11px;
+      font-style: normal;
+      font-weight: 600;
+    }
+  }
+
+  .cm-count {
+    flex: none;
+    font-family: var(--font-number);
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--text-regular);
+  }
 }
 
+.cross-pop-empty {
+  padding: 20px 0 8px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  text-align: center;
+}
+
+.cross-pop-close {
+  width: 100%;
+  margin-top: 14px;
+}
+
+/* 批量 OCR */
 .batch-ocr-popup {
-  width: 85%;
-  max-height: 80%;
+  width: 86%;
+  max-width: 340px;
+  border-radius: 20px;
+  overflow: hidden;
 }
 
 .batch-ocr-content {
-  padding: 20px;
+  padding: 20px 16px 16px;
 }
 
 .batch-ocr-title {
   font-size: 17px;
-  font-weight: 600;
+  font-weight: 700;
+  color: var(--text-primary);
   text-align: center;
-  margin-bottom: 12px;
 }
 
 .batch-ocr-desc {
-  font-size: 13px;
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 1.5;
   color: var(--text-secondary);
-  margin-bottom: 16px;
+  text-align: center;
 }
 
 .batch-ocr-section-title {
+  margin: 16px 0 8px;
   font-size: 13px;
-  font-weight: 600;
-  color: var(--text-regular);
-  margin-bottom: 8px;
+  font-weight: 700;
+  color: var(--text-primary);
 }
 
 .batch-ocr-mode {
-  margin-bottom: 16px;
+  gap: 14px;
 }
 
 .batch-ocr-pending {
-  font-size: 14px;
-  color: var(--text-regular);
-  margin-bottom: 16px;
+  margin-top: 14px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+
+  b {
+    font-family: var(--font-number);
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--signal-done-text);
+  }
 }
 
 .batch-ocr-progress {
-  margin-bottom: 16px;
+  margin-top: 12px;
 }
 
 .progress-head {
-  display: flex;
-  justify-content: flex-end;
-  font-size: 12px;
-  color: var(--text-tertiary);
   margin-bottom: 6px;
+  font-family: var(--font-number);
+  font-size: 12px;
+  color: var(--text-secondary);
 }
 
 .progress-stats {
   display: flex;
   gap: 8px;
   margin-top: 10px;
+
+  .ps {
+    padding: 2px 8px;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 600;
+
+    &.ok {
+      background: var(--signal-done-bg);
+      color: var(--signal-done-text);
+    }
+
+    &.fail {
+      background: var(--signal-danger-bg);
+      color: var(--signal-danger-text);
+    }
+
+    &.skip {
+      background: var(--signal-pending-bg);
+      color: var(--signal-pending-text);
+    }
+  }
 }
 
 .batch-ocr-result {
-  max-height: 200px;
-  overflow-y: auto;
-  background: var(--color-bg);
-  border-radius: 8px;
-  padding: 12px;
-  margin-bottom: 16px;
+  margin-top: 12px;
+  padding: 10px;
+  border-radius: 12px;
+  background: var(--color-surface-alt);
 }
 
 .result-summary {
-  font-size: 14px;
-  color: var(--color-success);
-  margin-bottom: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--text-regular);
+
+  &.has-failed {
+    color: var(--signal-pending-text);
+  }
 }
 
-.result-summary.has-failed {
-  color: var(--color-error);
+.result-details {
+  max-height: 150px;
+  margin-top: 6px;
+  overflow-y: auto;
 }
 
 .detail-line {
   font-size: 12px;
-  color: var(--text-secondary);
   line-height: 1.6;
+  color: var(--text-secondary);
+  word-break: break-all;
 }
 
 .batch-ocr-actions {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
+  margin-top: 16px;
 }
 
-.merge-popup {
-  display: flex;
-  flex-direction: column;
-  max-height: 70vh;
+.batch-ocr-actions .cc-btn {
+  height: 46px;
+  font-size: 15px;
 }
 
-.merge-popup-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 16px;
-  border-bottom: 1px solid var(--color-border);
-}
-
-.merge-popup-title {
-  font-size: 17px;
-  font-weight: 600;
-  color: var(--text-regular);
-}
-
-.merge-loading,
-.merge-empty {
-  padding: 40px 16px;
+/* 合并工单 */
+.merge-loading {
+  padding: 28px 0;
   text-align: center;
-  font-size: 14px;
-  color: var(--text-tertiary);
 }
 
 .merge-body {
-  flex: 1;
-  overflow-y: auto;
-  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
 
 .merge-tip {
-  font-size: 12px;
-  color: var(--color-warning);
-  background: var(--color-warning-bg);
-  border-radius: 8px;
-  padding: 10px 12px;
-  line-height: 1.5;
-  margin-bottom: 16px;
+  margin-top: 4px;
 }
 
 .merge-target {
-  background: var(--color-bg);
-  border-radius: 10px;
-  padding: 12px;
-  margin-bottom: 16px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--color-surface-alt);
+
+  .mt-label {
+    flex: none;
+    font-size: 12px;
+    color: var(--text-secondary);
+  }
+
+  .mt-no {
+    margin-left: auto;
+    font-family: var(--font-number);
+    font-size: 12px;
+    color: var(--text-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
 }
 
-.merge-target-title {
-  font-size: 12px;
-  color: var(--text-tertiary);
-  margin-bottom: 6px;
-}
-
-.merge-target-plate {
-  font-size: 16px;
-  font-weight: 700;
-  color: var(--text-regular);
-  margin-bottom: 4px;
-}
-
-.merge-target-no {
+.merge-cands-title {
   font-size: 13px;
-  color: var(--text-secondary);
+  font-weight: 700;
+  color: var(--text-primary);
 }
 
-.merge-candidates-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text-regular);
-  margin-bottom: 10px;
+.merge-cands {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
-.merge-candidate {
+.merge-cand {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 12px;
-  border-radius: 10px;
-  background: var(--color-bg);
-  margin-bottom: 8px;
-}
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-surface);
+  cursor: pointer;
 
-.merge-candidate.selected {
-  background: var(--color-info-bg);
-}
-
-.merge-candidate-checkbox {
-  flex-shrink: 0;
-}
-
-.merge-candidate-main {
-  flex: 1;
-  min-width: 0;
-}
-
-.merge-candidate-plate {
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--text-regular);
-  margin-bottom: 4px;
-}
-
-.merge-candidate-meta {
-  font-size: 12px;
-  color: var(--text-tertiary);
-}
-
-.merge-actions {
-  padding: 12px 16px 24px;
-  border-top: 1px solid var(--color-border);
-}
-
-.cross-month-popup {
-  width: 86%;
-  padding: 16px;
-
-  .cross-month-title {
-    font-size: 16px;
-    font-weight: 600;
-    text-align: center;
+  &.on {
+    border-color: var(--signal-action-border);
+    background: var(--signal-action-bg);
   }
 
-  .cross-month-sub {
-    margin-top: 4px;
-    margin-bottom: 12px;
-    color: var(--color-text-secondary, #999);
-    font-size: 12px;
-    text-align: center;
-    word-break: break-all;
-  }
-
-  .cross-month-loading {
-    padding: 24px 0;
-    text-align: center;
-  }
-
-  .cross-month-item {
+  .mc-main {
+    flex: 1;
+    min-width: 0;
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 10px 4px;
-    border-bottom: 1px solid var(--color-border, #f0f0f0);
-    cursor: pointer;
+    flex-direction: column;
+    gap: 2px;
 
-    &:active {
-      background: var(--color-fill-1, #f5f5f5);
-    }
-
-    &:last-of-type {
-      border-bottom: none;
-    }
-
-    .cm-month {
+    b {
+      font-family: var(--font-number);
       font-size: 14px;
-
-      .cm-current-tag {
-        display: inline-block;
-        margin-left: 6px;
-        padding: 1px 6px;
-        border-radius: 4px;
-        background: var(--color-primary-light, #e6f4ff);
-        color: var(--color-primary, #1677ff);
-        font-size: 11px;
-      }
+      font-weight: 700;
+      color: var(--text-primary);
     }
 
-    .cm-count {
-      color: var(--color-success, #52c41a);
-      font-weight: 600;
+    small {
+      font-size: 12px;
+      color: var(--text-secondary);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
   }
+}
 
-  .cross-month-empty {
-    padding: 24px 0;
-    color: var(--color-text-secondary, #999);
-    font-size: 13px;
-    text-align: center;
+.danger-fill {
+  background: var(--signal-danger);
+  color: var(--text-invert);
+
+  &:active {
+    background: var(--signal-danger-press);
   }
 }
 </style>

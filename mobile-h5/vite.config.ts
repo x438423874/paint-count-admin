@@ -41,7 +41,8 @@ export default ({ mode }: ConfigEnv): UserConfig => {
     },
 
     build: {
-      cssCodeSplit: false,
+      // 按路由分包样式，避免首屏加载全站 CSS（原 cssCodeSplit: false 会合并成一个 ~293KB 的样式文件）
+      cssCodeSplit: true,
       chunkSizeWarningLimit: 2048,
       outDir: env.VITE_APP_OUT_DIR || 'dist',
     },

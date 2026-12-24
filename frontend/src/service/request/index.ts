@@ -175,6 +175,11 @@ export const request = createFlatRequest<App.Service.Response, RequestInstanceSt
         return;
       }
 
+      // 登录失败由登录表单内提示（账号或密码不正确），不使用 Toast
+      if (error.config?.url === '/auth/login') {
+        return;
+      }
+
       showErrorMsg(request.state, message);
     }
   }

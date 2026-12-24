@@ -39,8 +39,11 @@ export function computeTotalPaintCount(
   return items.reduce((sum, item) => {
     if (!item.quantity || item.quantity <= 0)
       return sum
-    if (item.overridePaintCount !== undefined && item.overridePaintCount !== null)
-      return sum + item.overridePaintCount
+    if (item.overridePaintCount !== undefined && item.overridePaintCount !== null) {
+      // 覆盖幅数可能来自步进器输入（运行时为字符串）：强制转数字，避免 sum + "1.0" 被拼成字符串
+      const override = Number(item.overridePaintCount)
+      return sum + (Number.isFinite(override) ? override : 0)
+    }
     const std = standards.find(s => s.categoryId === item.categoryId)
     return sum + computeItemPaintCount(item, std, specialPaints)
   }, 0)
@@ -68,7 +71,10 @@ export function normalizeOverridePaintCount(item: CreateWorkOrderItemDto): void 
  * 自动幅数显示格式：未选特殊漆保持 1 位小数；
  * 选择特殊漆后系数可能产生 2 位小数（如 0.8 × 1.6 = 1.28），按 2 位精确显示（去尾零）
  */
-export function formatAutoPaintCount(value: number, hasSpecialPaint?: boolean): string {
-  const text = hasSpecialPaint ? value.toFixed(2) : value.toFixed(1)
+export function formatAutoPaintCount(value: number | string, hasSpecialPaint?: boolean): string {
+  // 值与类型兜底：步进器回写、接口字段可能是数字字符串，避免 value.toFixed 抛错导致渲染中断
+  const num = Number(value)
+  const safe = Number.isFinite(num) ? num : 0
+  const text = hasSpecialPaint ? safe.toFixed(2) : safe.toFixed(1)
   return text.includes('.') ? text.replace(/0+$/, '').replace(/\.$/, '') : text
 }

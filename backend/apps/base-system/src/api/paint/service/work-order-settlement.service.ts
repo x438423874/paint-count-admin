@@ -1,6 +1,10 @@
 import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+
 import { PrismaService } from '@lib/shared/prisma/prisma.service';
+
 import { SealService } from '../seal/seal.service';
+
+import { PaintStatsCache } from './paint-stats-cache';
 
 @Injectable()
 export class WorkOrderSettlementService {
@@ -46,9 +50,15 @@ export class WorkOrderSettlementService {
       updateData.settlementMonth = this.getMonthFromDate(order.orderDate);
     }
 
-    return this.prisma.paintWorkOrder.update({
-      where: { id: orderId },
+    const res = await this.prisma.paintWorkOrder.updateMany({
+      where: { id: orderId, status: 'AUDITED' },
       data: updateData,
+    });
+    if (res.count === 0) throw new BadRequestException('工单状态已变化，请刷新后重试');
+    const month = updateData.settlementMonth || order.settlementMonth;
+    await PaintStatsCache.invalidate(month ? [month, `y${month.slice(0, 4)}`] : [null]).catch(() => undefined);
+    return this.prisma.paintWorkOrder.findUnique({
+      where: { id: orderId },
       include: { items: { include: { category: true, specialPaint: true } }, shop: true },
     });
   }
@@ -69,13 +79,19 @@ export class WorkOrderSettlementService {
       throw new BadRequestException('只有已结算的工单才能取消结算');
     }
 
-    return this.prisma.paintWorkOrder.update({
-      where: { id: orderId },
+    const res = await this.prisma.paintWorkOrder.updateMany({
+      where: { id: orderId, status: 'SETTLED' },
       data: {
         status: 'AUDITED' as any,
         settledAt: null,
         settledBy: null,
       },
+    });
+    if (res.count === 0) throw new BadRequestException('工单状态已变化，请刷新后重试');
+    const month = order.settlementMonth;
+    await PaintStatsCache.invalidate(month ? [month, `y${month.slice(0, 4)}`] : [null]).catch(() => undefined);
+    return this.prisma.paintWorkOrder.findUnique({
+      where: { id: orderId },
       include: { items: { include: { category: true, specialPaint: true } }, shop: true },
     });
   }

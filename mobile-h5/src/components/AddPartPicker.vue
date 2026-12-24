@@ -1,10 +1,7 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { showNotify } from 'vant'
-import { ocrRecognizeImage } from '@/api/paint'
 import type { PaintStandard } from '@/api/types/paint'
-import { fetchImageAsFile } from '@/composables/useImageUpload'
-import { compressImage } from '@/utils/image-compress'
 
 /** 参照图：source 为 File 表示待上传图，为 string 表示已保存图片的 URL */
 interface PartPickerImage {
@@ -14,84 +11,23 @@ interface PartPickerImage {
   label?: string
 }
 
-/** 后端推断出的参考部位：只供人工点选，不自动入库 */
-interface OcrSuggestion {
-  categoryId: string
-  name: string
-  score: number
-  reason: string
-}
-
-interface OcrCandidateRaw {
-  categoryId?: string
-  matchedName?: string
-  rawText?: string
-  quantity?: number
-  newPartQuantity?: number
-  matched?: boolean
-  /** 精确/别名/口语/历史学习等匹配来源，用于向用户解释「为什么是它」 */
-  matchSource?: string
-  /** 参考部位候选：词典外写法，或「更换件需选内侧/里外」时给出 */
-  suggestions?: OcrSuggestion[]
-  /** 原文是否为更换件 */
-  replacement?: boolean
-  /** 本店该部位每个新件的加成幅数（如 0.1） */
-  newPartAddition?: number
-  /** 后端将来可返回 bbox；支持 [x1,y1,x2,y2] 的 0-1 / 0-100 / 0-1000 归一化坐标 */
-  bbox?: number[] | null
-}
-
-interface OcrBox {
-  left: number
-  top: number
-  width: number
-  height: number
-}
-
-interface OcrCandidate {
-  rawText: string
-  displayName: string
-  categoryId: string
-  coefficient: number | null
-  quantity: number
-  newPartQuantity: number
-  matched: boolean
-  matchSource: string
-  suggestions: OcrSuggestion[]
-  replacement: boolean
-  newPartAddition: number
-  bbox: OcrBox | null
-  sourceImageKey: string
-  sourceImageLabel: string
-  status: 'pending' | 'confirmed' | 'skipped'
-}
-
 const props = withDefaults(defineProps<{
   standards: PaintStandard[]
   /** 已在工单中的部位 id，新增时禁用 */
   selectedIds: string[]
   images: PartPickerImage[]
-  shopId?: string
-  /** P2：门店历史频次 categoryId -> 次数，用于常用排序与歧义候选排序 */
+  /** 门店历史频次 categoryId -> 次数，用于常用排序 */
   frequencies?: Record<string, number>
-  /** 是否开放「OCR 识别部位」页签（仅超级管理员开放，其他角色走手动选择） */
-  canOcr?: boolean
 }>(), {
-  shopId: '',
   frequencies: undefined,
-  canOcr: true,
 })
 
 const emit = defineEmits<{
   (e: 'confirm', selections: { id: string, quantity: number, newPartQuantity?: number }[]): void
-  /** 人工把图上原文改判为另一个部位：P2 写入学习表形成闭环 */
-  (e: 'correction', payload: { rawText: string, categoryId: string }): void
 }>()
 
 const show = defineModel<boolean>('show', { default: false })
 
-/** 默认落在 OCR 入口：识别结果只作加速器，警示条明确「仅供辅助」 */
-const tab = ref<'ocr' | 'manual'>(props.canOcr ? 'ocr' : 'manual')
 const imageIndex = ref(0)
 const zoomed = ref(false)
 /** 图片真实缩放：1 为适应，双击 2.5×，双指最多 4×；offset 为平移像素 */
@@ -104,27 +40,10 @@ const MIN_SCALE = 1
 const MAX_SCALE = 4
 const DOUBLE_TAP_SCALE = 2.5
 const search = ref('')
-const ocrLoading = ref(false)
-const ocrSearched = ref(false)
-const ocrCandidates = ref<OcrCandidate[]>([])
 const picked = ref<Record<string, {
   quantity: number
   newPartQuantity?: number
-  source: 'ocr' | 'manual'
-  rawText?: string
-  imageKey?: string
-  imageLabel?: string
 }>>({})
-
-/** P1 逐项确认向导：一次只呈现一个候选，确认 / 换部位 / 跳过后再推进 */
-const guideActive = ref(false)
-const guideIndex = ref(0)
-const pendingReplace = ref<OcrCandidate | null>(null)
-const showCandidateList = ref(false)
-const suggestBoxEl = ref<HTMLElement | null>(null)
-const flashId = ref('')
-let flashTimer: ReturnType<typeof setTimeout> | null = null
-
 /** 手势状态不进响应式：避免 touchmove 每帧触发组件更新 */
 interface ZoomGesture {
   mode: 'pan' | 'pinch'
@@ -144,37 +63,94 @@ const pickedList = computed(() =>
   Object.entries(picked.value).map(([id, entry]) => ({ id, ...entry })),
 )
 const pickedCount = computed(() => pickedList.value.length)
-const guideCurrent = computed(() => ocrCandidates.value[guideIndex.value] || null)
-const pendingCandidates = computed(() => ocrCandidates.value.filter(c => c.status === 'pending'))
-const confirmedCount = computed(() => ocrCandidates.value.filter(c => c.status === 'confirmed').length)
-const skippedCount = computed(() => ocrCandidates.value.filter(c => c.status === 'skipped').length)
-const guideProgress = computed(() => ocrCandidates.value.length === 0
-  ? 0
-  : (ocrCandidates.value.length - pendingCandidates.value.length) / ocrCandidates.value.length * 100)
+const hasFrequency = computed(() => Object.keys(props.frequencies || {}).length > 0)
+const manualSortHint = computed(() => {
+  const base = hasFrequency.value ? '本店常用' : '模板顺序'
+  return pickedCount.value > 0 ? `已选在前 · 其余按${base}` : `按${base} · 可重复选用`
+})
+const manualHeadLabel = computed(() => search.value.trim() ? '搜索结果' : '全部部位')
 
-/** 手动侧：不再隐藏已选部位——同一系统部位允许被多条原文重复选用（数量合并），只做搜索过滤；
- *  有门店历史频次时按使用频次降序，否则保持模板顺序 */
+/** 手动侧：工单已有部位不重复展示（改数量回项目卡）。
+ *  同一系统部位仍可被多条原文重复选用（数量合并）；先按门店历史频次排序，本次已勾选的部位置顶 */
 const filteredStandards = computed(() => {
   const q = search.value.trim().toLowerCase()
+  const existing = new Set(props.selectedIds)
   const list = props.standards.filter((s) => {
+    if (existing.has(s.categoryId))
+      return false
     if (!q)
       return true
     const name = s.category?.name || ''
     return [name, s.alias || '', s.categoryId, s.categoryName || '']
       .some(v => v.toLowerCase().includes(q))
   })
-  const hasFrequency = Object.keys(props.frequencies || {}).length > 0
-  return hasFrequency
+  const ordered = hasFrequency.value
     ? [...list].sort((a, b) => frequencyOf(b.categoryId) - frequencyOf(a.categoryId))
     : list
+  if (Object.keys(picked.value).length === 0)
+    return ordered
+  const pickedFirst: PaintStandard[] = []
+  const rest: PaintStandard[] = []
+  for (const s of ordered) {
+    if (picked.value[s.categoryId])
+      pickedFirst.push(s)
+    else
+      rest.push(s)
+  }
+  return [...pickedFirst, ...rest]
 })
 
-/** 该部位当前已入选数量（工作台已勾 + 工单单上已有），用于列表徽标提示 */
-function pickedCountOf(categoryId: string) {
-  const pickedQty = picked.value[categoryId]?.quantity || 0
-  const onOrder = props.selectedIds.includes(categoryId) ? 1 : 0
-  return pickedQty + onOrder
+/** 搜索词命中「已在工单中」的部位时给出明确提示 */
+const existingHitName = computed(() => {
+  const q = search.value.trim().toLowerCase()
+  if (!q)
+    return ''
+  const existing = new Set(props.selectedIds)
+  const hit = props.standards.find((s) => {
+    if (!existing.has(s.categoryId))
+      return false
+    const name = s.category?.name || ''
+    return [name, s.alias || '', s.categoryName || '']
+      .some(v => v.toLowerCase().includes(q))
+  })
+  return hit ? standardName(hit) : ''
+})
+
+/** 该部位本次已在工作台里的数量（不含工单原有） */
+function pickedQtyOf(categoryId: string) {
+  return picked.value[categoryId]?.quantity || 0
 }
+
+/** 本店该部位每个新件的加成幅数（0 表示不参与新件加成，不显示新件选择） */
+function newPartAdditionOf(categoryId: string) {
+  const s = props.standards.find(item => item.categoryId === categoryId)
+  return Number(s?.newPartAddition) || 0
+}
+
+/** 单条已选的幅数：系数×数量 + 新件数×新件加成 */
+function pickedPaintOf(entry: { id: string, quantity: number, newPartQuantity?: number }) {
+  const s = props.standards.find(item => item.categoryId === entry.id)
+  const coef = Number(s?.coefficient) || 0
+  const add = Number(s?.newPartAddition) || 0
+  return entry.quantity * coef + (entry.newPartQuantity || 0) * add
+}
+
+/** 幅数显示：最多 2 位小数并去掉尾零，与详情页自动幅数口径一致 */
+function formatCount(v: number) {
+  const n = Number(v)
+  const safe = Number.isFinite(n) ? n : 0
+  const text = safe.toFixed(2)
+  return text.includes('.') ? text.replace(/0+$/, '').replace(/\.$/, '') : text
+}
+
+/** 本次已选合计幅数 */
+const pickedTotalPaint = computed(() =>
+  pickedList.value.reduce((sum, entry) => sum + pickedPaintOf(entry), 0),
+)
+const pickedNewPartCount = computed(() =>
+  pickedList.value.reduce((sum, entry) => sum + (entry.newPartQuantity || 0), 0),
+)
+const totalPaintText = computed(() => formatCount(pickedTotalPaint.value))
 
 function frequencyOf(categoryId: string) {
   return props.frequencies?.[categoryId] || 0
@@ -194,23 +170,11 @@ function pickedName(id: string) {
 }
 
 function reset() {
-  tab.value = 'ocr'
   imageIndex.value = 0
   zoomed.value = false
   resetImageZoom()
   search.value = ''
-  ocrSearched.value = false
-  ocrCandidates.value = []
   picked.value = {}
-  guideActive.value = false
-  guideIndex.value = 0
-  pendingReplace.value = null
-  showCandidateList.value = false
-  flashId.value = ''
-  if (flashTimer) {
-    clearTimeout(flashTimer)
-    flashTimer = null
-  }
 }
 
 let savedOverflow = ''
@@ -222,10 +186,6 @@ watch(show, (v) => {
   }
   else {
     document.body.style.overflow = savedOverflow
-    if (flashTimer) {
-      clearTimeout(flashTimer)
-      flashTimer = null
-    }
     if (clickTimer) {
       clearTimeout(clickTimer)
       clickTimer = null
@@ -235,8 +195,6 @@ watch(show, (v) => {
 
 onBeforeUnmount(() => {
   document.body.style.overflow = savedOverflow
-  if (flashTimer)
-    clearTimeout(flashTimer)
   if (clickTimer)
     clearTimeout(clickTimer)
 })
@@ -246,7 +204,7 @@ function switchImage(delta: number) {
     return
   const next = imageIndex.value + delta
   imageIndex.value = (next + props.images.length) % props.images.length
-  zoomed.value = false
+  // 放大态下翻页保持全屏看图；普通态保持上下分栏
   resetImageZoom()
 }
 
@@ -420,90 +378,8 @@ function onWheel(e: WheelEvent) {
   zoomTo(imageScale.value * (e.deltaY < 0 ? 1.15 : 1 / 1.15), e.clientX, e.clientY)
 }
 
-function flash(id: string) {
-  flashId.value = id
-  if (flashTimer)
-    clearTimeout(flashTimer)
-  flashTimer = setTimeout(() => {
-    flashId.value = ''
-  }, 1200)
-}
-
-/** 人工为一条原文选定参考部位：本次录入 + 写入学习表，下次同写法自动落到该部位 */
-function learnMapping(rawText: string, categoryId: string) {
-  if (!rawText || rawText === '（无原文）')
-    return
-  emit('correction', { rawText, categoryId })
-}
-
-/** 未匹配项直接点参考部位：一次点击完成「选用 + 记住」，无需再走手动搜索 */
-function guideUseSuggestion(s: OcrSuggestion) {
-  const c = guideCurrent.value
-  if (!c)
-    return
-  const standard = props.standards.find(x => x.categoryId === s.categoryId)
-  if (!standard)
-    return
-  // 已匹配项点参考部位等于「换部位」：从旧部位扣掉本条贡献（其他原文合入的数量保留），再并入新部位
-  if (c.matched && c.categoryId && c.categoryId !== s.categoryId)
-    releasePick(c.categoryId, c.quantity)
-  // 同一系统部位允许被多条原文重复选用：已入选/单上已有都按数量合并，映射学习照常写入
-  mergePick(s.categoryId, {
-    quantity: c.quantity,
-    newPartQuantity: c.newPartQuantity || undefined,
-    source: 'ocr',
-    rawText: c.rawText,
-    imageKey: c.sourceImageKey,
-    imageLabel: c.sourceImageLabel,
-  })
-  c.categoryId = s.categoryId
-  c.displayName = standardName(standard)
-  c.coefficient = coefficientOf(standard)
-  c.matched = true
-  c.matchSource = 'manual-reference'
-  c.status = 'confirmed'
-  learnMapping(c.rawText, s.categoryId)
-  showNotify({ type: 'success', message: `已选用「${c.rawText}」→ ${c.displayName}` })
-  flash(s.categoryId)
-  advanceGuide()
-}
-
 function pickStandard(s: PaintStandard) {
-  // 「换部位」路径：人工把 OCR 原文改判到正确部位，既是录入也是一条学习标注
-  const replacing = pendingReplace.value
-  if (replacing) {
-    // 换部位时从旧部位扣掉本条贡献
-    releasePick(replacing.categoryId, replacing.quantity)
-    mergePick(s.categoryId, {
-      quantity: replacing.quantity,
-      newPartQuantity: replacing.newPartQuantity || undefined,
-      source: 'ocr',
-      rawText: replacing.rawText,
-      imageKey: replacing.sourceImageKey,
-      imageLabel: replacing.sourceImageLabel,
-    })
-    replacing.categoryId = s.categoryId
-    replacing.displayName = standardName(s)
-    replacing.coefficient = coefficientOf(s)
-    replacing.status = 'confirmed'
-    replacing.matchSource = 'manual-reference'
-    pendingReplace.value = null
-    learnMapping(replacing.rawText, s.categoryId)
-    showNotify({ type: 'success', message: `已选用「${replacing.rawText}」→ ${standardName(s)}` })
-    tab.value = 'ocr'
-    advanceGuide()
-    flash(s.categoryId)
-    return
-  }
-
-  const image = currentImage.value
-  mergePick(s.categoryId, {
-    quantity: 1,
-    source: 'manual',
-    imageKey: image?.key,
-    imageLabel: image ? `图 ${imageIndex.value + 1}` : undefined,
-  })
-  flash(s.categoryId)
+  mergePick(s.categoryId, { quantity: 1 })
 }
 
 function removePicked(id: string) {
@@ -514,357 +390,47 @@ function setQuantity(id: string, value: string | number) {
   const entry = picked.value[id]
   if (!entry)
     return
-  entry.quantity = Math.max(1, Number(value) || 1)
+  const next = Math.max(1, Number(value) || 1)
+  entry.quantity = next
+  // 新件数不能超过数量，数量调小时同步收敛
+  if (entry.newPartQuantity && entry.newPartQuantity > next)
+    entry.newPartQuantity = next
 }
 
-/** 已选行 → 对应参照图：直接切到来源图并放大，省去人工找图 */
-function jumpToImage(entry: { imageKey?: string }) {
-  if (!entry.imageKey)
+/** 设置新件数：0 ~ 数量；0 表示非新件 */
+function setNewPartQuantity(id: string, value: string | number) {
+  const entry = picked.value[id]
+  if (!entry)
     return
-  const index = props.images.findIndex(img => img.key === entry.imageKey)
-  if (index < 0)
-    return
-  imageIndex.value = index
-  zoomed.value = true
-  resetImageZoom()
+  const max = Math.max(0, entry.quantity)
+  const next = Math.max(0, Math.min(max, Math.round(Number(value) || 0)))
+  entry.newPartQuantity = next || undefined
 }
 
-/** bbox 兼容 0-1 / 0-100 / 0-1000 三种归一化；后端当前不返回，返回 null 时改用核对浮标 */
-function normalizeBox(box?: number[] | null): OcrBox | null {
-  if (!Array.isArray(box) || box.length < 4)
-    return null
-  const [x1, y1, x2, y2] = box.map(Number)
-  if ([x1, y1, x2, y2].some(v => !Number.isFinite(v)))
-    return null
-  const maxCoord = Math.max(Math.abs(x2), Math.abs(y2))
-  let scale = 0.1
-  if (maxCoord <= 1)
-    scale = 100
-  else if (maxCoord <= 100)
-    scale = 1
-  const left = Math.min(x1, x2) * scale
-  const top = Math.min(y1, y2) * scale
-  const width = Math.abs(x2 - x1) * scale
-  const height = Math.abs(y2 - y1) * scale
-  if (left < 0 || top < 0 || width <= 0 || height <= 0 || left + width > 100.5 || top + height > 100.5)
-    return null
-  return { left, top, width, height }
-}
-
-/** 部件词根：后端未返回推断结果时的本地兜底，与后端口径保持一致 */
-const PART_ROOTS = ['保险杠', '叶子板', '翼子板', '后围板', '后盖', '机盖', '前盖', '车门', '门板', '尾门', '侧裙', '后视镜', '杠', '盖', '门', '板', '柱', '顶', '裙', '梁', '灯', '镜']
-
-function lcsLength(a: string, b: string) {
-  const dp: number[] = []
-  for (let j = 0; j <= b.length; j++)
-    dp[j] = 0
-  for (let i = 1; i <= a.length; i++) {
-    let prev = 0
-    for (let j = 1; j <= b.length; j++) {
-      const tmp = dp[j]
-      dp[j] = a[i - 1] === b[j - 1] ? prev + 1 : Math.max(dp[j], dp[j - 1])
-      prev = tmp
-    }
-  }
-  return dp[b.length]
-}
-
-/** 前端兜底推断：旧后端 / 离线演示时仍能看到参考部位 */
-function localSuggestions(text: string): OcrSuggestion[] {
-  const norm = text.replace(/^(喷漆|喷|维修|修复|更换|做漆)\s*/, '').trim()
-  if (!norm)
-    return []
-  const root = PART_ROOTS.find(r => norm.includes(r)) || ''
-  // 与后端同一口径：模板里有「保险杠下段」就把它列为首选，没有则规则自动失效
-  const innerBumper = /内杠/.test(norm)
-  const tailGate = /尾门|尾盖/.test(norm)
-  return props.standards
-    .filter(s => !props.selectedIds.includes(s.categoryId))
-    .map((s) => {
-      const name = standardName(s)
-      let score = (2 * lcsLength(norm, name) / (norm.length + name.length)) * 60
-      const reasons: string[] = []
-      const nameRoot = PART_ROOTS.find(r => name.includes(r)) || ''
-      if (root && root === nameRoot) {
-        score += 30
-        reasons.push(`同属「${root}」类`)
-      }
-      const count = frequencyOf(s.categoryId)
-      if (count > 0) {
-        score += Math.min(12, Math.log10(count + 1) * 4)
-        reasons.push(`本店常用 ${count} 次`)
-      }
-      if (innerBumper && name === '保险杠下段') {
-        score = Math.max(score, 90)
-        reasons.unshift('业务习惯：后内杠多归保险杠下段')
-      }
-      if (tailGate && (name === '后盖' || name === '尾盖')) {
-        score = Math.max(score, 88)
-        reasons.unshift('业务习惯：尾门多归后盖')
-      }
-      return {
-        categoryId: s.categoryId,
-        name,
-        score: Math.min(99, Math.round(score)),
-        reason: reasons.slice(0, 2).join(' · ') || '字面相近',
-      }
-    })
-    .filter(s => s.score >= 25)
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 3)
-}
-
-function mergeSuggestions(groups: OcrSuggestion[][]): OcrSuggestion[] {
-  const map = new Map<string, OcrSuggestion>()
-  for (const list of groups) {
-    for (const item of list) {
-      const old = map.get(item.categoryId)
-      if (!old || item.score > old.score)
-        map.set(item.categoryId, item)
-    }
-  }
-  return [...map.values()].sort((a, b) => b.score - a.score).slice(0, 3)
-}
-
-function matchSourceLabel(source: string) {
-  if (source === 'learned')
-    return '本店历史选定'
-  if (source === 'learned-fuzzy')
-    return '按本店历史近似匹配'
-  if (source === 'manual-reference')
-    return '本次选定参考部位'
-  if (source === 'spoken')
-    return '口语简称'
-  if (source === 'alias')
-    return '门店别名'
-  if (source === 'both-sides')
-    return '内外都喷·自动拆分'
-  if (source === 'replacement-inner')
-    return '更换件·自动加内侧'
-  return ''
-}
-
-/** OCR：把后端返回的部位候选转成界面模型。
- *  精确命中才叫「已匹配」；词典外写法给出可解释的参考部位，由人工点选一次并记住。 */
-function normalizeCandidate(raw: OcrCandidateRaw, image: PartPickerImage): OcrCandidate {
-  let standard = props.standards.find(s => s.categoryId === raw.categoryId)
-  if (!standard && raw.matchedName) {
-    standard = props.standards.find(s =>
-      standardName(s) === raw.matchedName || s.alias === raw.matchedName)
-  }
-  const rawText = raw.rawText || raw.matchedName || '（无原文）'
-
-  const serverSuggestions = (raw.suggestions || [])
-    .filter(s => !!s.categoryId && props.standards.some(x => x.categoryId === s.categoryId))
-    .map(s => ({
-      ...s,
-      name: standardName(props.standards.find(x => x.categoryId === s.categoryId)!),
-    }))
-  // 名称包含属于低置信线索，降级为推荐，不再冒充精确匹配
-  let contains: OcrSuggestion[] = []
-  if (!standard) {
-    contains = props.standards
-      .filter((s) => {
-        const name = standardName(s)
-        return !!name && (rawText.includes(name) || name.includes(rawText))
-      })
-      .map(s => ({
-        categoryId: s.categoryId,
-        name: standardName(s),
-        score: 78,
-        reason: '名称相近',
-      }))
-  }
-  let fallback: OcrSuggestion[] = []
-  if (serverSuggestions.length === 0)
-    fallback = localSuggestions(rawText)
-  let fallbackName = '未匹配'
-  if (raw.matchedName && raw.matchedName !== rawText)
-    fallbackName = raw.matchedName
-
-  return {
-    rawText,
-    displayName: standard
-      ? standardName(standard)
-      : fallbackName,
-    categoryId: standard?.categoryId || '',
-    coefficient: standard ? coefficientOf(standard) : null,
-    // 数量=同一部位喷几个（正整数）：模型误填手写幅数(1.5)或印刷工时(2)时回退 1
-    quantity: Number.isInteger(Number(raw.quantity)) && Number(raw.quantity) >= 1 ? Number(raw.quantity) : 1,
-    newPartQuantity: raw.newPartQuantity || 0,
-    matched: !!standard,
-    matchSource: raw.matchSource || 'none',
-    suggestions: standard ? [] : mergeSuggestions([contains, serverSuggestions, fallback]),
-    replacement: !!raw.replacement,
-    newPartAddition: Number(raw.newPartAddition) || 0,
-    bbox: normalizeBox(raw.bbox),
-    sourceImageKey: image.key,
-    sourceImageLabel: `图 ${imageIndex.value + 1}`,
-    status: 'pending',
-  }
-}
-
-async function runOcr() {
-  const image = currentImage.value
-  if (!image) {
-    showNotify({ type: 'warning', message: '没有可识别的图片' })
-    return
-  }
-  if (!props.shopId) {
-    showNotify({ type: 'warning', message: '门店信息缺失，无法识别' })
-    return
-  }
-  ocrLoading.value = true
-  try {
-    const raw = image.source instanceof File ? image.source : await fetchImageAsFile(image.source)
-    const compressed = await compressImage(raw)
-    // 只取部位结果：OCR 模式 items 不会覆盖工单基础字段，避免误改已填内容
-    const result = await ocrRecognizeImage(compressed, props.shopId, 'items')
-    const items: OcrCandidateRaw[] = (result as any)?.items || []
-    ocrCandidates.value = items.map(raw => normalizeCandidate(raw, image))
-    ocrSearched.value = true
-    guideIndex.value = 0
-    guideActive.value = ocrCandidates.value.length > 0
-    showCandidateList.value = false
-    revealSuggestions()
-    if (ocrCandidates.value.length === 0)
-      showNotify({ type: 'warning', message: '未识别到部位，请切到「手动选择部位」补录' })
-  }
-  catch {
-    showNotify({ type: 'danger', message: '识别失败，请稍后重试' })
-  }
-  finally {
-    ocrLoading.value = false
-  }
-}
-
-/** 统一入选：同一系统部位可被多条原文共用（如「后保险杠皮（下）」与「后牌照饰板」都归保险杠下段），
- *  重复入选按数量合并而不是覆盖/消失 */
+/** 统一入选：同一部位可重复点选，按数量合并而不是覆盖/消失 */
 function mergePick(categoryId: string, entry: {
   quantity: number
   newPartQuantity?: number
-  source: 'ocr' | 'manual'
-  rawText?: string
-  imageKey?: string
-  imageLabel?: string
 }) {
   const prev = picked.value[categoryId]
+  const entryNew = Math.max(0, Number(entry.newPartQuantity) || 0)
   if (prev) {
+    const mergedQty = Math.min(99, prev.quantity + Math.max(1, entry.quantity))
+    const mergedNew = Math.min(mergedQty, Math.max(prev.newPartQuantity || 0, entryNew))
     picked.value[categoryId] = {
       ...prev,
-      quantity: Math.min(99, prev.quantity + Math.max(1, entry.quantity)),
-      newPartQuantity: Math.max(prev.newPartQuantity || 0, entry.newPartQuantity || 0) || undefined,
+      quantity: mergedQty,
+      newPartQuantity: mergedNew || undefined,
     }
     showNotify({ type: 'success', message: `已并入已选部位（数量 ${picked.value[categoryId].quantity}）` })
   }
   else {
-    picked.value[categoryId] = { ...entry }
+    const qty = Math.max(1, Math.min(99, Math.round(Number(entry.quantity) || 1)))
+    picked.value[categoryId] = {
+      quantity: qty,
+      newPartQuantity: Math.min(qty, entryNew) || undefined,
+    }
   }
-}
-
-/** 从已选里扣掉某条候选的贡献（换部位时调用；其他原文合入的数量保留） */
-function releasePick(categoryId: string | undefined, quantity: number) {
-  if (!categoryId)
-    return
-  const prev = picked.value[categoryId]
-  if (!prev)
-    return
-  const left = prev.quantity - Math.max(1, quantity)
-  if (left >= 1)
-    picked.value[categoryId] = { ...prev, quantity: left }
-  else
-    delete picked.value[categoryId]
-}
-
-function addCandidate(c: OcrCandidate) {
-  if (!c.categoryId)
-    return
-  mergePick(c.categoryId, {
-    quantity: c.quantity,
-    newPartQuantity: c.newPartQuantity || undefined,
-    source: 'ocr',
-    rawText: c.rawText,
-    imageKey: c.sourceImageKey,
-    imageLabel: c.sourceImageLabel,
-  })
-}
-
-/** 切到未匹配项时把参考部位滚进下半区可视范围；只滚内容区，上方参照图保持不动 */
-function revealSuggestions() {
-  void nextTick(() => {
-    const el = suggestBoxEl.value
-    if (!el || !guideActive.value || !guideCurrent.value || guideCurrent.value.matched)
-      return
-    const body = el.closest('.entry-body') as HTMLElement | null
-    if (!body)
-      return
-    const box = el.getBoundingClientRect()
-    const view = body.getBoundingClientRect()
-    const overflow = box.bottom - (view.bottom - 12)
-    if (overflow > 0)
-      body.scrollTop += overflow
-  })
-}
-
-function advanceGuide() {
-  const next = ocrCandidates.value.findIndex(c => c.status === 'pending')
-  if (next >= 0) {
-    guideIndex.value = next
-  }
-  else {
-    guideActive.value = false
-    guideIndex.value = 0
-  }
-  revealSuggestions()
-}
-
-function guideConfirm() {
-  const c = guideCurrent.value
-  if (!c || !c.matched || props.selectedIds.includes(c.categoryId))
-    return
-  addCandidate(c)
-  c.status = 'confirmed'
-  flash(c.categoryId)
-  advanceGuide()
-}
-
-function guideSkip() {
-  const c = guideCurrent.value
-  if (!c)
-    return
-  c.status = 'skipped'
-  advanceGuide()
-}
-
-function guideReplace() {
-  const c = guideCurrent.value
-  if (!c)
-    return
-  pendingReplace.value = c
-  tab.value = 'manual'
-  showNotify({ message: `正在为「${c.rawText}」改判部位，请在下方点选` })
-}
-
-function backToSource() {
-  const c = guideCurrent.value
-  if (!c)
-    return
-  const index = props.images.findIndex(img => img.key === c.sourceImageKey)
-  if (index >= 0)
-    imageIndex.value = index
-}
-
-function revisitCandidate(c: OcrCandidate) {
-  c.status = 'pending'
-  guideIndex.value = ocrCandidates.value.indexOf(c)
-  guideActive.value = true
-  showCandidateList.value = false
-  tab.value = 'ocr'
-  zoomed.value = false
-  const index = props.images.findIndex(img => img.key === c.sourceImageKey)
-  if (index >= 0)
-    imageIndex.value = index
-  revealSuggestions()
 }
 
 function onConfirm() {
@@ -883,24 +449,8 @@ function onConfirm() {
   <Teleport to="body">
     <Transition name="part-picker-fade">
       <div v-if="show" class="part-picker" role="dialog" aria-modal="true" aria-label="添加部位">
-        <!-- 上栏：参照图始终可见，不设遮罩 -->
-        <div class="ref-pane" :class="{ zoomed }">
-          <div class="ref-toolbar">
-            <button class="ref-nav" aria-label="上一张" @click="switchImage(-1)">
-              ‹
-            </button>
-            <span class="ref-title">工单图片 {{ images.length ? imageIndex + 1 : 0 }} / {{ images.length }}</span>
-            <span v-if="guideActive" class="guide-chip">核对中 {{ guideIndex + 1 }}/{{ ocrCandidates.length }}</span>
-            <button class="ref-nav" aria-label="下一张" @click="switchImage(1)">
-              ›
-            </button>
-            <button class="ref-zoom" @click="zoomed = !zoomed">
-              {{ zoomed ? '返回选择' : '点图放大' }}
-            </button>
-            <button v-if="imageScale > 1" class="ref-reset" @click="resetImageZoom">
-              {{ Math.round(imageScale * 100) }}% 复位
-            </button>
-          </div>
+        <!-- 图片区：有参照图才显示；放大态占满全屏，下栏整体隐藏 -->
+        <div v-if="images.length" class="ref-pane" :class="{ zoomed }">
           <div
             ref="refViewEl"
             class="ref-view"
@@ -911,7 +461,6 @@ function onConfirm() {
             @touchcancel="onTouchEnd"
             @wheel="onWheel"
           >
-            <!-- 图片、bbox、核对浮标同处一个 transform 容器，缩放后不错位 -->
             <div
               v-if="currentImage"
               class="ref-canvas"
@@ -923,41 +472,39 @@ function onConfirm() {
                   :src="currentImage.previewUrl"
                   :alt="`工单图片 ${imageIndex + 1}，共 ${images.length} 张，双击放大，双指缩放，拖动平移`"
                 >
-                <!-- 有 bbox 时按归一化坐标画框；无 bbox 时用核对浮标，绝不伪造定位 -->
-                <div
-                  v-if="guideActive && guideCurrent && guideCurrent.bbox && guideCurrent.sourceImageKey === currentImage.key"
-                  class="ocr-box"
-                  :style="{
-                    left: `${guideCurrent.bbox.left}%`,
-                    top: `${guideCurrent.bbox.top}%`,
-                    width: `${guideCurrent.bbox.width}%`,
-                    height: `${guideCurrent.bbox.height}%`,
-                  }"
-                >
-                  <span class="ocr-box-tag">核对 {{ guideIndex + 1 }}</span>
-                </div>
-                <div
-                  v-else-if="guideActive && guideCurrent && guideCurrent.sourceImageKey === currentImage.key"
-                  class="verify-card"
-                  aria-live="polite"
-                >
-                  <b>核对 {{ guideIndex + 1 }}/{{ ocrCandidates.length }}</b>
-                  <span>图上原文：{{ guideCurrent.rawText }}</span>
-                </div>
-                <button
-                  v-else-if="guideActive && guideCurrent"
-                  class="back-to-source"
-                  @click.stop="backToSource"
-                >
-                  候选来自{{ guideCurrent.sourceImageLabel }} · 点此切回
-                </button>
               </div>
             </div>
             <div v-else class="ref-empty">
               暂无图片
             </div>
           </div>
-          <div v-if="images.length > 1" class="ref-film">
+
+          <!-- 顶部浮层：关闭 / 翻页 / 放大（不占版面高度） -->
+          <div class="ref-top">
+            <button class="glass-btn" aria-label="关闭" @click="show = false">
+              <van-icon name="cross" size="16" />
+            </button>
+            <div class="glass-pill ref-pager">
+              <button class="pager-btn" aria-label="上一张" @click="switchImage(-1)">
+                <van-icon name="arrow-left" size="14" />
+              </button>
+              <span class="ref-title">{{ images.length ? imageIndex + 1 : 0 }} / {{ images.length }}</span>
+              <button class="pager-btn" aria-label="下一张" @click="switchImage(1)">
+                <van-icon name="arrow" size="14" />
+              </button>
+            </div>
+            <span class="ref-top-spacer" />
+            <button v-if="imageScale > 1" class="glass-btn reset-btn" @click="resetImageZoom">
+              {{ Math.round(imageScale * 100) }}% 复位
+            </button>
+            <button class="glass-btn zoom-btn" @click="zoomed = !zoomed">
+              <van-icon :name="zoomed ? 'arrow-down' : 'photograph'" size="14" />
+              {{ zoomed ? '返回选择' : '放大' }}
+            </button>
+          </div>
+
+          <!-- 底部浮层：缩略图条（放大态隐藏，用左右翻页） -->
+          <div v-if="images.length > 1 && !zoomed" class="ref-film">
             <button
               v-for="(img, i) in images"
               :key="img.key"
@@ -969,229 +516,129 @@ function onConfirm() {
               <img :src="img.previewUrl" alt="">
             </button>
           </div>
+          <div v-if="zoomed" class="zoom-hint">
+            双击放大 · 双指缩放 · 拖拽平移
+          </div>
         </div>
 
-        <!-- 下栏：OCR / 手动 并列双入口，浮层本身不覆盖图片（OCR 页签仅超管可见） -->
-        <div class="picker-panel">
-          <div class="entry-tabs" role="tablist">
-            <button
-              v-if="canOcr"
-              class="entry-tab"
-              :class="{ on: tab === 'ocr' }"
-              role="tab"
-              :aria-selected="tab === 'ocr'"
-              @click="tab = 'ocr'"
-            >
-              <span class="ic">⌁</span> OCR 识别部位
-            </button>
-            <button
-              class="entry-tab"
-              :class="{ on: tab === 'manual' }"
-              role="tab"
-              :aria-selected="tab === 'manual'"
-              @click="tab = 'manual'"
-            >
-              <span class="ic">☰</span> 手动选择部位
-            </button>
-          </div>
-
-          <!-- OCR 候选：逐项确认向导，禁止一键全选 -->
-          <div v-show="tab === 'ocr'" class="entry-body">
-            <div class="warn-strip">
-              <span>⚠</span>
-              <span>识别仅供辅助：实测召回率 17–35%，且有幻觉与非喷漆项混入。请对照图片逐项确认，勿直接采用。</span>
-            </div>
-            <van-button
-              size="small"
-              type="primary"
-              plain block
-              :loading="ocrLoading"
-              loading-text="识别中..."
-              @click="runOcr"
-            >
-              ⌁ 识别当前图片（{{ imageIndex + 1 }}/{{ images.length }}）
-            </van-button>
-
-            <template v-if="guideActive && guideCurrent">
-              <div class="guide-head">
-                <b>逐项确认 {{ guideIndex + 1 }} / {{ ocrCandidates.length }}</b>
-                <span>已加入 {{ confirmedCount }} · 跳过 {{ skippedCount }}</span>
-              </div>
-              <div class="guide-bar">
-                <i :style="{ width: `${guideProgress}%` }" />
-              </div>
-              <div class="guide-card">
-                <div class="guide-row">
-                  <span class="label">图上原文</span>
-                  <b>{{ guideCurrent.rawText }}</b>
-                </div>
-                <div class="guide-row">
-                  <span class="label">系统部位</span>
-                  <b :class="{ missing: !guideCurrent.matched }">
-                    {{ guideCurrent.displayName }}
-                    <i v-if="matchSourceLabel(guideCurrent.matchSource)" class="source-tag">{{ matchSourceLabel(guideCurrent.matchSource) }}</i>
-                  </b>
-                </div>
-                <div class="guide-row">
-                  <span class="label">系数</span>
-                  <b class="coef">{{ guideCurrent.coefficient === null ? '未匹配' : `${guideCurrent.coefficient.toFixed(1)} 幅` }}</b>
-                </div>
-                <div v-if="guideCurrent.newPartQuantity > 0 && guideCurrent.newPartAddition > 0" class="guide-row">
-                  <span class="label">新件</span>
-                  <b class="new-part">已标 {{ guideCurrent.newPartQuantity }} 件 · 加 {{ guideCurrent.newPartAddition.toFixed(1) }} 幅</b>
-                </div>
-
-                <!-- 词典外写法 / 更换件：给出可解释的参考部位，点一次即选用并记住这条写法 -->
-                <div v-if="!guideCurrent.matched" ref="suggestBoxEl" class="suggest-box">
-                  <div class="suggest-head">
-                    <b>{{ guideCurrent.replacement ? '本店更换件常用部位' : (guideCurrent.suggestions.length ? '推测的参考部位' : '没有把握的参考部位') }}</b>
-                    <span>{{ guideCurrent.suggestions.length ? '点一个即选用，本店下次自动按此匹配' : '请用「换部位」指定一次' }}</span>
-                  </div>
-                  <button
-                    v-for="(s, si) in guideCurrent.suggestions"
-                    :key="s.categoryId"
-                    class="suggest-item"
-                    @click="guideUseSuggestion(s)"
-                  >
-                    <span class="suggest-name">{{ s.name }}</span>
-                    <span class="suggest-reason">{{ s.reason }}</span>
-                    <span class="suggest-score" :class="{ first: si === 0 }">{{ si === 0 ? '首选' : '备选' }}</span>
-                  </button>
-                  <div v-if="guideCurrent.suggestions.length" class="suggest-foot">
-                    都不对？用下方「换部位」搜索全部部位
-                  </div>
-                </div>
-
-                <div class="guide-actions">
-                  <button class="g-btn" @click="guideSkip">
-                    跳过
-                  </button>
-                  <button class="g-btn" @click="guideReplace">
-                    换部位
-                  </button>
-                  <button class="g-btn primary" :disabled="!guideCurrent.matched" @click="guideConfirm">
-                    确认加入
-                  </button>
-                </div>
-                <p class="guide-hint">
-                  对照上方图片确认；选定一次参考部位后，本店会记下这条原文，下次自动按此匹配（各门店各自独立）。
-                </p>
-              </div>
-            </template>
-
-            <div v-else-if="!ocrSearched" class="empty-tip">
-              点上方按钮识别当前图片
-            </div>
-            <div v-else-if="ocrCandidates.length === 0" class="empty-tip">
-              没有识别到部位，请切到「手动选择部位」补录
-            </div>
-            <div v-else class="guide-done">
-              <b>候选已处理完</b>
-              <span>确认 {{ confirmedCount }} 项 · 跳过 {{ skippedCount }} 项</span>
-              <div class="done-actions">
-                <button class="g-btn" @click="tab = 'manual'">
-                  手动补录
-                </button>
-                <button class="g-btn primary" @click="runOcr">
-                  重新识别此图
-                </button>
-              </div>
-            </div>
-
-            <button v-if="ocrCandidates.length > 0" class="list-toggle" @click="showCandidateList = !showCandidateList">
-              {{ showCandidateList ? '收起' : '展开' }}候选清单（{{ ocrCandidates.length }}）
-            </button>
-            <template v-if="showCandidateList">
-              <div class="cand-title">
-                图上原文 → 系统部位 → 系数 / 状态
-              </div>
-              <div
-                v-for="(c, i) in ocrCandidates"
-                :key="`${c.rawText}-${i}`"
-                class="cand-card"
-                :class="[`state-${c.status}`, { flash: flashId === c.categoryId }]"
+        <!-- 下栏：圆角抽屉；放大看图时隐藏 -->
+        <div v-show="!zoomed || !images.length" class="picker-panel" :class="{ 'is-full': !images.length }">
+          <!-- 手动选择：搜索 + 已选配置 + 2 列磁贴 -->
+          <div class="entry-body">
+            <div class="search-wrap">
+              <van-icon name="search" class="search-ico" size="16" />
+              <input
+                v-model="search"
+                class="search-box"
+                type="search"
+                placeholder="搜索部位名 / 别名，如 前杠、机盖"
+                aria-label="搜索部位"
               >
-                <div class="cand-line">
-                  <span class="cand-name">{{ c.displayName }}</span>
-                  <span class="state-tag">{{ c.status === 'confirmed' ? '已加入' : (c.status === 'skipped' ? '已跳过' : '待确认') }}</span>
+              <button v-if="search" type="button" class="search-clear" aria-label="清空搜索" @click="search = ''">
+                <van-icon name="clear" size="16" />
+              </button>
+            </div>
+
+            <!-- 搜索命中工单已有部位：提示回项目卡改数量（列表不重复展示） -->
+            <div v-if="existingHitName && filteredStandards.length > 0" class="existing-tip">
+              <van-icon name="info-o" size="13" />
+              <span>「{{ existingHitName }}」已在工单中，改数量请回项目卡</span>
+            </div>
+
+            <!-- 已选部位：一行一个，直接调数量 / 新件 -->
+            <template v-if="pickedCount > 0">
+              <div class="list-head">
+                <span>本次已选</span>
+                <span>点磁贴加数量</span>
+              </div>
+              <div class="pick-list">
+                <div v-for="item in pickedList" :key="item.id" class="pick-row" :class="{ 'is-new': (item.newPartQuantity || 0) > 0 }">
+                  <span class="pick-name">{{ pickedName(item.id) }}</span>
+                  <van-stepper
+                    :model-value="item.quantity"
+                    min="1"
+                    max="99"
+                    input-width="28px"
+                    button-size="24px"
+                    @update:model-value="v => setQuantity(item.id, v)"
+                  />
+                  <template v-if="newPartAdditionOf(item.id) > 0">
+                    <button
+                      v-if="!(item.newPartQuantity > 0)"
+                      type="button"
+                      class="new-chip"
+                      :aria-label="`设为新件，每件加 ${formatCount(newPartAdditionOf(item.id))} 幅`"
+                      @click="setNewPartQuantity(item.id, 1)"
+                    >
+                      ＋新件<i>+{{ formatCount(newPartAdditionOf(item.id)) }}</i>
+                    </button>
+                    <span v-else class="pick-new">
+                      <em>新件</em>
+                      <van-stepper
+                        :model-value="item.newPartQuantity"
+                        min="0"
+                        :max="item.quantity"
+                        input-width="28px"
+                        button-size="24px"
+                        @update:model-value="v => setNewPartQuantity(item.id, v)"
+                      />
+                    </span>
+                  </template>
+                  <button class="picked-del" aria-label="移除" @click="removePicked(item.id)">
+                    <van-icon name="cross" size="15" />
+                  </button>
                 </div>
-                <div class="cand-raw">
-                  {{ c.sourceImageLabel }} · 原文：{{ c.rawText }} · {{ c.coefficient === null ? '未匹配' : `${c.coefficient.toFixed(1)} 幅` }}
-                  <span v-if="matchSourceLabel(c.matchSource)"> · {{ matchSourceLabel(c.matchSource) }}</span>
-                </div>
-                <button class="cand-add" @click="revisitCandidate(c)">
-                  回到校对
-                </button>
               </div>
             </template>
-          </div>
 
-          <!-- 手动选择：搜索 + 常用快捷条 + 全部部位 -->
-          <div v-show="tab === 'manual'" class="entry-body">
-            <div v-if="pendingReplace" class="replace-strip">
-              为「{{ pendingReplace.rawText }}」选择正确部位（选中后自动回到 OCR 核对）
+            <div class="list-head">
+              <span>{{ manualHeadLabel }} · {{ filteredStandards.length }}</span>
+              <span>{{ manualSortHint }}</span>
             </div>
-            <input
-              v-model="search"
-              class="search-box"
-              type="search"
-              placeholder="搜索部位名 / 别名，如 前杠、机盖"
-              aria-label="搜索部位"
-            >
-            <div class="chip-title">
-              全部部位（{{ filteredStandards.length }}）· {{ Object.keys(frequencies || {}).length ? '按本店使用频次排序' : '按门店模板顺序' }} · 已选部位可重复选用，数量自动合并
-            </div>
-            <div class="all-list">
+            <div class="part-grid">
               <button
                 v-for="s in filteredStandards"
                 :key="s.categoryId"
-                class="all-row"
+                class="part-tile"
+                :class="{ picked: pickedQtyOf(s.categoryId) > 0 }"
                 @click="pickStandard(s)"
               >
-                <span>{{ standardName(s) }}</span>
-                <span v-if="pickedCountOf(s.categoryId)" class="picked-mark">已选×{{ pickedCountOf(s.categoryId) }}</span>
-                <span class="all-coef">{{ coefficientOf(s).toFixed(1) }} 幅</span>
+                <span class="tile-top">
+                  <span class="tile-name">{{ standardName(s) }}</span>
+                  <span v-if="pickedQtyOf(s.categoryId) > 0" class="tile-count">×{{ pickedQtyOf(s.categoryId) }}</span>
+                </span>
+                <span class="tile-meta">
+                  <span class="tile-coef"><b>{{ coefficientOf(s).toFixed(1) }}</b> 幅</span>
+                  <span v-if="newPartAdditionOf(s.categoryId) > 0" class="tile-new">新件 +{{ formatCount(newPartAdditionOf(s.categoryId)) }}</span>
+                </span>
               </button>
-              <span v-if="filteredStandards.length === 0" class="empty-tip">没有匹配的部位</span>
+            </div>
+            <div v-if="filteredStandards.length === 0" class="empty-tip grid-empty">
+              <template v-if="existingHitName">
+                「{{ existingHitName }}」已在工单中，直接在项目卡里改数量即可
+              </template>
+              <template v-else-if="search.trim()">
+                没有匹配的部位，换个关键词试试
+              </template>
+              <template v-else>
+                可添加的部位都已选过了，直接在项目卡里调整数量即可
+              </template>
             </div>
           </div>
 
-          <!-- 两路合并的已选清单 -->
-          <div v-if="pickedCount > 0" class="picked-box">
-            <div class="picked-head">
-              已选 {{ pickedCount }} 项 · 点部位名看来源图，点数字调数量
-            </div>
-            <div v-for="item in pickedList" :key="item.id" class="picked-row" :class="{ flash: flashId === item.id }">
-              <button
-                class="picked-jump"
-                :disabled="!item.imageKey"
-                :aria-label="item.imageKey ? `查看${item.imageLabel}来源图` : '无来源图'"
-                @click="jumpToImage(item)"
-              >
-                <span class="picked-name">{{ pickedName(item.id) }}</span>
-                <em v-if="item.source === 'ocr'">OCR 建议</em>
-                <i v-if="item.imageLabel" class="src-badge">{{ item.imageLabel }}</i>
-              </button>
-              <van-stepper
-                :model-value="item.quantity"
-                min="1"
-                max="99"
-                input-width="30px"
-                button-size="22px"
-                @update:model-value="v => setQuantity(item.id, v)"
-              />
-              <button class="picked-del" aria-label="移除" @click="removePicked(item.id)">
-                ×
-              </button>
-            </div>
-          </div>
-
+          <!-- 底栏：合计幅数 + 确定添加 -->
           <div class="picker-footer">
-            <button class="foot-btn" @click="show = false">
+            <button class="foot-cancel" @click="show = false">
               取消
             </button>
+            <div class="foot-sum">
+              <span class="foot-sum-main">合计 <b>{{ totalPaintText }}</b> 幅</span>
+              <span class="foot-sum-sub">
+                {{ pickedCount > 0 ? `已选 ${pickedCount} 项` : '未选择部位' }}<template v-if="pickedNewPartCount"> · <b class="foot-sum-new">新件 {{ pickedNewPartCount }} 件</b></template>
+              </span>
+            </div>
             <button class="foot-btn primary" :disabled="pickedCount === 0" @click="onConfirm">
-              确定（{{ pickedCount }}）
+              确定添加
             </button>
           </div>
         </div>
@@ -1207,82 +654,32 @@ function onConfirm() {
   z-index: 210; /* 高于详情页 fixed action-bar 的 z-index:100 */
   display: flex;
   flex-direction: column;
-  background: var(--color-bg);
-  overscroll-behavior: contain;
-}
-
-.ref-pane {
-  height: 42dvh;
-  flex: 0 0 42dvh;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
   background: var(--color-surface);
-  border-bottom: 1px solid var(--color-border);
-  transition:
-    height 0.2s ease,
-    flex-basis 0.2s ease;
+  overscroll-behavior: contain;
+  font-family: var(--font-sans);
+  -webkit-tap-highlight-color: transparent;
 
-  &.zoomed {
-    height: 82dvh;
-    flex-basis: 82dvh;
+  * {
+    box-sizing: border-box;
   }
 }
 
-.ref-toolbar {
-  height: 34px;
-  flex: 0 0 34px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0 12px;
-  font-size: 11px;
-  color: var(--text-secondary);
-}
-
-.ref-nav {
-  width: 28px;
-  height: 28px;
-  border: 0;
-  background: var(--neutral-100);
-  border-radius: var(--radius-sm);
-  color: var(--text-regular);
-  font-size: 17px;
-  line-height: 1;
-}
-
-.ref-title {
-  font-weight: 600;
-  color: var(--text-primary);
-}
-
-.ref-zoom,
-.ref-reset {
-  margin-left: auto;
-  border: 1px solid var(--color-primary);
-  background: var(--color-info-bg);
-  color: var(--color-primary);
-  border-radius: var(--radius-sm);
-  font-size: 11px;
-  min-height: 28px;
-  padding: 0 8px;
-}
-
-.ref-reset {
-  margin-left: 0;
-  border-color: var(--color-border);
-  background: var(--neutral-100);
-  color: var(--text-regular);
-  font-variant-numeric: tabular-nums;
+/* ============ 上栏：深色图片舞台 + 浮层工具条 ============ */
+.ref-pane {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 150px;
+  background: #0b1220;
+  overflow: hidden;
 }
 
 .ref-view {
-  flex: 1;
-  min-height: 0;
+  position: absolute;
+  inset: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 0 10px;
+  padding: 12px 8px;
   overflow: hidden;
   touch-action: none; /* 交给手势处理，禁止浏览器把双指当页面缩放 */
   cursor: zoom-in;
@@ -1310,299 +707,10 @@ function onConfirm() {
     object-fit: contain;
     pointer-events: none; /* 防止原生拖拽抢走手势 */
     user-select: none;
+    display: block;
   }
 }
 
-.ref-empty {
-  font-size: 12px;
-  color: var(--text-tertiary);
-}
-
-.ref-film {
-  height: 52px;
-  flex: 0 0 52px;
-  display: flex;
-  gap: 6px;
-  align-items: center;
-  padding: 0 12px 6px;
-  overflow-x: auto;
-}
-
-.ref-thumb {
-  flex: 0 0 44px;
-  width: 44px;
-  height: 44px;
-  padding: 0;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  overflow: hidden;
-  background: var(--neutral-100);
-
-  img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-  }
-  &.on {
-    border: 2px solid var(--color-primary);
-  }
-}
-
-.picker-panel {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  background: var(--color-surface);
-}
-
-.entry-tabs {
-  display: flex;
-  gap: 8px;
-  padding: 8px 12px;
-  flex: 0 0 auto;
-}
-
-.entry-tab {
-  flex: 1;
-  min-height: 44px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  font-size: 12px;
-  font-weight: 600;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  background: var(--color-bg);
-  color: var(--text-secondary);
-
-  .ic {
-    font-size: 14px;
-    font-weight: 400;
-  }
-  &.on {
-    border-color: var(--color-primary);
-    background: var(--color-info-bg);
-    color: var(--color-primary);
-  }
-}
-
-.entry-body {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding: 0 12px 8px;
-}
-
-.warn-strip {
-  display: flex;
-  gap: 6px;
-  align-items: flex-start;
-  font-size: 10px;
-  line-height: 1.5;
-  color: var(--color-warning);
-  background: var(--color-warning-bg);
-  border-radius: var(--radius-sm);
-  padding: 6px 8px;
-  margin-bottom: 8px;
-}
-
-.cand-title,
-.chip-title {
-  font-size: 10px;
-  color: var(--text-tertiary);
-  margin: 10px 0 6px;
-}
-
-.empty-tip {
-  font-size: 11px;
-  color: var(--text-tertiary);
-  padding: 8px 0;
-  display: block;
-}
-
-.cand-card {
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  background: var(--color-bg);
-  padding: 8px;
-  margin-bottom: 6px;
-
-  &.added {
-    border-color: var(--color-success);
-    background: var(--color-success-bg);
-  }
-}
-
-.cand-line {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-.cand-name {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text-primary);
-}
-.cand-coef {
-  font-size: 11px;
-  color: var(--color-primary);
-}
-.cand-raw {
-  font-size: 10px;
-  color: var(--text-tertiary);
-  margin: 4px 0 6px;
-}
-
-.cand-add {
-  min-height: 30px;
-  padding: 0 10px;
-  font-size: 11px;
-  border: 1px solid var(--color-primary);
-  border-radius: var(--radius-sm);
-  background: var(--color-info-bg);
-  color: var(--color-primary);
-
-  &:disabled {
-    border-color: var(--color-border);
-    color: var(--text-tertiary);
-    background: var(--neutral-100);
-  }
-}
-
-.search-box {
-  width: 100%;
-  height: 36px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  background: var(--color-bg);
-  color: var(--text-regular);
-  font-size: 12px;
-  padding: 0 10px;
-  outline: none;
-
-  &:focus {
-    border-color: var(--color-primary);
-  }
-}
-
-.all-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.all-row {
-  min-height: 40px;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 6px;
-  padding: 0 10px;
-  font-size: 12px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  background: var(--color-bg);
-  color: var(--text-regular);
-
-  .all-coef {
-    font-size: 11px;
-    color: var(--color-primary);
-  }
-
-  .picked-mark {
-    font-size: 10px;
-    color: var(--color-success);
-    background: color-mix(in srgb, var(--color-success) 12%, transparent);
-    border-radius: 4px;
-    padding: 1px 5px;
-  }
-}
-
-.picked-mark {
-  font-size: 10px;
-  color: var(--color-success);
-}
-
-.picked-box {
-  flex: 0 0 auto;
-  max-height: 132px;
-  overflow-y: auto;
-  border-top: 1px solid var(--color-border);
-  background: var(--color-info-bg);
-  padding: 6px 12px;
-}
-
-.picked-head {
-  font-size: 10px;
-  color: var(--text-secondary);
-  margin-bottom: 4px;
-}
-
-.picked-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 34px;
-}
-
-.picked-name {
-  flex: 0 1 auto;
-  min-width: 0;
-  font-size: 11px;
-  color: var(--text-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-
-  em {
-    font-style: normal;
-    font-size: 9px;
-    color: var(--color-primary);
-    margin-left: 4px;
-  }
-}
-
-.picked-del {
-  width: 26px;
-  height: 26px;
-  border: 0;
-  background: transparent;
-  color: var(--text-tertiary);
-  font-size: 18px;
-  line-height: 1;
-}
-
-.picker-footer {
-  flex: 0 0 auto;
-  display: flex;
-  gap: 12px;
-  padding: 8px 12px calc(8px + env(safe-area-inset-bottom));
-  border-top: 1px solid var(--color-border);
-}
-
-.foot-btn {
-  flex: 1;
-  min-height: 40px;
-  font-size: 13px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  background: var(--color-surface);
-  color: var(--text-regular);
-
-  &.primary {
-    background: var(--color-primary);
-    border-color: var(--color-primary);
-    color: var(--text-invert);
-  }
-  &:disabled {
-    opacity: 0.5;
-  }
-}
-
-/* ---- P1：逐项确认向导 / 行图联动 ---- */
 .ref-stage {
   position: relative;
   display: flex;
@@ -1619,368 +727,580 @@ function onConfirm() {
   }
 }
 
-.ocr-box {
-  position: absolute;
-  border: 2px solid var(--color-primary);
-  border-radius: 4px;
-  box-shadow: 0 0 0 2px var(--color-info-bg);
-  pointer-events: none;
+.ref-empty {
+  font-size: 12.5px;
+  color: rgba(255, 255, 255, 0.6);
 }
 
-.ocr-box-tag {
+.ref-top {
   position: absolute;
-  top: -17px;
-  left: -2px;
-  font-size: 9px;
-  line-height: 14px;
-  padding: 0 5px;
-  border-radius: 3px;
-  background: var(--color-primary);
-  color: var(--text-invert);
+  top: calc(8px + env(safe-area-inset-top));
+  left: 10px;
+  right: 10px;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
+
+  > * {
+    pointer-events: auto;
+  }
+}
+
+.glass-btn,
+.glass-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.66);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.glass-btn {
+  min-width: 36px;
+  padding: 0 8px;
+
+  &:active {
+    background: rgba(15, 23, 42, 0.84);
+  }
+}
+
+.ref-pager {
+  padding: 0 2px;
+  gap: 0;
+}
+
+.pager-btn {
+  width: 32px;
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: transparent;
+  color: #fff;
+}
+
+.ref-title {
+  padding: 0 2px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
-.verify-card {
+.ref-top-spacer {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.zoom-btn {
+  padding: 0 10px;
+}
+
+.ref-film {
   position: absolute;
-  bottom: 6px;
+  left: 10px;
+  right: 10px;
+  bottom: calc(26px + env(safe-area-inset-bottom));
+  z-index: 5;
+  display: flex;
+  gap: 6px;
+}
+
+.ref-thumb {
+  flex: 0 0 40px;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  border-radius: 8px;
+  overflow: hidden;
+  background: rgba(15, 23, 42, 0.5);
+
+  img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+  &.on {
+    border-color: #fff;
+    box-shadow: 0 0 0 2px var(--signal-action);
+  }
+}
+
+.zoom-hint {
+  position: absolute;
   left: 50%;
+  bottom: calc(12px + env(safe-area-inset-bottom));
   transform: translateX(-50%);
-  max-width: 94%;
+  z-index: 5;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.62);
+  color: rgba(255, 255, 255, 0.86);
+  font-size: 11.5px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* ============ 下栏：圆角底部抽屉 ============ */
+.picker-panel {
+  position: relative;
+  z-index: 8;
+  flex: 0 1 auto;
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 5px 8px;
-  border: 1px solid var(--color-primary);
-  border-radius: var(--radius-sm);
-  background: var(--color-info-bg);
-  color: var(--text-primary);
-  font-size: 10px;
-  line-height: 1.4;
-  pointer-events: none;
+  min-height: 0;
+  max-height: 64dvh;
+  margin-top: -16px;
+  border-radius: 18px 18px 0 0;
+  background: var(--color-surface);
+  box-shadow: 0 -8px 24px rgba(11, 21, 38, 0.16);
+  overflow: hidden;
+  padding-bottom: env(safe-area-inset-bottom);
+}
 
-  b {
-    color: var(--color-primary);
+.picker-panel.is-full {
+  flex: 1 1 auto;
+  max-height: none;
+  margin-top: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.entry-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 10px 12px 12px;
+  -webkit-overflow-scrolling: touch;
+}
+
+.empty-tip {
+  font-size: 12.5px;
+  color: var(--text-tertiary);
+  padding: 12px 0;
+  display: block;
+  text-align: center;
+}
+
+/* ---- 手动选择 ---- */
+.search-wrap {
+  position: relative;
+  margin-bottom: 10px;
+}
+
+.search-ico {
+  position: absolute;
+  left: 11px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--text-tertiary);
+  pointer-events: none;
+}
+
+.search-box {
+  width: 100%;
+  height: 44px;
+  padding: 0 36px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-surface-alt);
+  color: var(--text-primary);
+  font-size: 14px;
+  outline: none;
+  appearance: none;
+
+  &::placeholder {
+    color: var(--text-tertiary);
+  }
+  &:focus {
+    border-color: var(--signal-action);
+    background: var(--color-surface);
+  }
+  &::-webkit-search-cancel-button {
+    display: none;
+  }
+}
+
+.search-clear {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 36px;
+  height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: transparent;
+  color: var(--text-tertiary);
+}
+
+/* ---- 手动选择：搜索命中已有部位提示 ---- */
+.existing-tip {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--color-surface-alt);
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.4;
+
+  .van-icon {
+    flex: none;
+    color: var(--signal-action);
   }
   span {
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 }
 
-.back-to-source {
-  position: absolute;
-  top: 6px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 2;
-  min-height: 28px;
-  padding: 3px 8px;
-  font-size: 10px;
-  border: 1px solid var(--color-warning);
-  border-radius: var(--radius-sm);
-  background: var(--color-warning-bg);
-  color: var(--color-warning);
-  white-space: nowrap;
-}
-
-.guide-chip {
-  flex: 0 0 auto;
-  font-size: 9px;
-  color: var(--color-primary);
-  background: var(--color-info-bg);
-  border-radius: 10px;
-  padding: 2px 6px;
-  white-space: nowrap;
-}
-
-.guide-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 8px;
-  font-size: 10px;
-  color: var(--text-secondary);
-  margin-top: 10px;
-
-  b {
-    color: var(--color-primary);
-    font-size: 11px;
-  }
-}
-
-.guide-bar {
-  height: 3px;
-  border-radius: 2px;
-  background: var(--neutral-100);
-  margin: 5px 0 8px;
-  overflow: hidden;
-
-  i {
-    display: block;
-    height: 100%;
-    background: var(--color-primary);
-    transition: width 0.2s ease;
-  }
-}
-
-.guide-card {
-  border: 1px solid var(--color-primary);
-  border-radius: var(--radius-sm);
-  background: var(--color-info-bg);
-  padding: 8px;
-}
-
-.guide-row {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  min-height: 24px;
-  font-size: 12px;
-
-  .label {
-    flex: 0 0 48px;
-    font-size: 10px;
-    color: var(--text-tertiary);
-  }
-  b {
-    color: var(--text-primary);
-    word-break: break-all;
-  }
-  b.missing {
-    color: var(--color-warning);
-  }
-  b.coef {
-    color: var(--color-primary);
-  }
-  b.new-part {
-    color: var(--color-warning);
-  }
-}
-
-.guide-actions,
-.done-actions {
-  display: flex;
-  gap: 6px;
-  margin-top: 8px;
-}
-
-.g-btn {
-  flex: 1;
-  min-height: 36px;
-  font-size: 11px;
+/* ---- 手动选择：已选行（名称 + 数量 + 新件 + 移除） ---- */
+.pick-list {
+  margin-bottom: 10px;
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
+  border-radius: 14px;
   background: var(--color-surface);
-  color: var(--text-regular);
-
-  &.primary {
-    border-color: var(--color-primary);
-    background: var(--color-primary);
-    color: var(--text-invert);
-  }
-  &:disabled {
-    opacity: 0.5;
-  }
+  overflow: hidden;
 }
 
-.source-tag {
-  display: inline-block;
-  font-style: normal;
-  font-size: 9px;
-  font-weight: 400;
-  color: var(--color-primary);
-  background: var(--color-surface);
-  border: 1px solid var(--color-primary);
-  border-radius: 8px;
-  padding: 1px 5px;
-  margin-left: 4px;
-  vertical-align: middle;
-}
-
-.suggest-box {
-  margin-top: 8px;
-  border-top: 1px dashed var(--color-border);
-  padding-top: 8px;
-}
-
-.suggest-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 6px;
-  margin-bottom: 6px;
-
-  b {
-    font-size: 11px;
-    color: var(--text-primary);
-  }
-  span {
-    font-size: 9px;
-    color: var(--text-tertiary);
-  }
-}
-
-.suggest-item {
+.pick-row {
   display: flex;
   align-items: center;
-  gap: 6px;
-  width: 100%;
-  min-height: 38px;
-  margin-bottom: 5px;
-  padding: 5px 8px;
-  text-align: left;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  background: var(--color-surface);
+  gap: 4px;
+  min-height: 46px;
+  padding: 0 4px 0 11px;
 
-  &:active {
-    border-color: var(--color-primary);
-    background: var(--color-info-bg);
+  & + .pick-row {
+    border-top: 1px solid var(--color-border);
+  }
+  &.is-new {
+    background: var(--signal-pending-bg);
   }
 }
 
-.suggest-name {
-  flex: 0 0 auto;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--color-primary);
-}
-
-.suggest-reason {
-  flex: 1 1 auto;
+.pick-name {
+  flex: 1;
   min-width: 0;
-  font-size: 9px;
-  line-height: 1.4;
-  color: var(--text-tertiary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-primary);
 }
 
-.suggest-score {
+/* 新件未勾选：醒目的橙色虚线胶囊，点一下即设为新件 */
+.new-chip {
   flex: 0 0 auto;
-  font-size: 9px;
-  color: var(--text-tertiary);
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 32px;
+  padding: 0 8px;
+  border: 1px dashed var(--signal-pending);
+  border-radius: 9px;
+  background: var(--signal-pending-bg);
+  color: var(--signal-pending-text);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
 
-  &.first {
-    color: var(--color-primary);
+  i {
+    margin-left: 1px;
+    font-size: 10.5px;
+    font-style: normal;
     font-weight: 600;
   }
-}
-
-.suggest-foot {
-  font-size: 9px;
-  color: var(--text-tertiary);
-  margin-top: 4px;
-}
-
-.guide-hint {
-  font-size: 9px;
-  line-height: 1.5;
-  color: var(--text-tertiary);
-  margin: 6px 0 0;
-}
-
-.guide-done {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  text-align: center;
-  padding: 12px 8px;
-  border: 1px dashed var(--color-border);
-  border-radius: var(--radius-sm);
-  margin-top: 10px;
-
-  b {
-    font-size: 12px;
-    color: var(--color-primary);
+  &:active {
+    background: color-mix(in srgb, var(--signal-pending) 18%, var(--signal-pending-bg));
   }
-  span {
-    font-size: 10px;
+}
+
+/* 新件已勾选：实心橙色「新件」标 + 件数步进器 */
+.pick-new {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+
+  em {
+    display: inline-flex;
+    align-items: center;
+    height: 22px;
+    padding: 0 5px;
+    border-radius: 7px;
+    background: var(--signal-pending);
+    color: var(--text-invert);
+    font-size: 11px;
+    font-style: normal;
+    font-weight: 700;
+    line-height: 1;
+    white-space: nowrap;
+  }
+}
+
+.picked-del {
+  flex: 0 0 auto;
+  width: 30px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-tertiary);
+
+  &:active {
+    background: var(--neutral-100);
+    color: var(--signal-danger);
+  }
+}
+
+.list-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 2px 8px;
+  font-size: 12px;
+  color: var(--text-tertiary);
+
+  span:first-child {
+    flex: 0 0 auto;
+    font-weight: 600;
     color: var(--text-secondary);
   }
+  span:last-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
 }
 
-.list-toggle {
+.part-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.part-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 5px;
+  min-height: 62px;
+  padding: 9px 10px;
+  text-align: left;
+  border: 1px solid var(--color-border);
+  border-radius: 14px;
+  background: var(--color-surface);
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease;
+
+  &:active {
+    background: var(--neutral-100);
+  }
+  &.picked {
+    border-color: var(--signal-action-border);
+    background: var(--signal-action-bg);
+
+    .tile-name {
+      color: var(--signal-action-press);
+    }
+    .tile-coef {
+      color: var(--signal-action-press);
+    }
+  }
+}
+
+.tile-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
   width: 100%;
-  min-height: 32px;
-  font-size: 10px;
-  color: var(--color-primary);
-  background: transparent;
+}
+
+.tile-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.tile-count {
+  flex: 0 0 auto;
+  padding: 1px 5px;
+  border-radius: 6px;
+  background: var(--signal-action);
+  color: var(--text-invert);
+  font-family: var(--font-number);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.tile-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  width: 100%;
+}
+
+.tile-coef {
+  font-size: 12px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+
+  b {
+    font-family: var(--font-number);
+    font-size: 13px;
+    font-weight: 700;
+  }
+}
+
+.tile-new {
+  flex: 0 0 auto;
+  padding: 1px 5px;
+  border: 1px solid var(--signal-pending-border);
+  border-radius: 5px;
+  background: var(--signal-pending-bg);
+  color: var(--signal-pending-text);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.grid-empty {
+  grid-column: 1 / -1;
+}
+
+/* ---- 底栏：合计幅数 + 确定添加 ---- */
+.picker-footer {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px 10px;
+  border-top: 1px solid var(--color-border);
+  background: var(--color-surface);
+}
+
+.foot-cancel {
+  flex: 0 0 auto;
+  min-height: 44px;
+  padding: 0 6px;
   border: 0;
-  margin-top: 6px;
-}
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 14px;
 
-.state-tag {
-  font-size: 9px;
-  padding: 2px 6px;
-  border-radius: 9px;
-  background: var(--neutral-100);
-  color: var(--text-tertiary);
-}
-
-.cand-card {
-  &.flash {
-    outline: 2px solid var(--color-primary);
-    outline-offset: 1px;
-  }
-  &.state-confirmed .state-tag {
-    background: var(--color-success-bg);
-    color: var(--color-success);
-  }
-  &.state-skipped {
-    opacity: 0.65;
+  &:active {
+    background: var(--neutral-100);
+    border-radius: 10px;
   }
 }
 
-.replace-strip {
-  font-size: 10px;
-  line-height: 1.5;
-  color: var(--color-primary);
-  background: var(--color-info-bg);
-  border-radius: var(--radius-sm);
-  padding: 6px 8px;
-  margin-bottom: 8px;
-}
-
-.chip small {
-  font-size: 9px;
-  color: var(--color-primary);
-  margin-left: 4px;
-}
-
-.picked-jump {
+.foot-sum {
   flex: 1;
   min-width: 0;
   display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  text-align: left;
+  flex-direction: column;
+  gap: 1px;
+  padding-left: 4px;
+}
 
-  &:disabled {
-    cursor: default;
+.foot-sum-main {
+  font-size: 12px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+
+  b {
+    margin: 0 1px;
+    font-family: var(--font-number);
+    font-size: 20px;
+    font-weight: 700;
+    color: var(--signal-action);
+    font-variant-numeric: tabular-nums;
   }
 }
 
-.src-badge {
+.foot-sum-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+.foot-sum-new {
+  color: var(--signal-pending-text);
+  font-weight: 700;
+}
+
+.foot-btn {
   flex: 0 0 auto;
-  font-style: normal;
-  font-size: 9px;
-  color: var(--color-primary);
-  border: 1px solid var(--color-primary);
-  border-radius: 8px;
-  padding: 0 5px;
+  min-width: 108px;
+  min-height: 44px;
+  padding: 0 18px;
+  border-radius: 12px;
+  font-size: 14px;
+  font-weight: 500;
+
+  &.primary {
+    border: 1px solid var(--signal-action);
+    background: var(--signal-action);
+    color: var(--text-invert);
+    font-size: 15px;
+    font-weight: 600;
+
+    &:active {
+      background: var(--signal-action-press);
+    }
+  }
+  &:disabled {
+    opacity: 0.45;
+  }
 }
 
-.picked-row.flash {
-  background: var(--color-success-bg);
-  border-radius: var(--radius-sm);
-}
-
+/* ---- 过渡 ---- */
 .part-picker-fade-enter-active,
 .part-picker-fade-leave-active {
   transition: opacity 0.18s ease;

@@ -1,7 +1,9 @@
 import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
-import { PrismaService } from '@lib/shared/prisma/prisma.service';
-import { CreateShopDto, UpdateShopDto, PageShopDto } from '../shop/dto/shop.dto';
+
 import { PaginationResult, pageArgs } from '@lib/shared/prisma/pagination';
+import { PrismaService } from '@lib/shared/prisma/prisma.service';
+
+import { CreateShopDto, UpdateShopDto, PageShopDto } from '../shop/dto/shop.dto';
 
 @Injectable()
 export class PaintShopService {
@@ -122,9 +124,10 @@ export class PaintShopService {
 
     // 数据权限：accessibleShopIds 为 null 表示不限制，数组表示限制到这些门店
     const where = {
-      ...(dto.name && { name: { contains: dto.name, mode: 'insensitive' as const } }),
-      ...(dto.brand && { brand: { contains: dto.brand, mode: 'insensitive' as const } }),
-      ...(accessibleShopIds && accessibleShopIds.length > 0 ? { id: { in: accessibleShopIds } } : {}),
+      ...(dto.name && { name: { contains: dto.name } }),
+      ...(dto.brand && { brand: { contains: dto.brand } }),
+      // 空数组表示未绑定任何门店 → 返回空列表；只有 null/undefined（超管/财务）才不限制
+      ...(Array.isArray(accessibleShopIds) ? { id: { in: accessibleShopIds } } : {}),
     };
     const [records, total] = await Promise.all([
       this.prisma.paintShop.findMany({

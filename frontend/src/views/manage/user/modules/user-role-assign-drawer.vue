@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import {
   NButton,
   NCheckbox,
@@ -16,6 +16,7 @@ import {
   fetchGetAssignableRoles,
   fetchUserRoleIds
 } from '@/service/api/system-manage';
+import { canAssignUsers } from '@/utils/permission';
 
 interface Props {
   visible: boolean;
@@ -36,6 +37,8 @@ const allRoles = ref<Api.SystemManage.Role[]>([]);
 const checkedRoleIds = ref<string[]>([]);
 const loading = ref(false);
 const submitting = ref(false);
+// 后端 authorization/assign-user-roles 需 authorization:assign-users
+const allowSave = computed(() => canAssignUsers());
 
 watch(
   () => props.visible,
@@ -66,6 +69,10 @@ function handleClose() {
 }
 
 async function handleSave() {
+  if (!allowSave.value) {
+    message.warning('无权限分配角色');
+    return;
+  }
   submitting.value = true;
   try {
     const { error } = await assignUserRoles(
@@ -107,7 +114,7 @@ function handleClearAll() {
   >
     <NDrawerContent :title="`分配角色${userName ? ` - ${userName}` : ''}`" closable>
       <div class="mb-12px flex items-center justify-between">
-        <span class="text-13px text-gray-500">
+        <span class="text-13px text-[var(--w-ink3)]">
           已选 {{ checkedRoleIds.length }} / {{ allRoles.length }} 个角色；保存后全量覆盖，权限立即生效
         </span>
         <NSpace>
@@ -127,7 +134,7 @@ function handleClearAll() {
           <div class="flex items-center justify-between">
             <NCheckbox :value="role.id">
               <span class="ml-4px font-500">{{ role.name }}</span>
-              <span class="ml-8px text-12px text-gray-400">（{{ role.code }}）</span>
+              <span class="ml-8px text-12px text-[var(--w-ink4)]">（{{ role.code }}）</span>
             </NCheckbox>
             <NTag
               size="small"
@@ -137,7 +144,7 @@ function handleClearAll() {
               {{ role.status === 'ENABLED' ? '启用' : '禁用' }}
             </NTag>
           </div>
-          <div v-if="role.description" class="mt-4px pl-24px text-12px text-gray-400">
+          <div v-if="role.description" class="mt-4px pl-24px text-12px text-[var(--w-ink4)]">
             {{ role.description }}
           </div>
         </div>
@@ -146,7 +153,7 @@ function handleClearAll() {
       <template #footer>
         <NSpace>
           <NButton @click="handleClose">取消</NButton>
-          <NButton type="primary" :loading="submitting" @click="handleSave">保存</NButton>
+          <NButton type="primary" :loading="submitting" :disabled="!allowSave" @click="handleSave">保存</NButton>
         </NSpace>
       </template>
     </NDrawerContent>

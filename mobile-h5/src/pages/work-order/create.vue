@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { createOrderFromPending, createWorkOrder, fetchOrderNoRules, fetchVehicleByPlate, getShopCategoriesWithStandard, getSpecialPaintList, ocrRecognizeImage, uploadPendingImage } from '@/api/paint'
-import type { OrderNoRule } from '@/api/paint'
+import type { MyScope, OrderNoRule } from '@/api/paint'
 import type { CreateWorkOrderItemDto, PaintSpecialPaint, PaintStandard, PaintVehicle } from '@/api/types/paint'
 import { compressImage } from '@/utils/image-compress'
 import { analyzeOrderNoErrors } from '@/utils/order-no-rule'
@@ -8,13 +8,17 @@ import { phoneRegex, plateNumberRegex, vinRegex } from '@/utils/validators'
 import { computeItemPaintCount, computeTotalPaintCount, formatAutoPaintCount, getPaintDecimalLength, normalizeOverridePaintCount } from '@/utils/paint-count'
 import { applyOcrFields } from '@/utils/ocr-fields'
 import { recentMonthOptions } from '@/utils/month-options'
-import { getMyScopeCached, earliestTenureDate } from '@/utils/tenure'
-import type { MyScope } from '@/api/paint'
+import { earliestTenureDate, getMyScopeCached } from '@/utils/tenure'
 import { describeUploadError, uploadCompressed } from '@/composables/useImageUpload'
 import { useShopOptions } from '@/composables/useShopOptions'
+import { canCreateWorkOrder, canOcr, canPending } from '@/utils/permission'
+import { useLeaveGuard } from '@/composables/useLeaveGuard'
+import AddPartPicker from '@/components/AddPartPicker.vue'
+import AppActionBar from '@/components/AppActionBar.vue'
 
 const route = useRoute()
 const router = useRouter()
+// 方式：拍照/上传（false）与手动录入（true）
 const isManual = ref(false)
 // 门店走 dict store 共享缓存，全应用只请求一次（原为每页各自 getShopList）
 const { shops, ensureShops } = useShopOptions({ includeAll: false })
@@ -27,6 +31,15 @@ const phoneError = ref('')
 const orderNoError = ref('')
 const orderNoRules = ref<OrderNoRule[]>([])
 const ocrVinCorrectionMsg = ref('')
+// 建单权限（响应式，与后端 @UsePermissions 同口径）：
+// - 手动录入：paint:work-order:create
+// - 拍照上传：paint:pending-image:upload，且需 create-order（直接建单）或 batch-ocr（OCR 建单）之一
+// - OCR 识别填充：paint:work-order:batch-ocr（F11：与编辑页 / 部位工作台 / 批量 OCR 同一口径）
+const allowManual = computed(() => canCreateWorkOrder())
+const allowDirectCreate = computed(() => canPending('upload') && canPending('create-order'))
+const allowOcrMode = computed(() => canPending('upload') && canOcr())
+const allowUpload = computed(() => allowDirectCreate.value || allowOcrMode.value)
+const allowOcr = computed(() => canOcr())
 
 // 车辆主数据自动填充
 const vehicleLookingUp = ref(false)
@@ -56,7 +69,6 @@ watch(() => form.vin, (v) => {
   vinError.value = val && !vinRegex.test(val.toUpperCase()) ? '车架号应为17位字母数字（不含I、O、Q）' : ''
 })
 
-
 const shopName = computed(() => {
   const shop = shops.value.find(s => s.id === form.shopId)
   return shop?.name || ''
@@ -69,18 +81,27 @@ const showMonthPicker = ref(false)
 // 批量上传模式：
 //  'create' = 直接创建工单：图片作为当前工单的 BEFORE 图（需先提交创建工单拿到工单号）
 //  'ocr'    = OCR 创建工单：图片进图片池，OCR 后自动按门店/结算月份 + OCR 资料补建新工单
-const uploadMode = ref<'create' | 'ocr'>('ocr')
+const uploadMode = ref<'create' | 'ocr'>(allowOcrMode.value ? 'ocr' : 'create')
+
+// 权限变化时校正建单方式与上传方式，避免停留在无权限面板
+watch([allowManual, allowUpload], ([manual, upload]) => {
+  if (manual && !upload)
+    isManual.value = true
+  else if (!manual && upload)
+    isManual.value = false
+})
+watch([allowDirectCreate, allowOcrMode], () => {
+  if (uploadMode.value === 'create' && !allowDirectCreate.value && allowOcrMode.value)
+    uploadMode.value = 'ocr'
+  else if (uploadMode.value === 'ocr' && !allowOcrMode.value && allowDirectCreate.value)
+    uploadMode.value = 'create'
+}, { immediate: true })
 // 提交创建工单成功后记录工单 id，供“直接创建工单”模式上传图片使用
 const createdOrderId = ref<string>('')
 const createdOrderNo = ref<string>('')
-// 上传模式选择弹窗
-const showUploadModePicker = ref(false)
 
 // 在岗期 scope：会话级缓存，与月份/日期选项共用（加载失败宽松降级为近 30 天）
 const scope = ref<MyScope | null>(null)
-onMounted(async () => {
-  scope.value = await getMyScopeCached()
-})
 
 // 结算月份选择列统一走 recentMonthOptions（当月及往前共 13 个月 ∩ 在岗期，最早到入职月）
 const monthColumns = computed(() => recentMonthOptions({ months: 13, scope: scope.value }))
@@ -99,7 +120,8 @@ const dateColumns = computed(() => {
   const start = hire ?? defaultStart
   for (let i = 0; ; i++) {
     const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i)
-    if (d < start) break
+    if (d < start)
+      break
     const value = formatLocalDate(d)
     const weekDay = ['日', '一', '二', '三', '四', '五', '六'][d.getDay()]
     const label = `${value} 周${weekDay}`
@@ -109,10 +131,32 @@ const dateColumns = computed(() => {
 })
 
 function onShopConfirm(value: string) {
+  if (value === form.shopId)
+    return
+  if (hasFilledItems.value) {
+    // 切换门店会清空已填项目：保留确认，不静默丢弃（V2 P0-4）
+    showConfirmDialog({
+      title: '切换门店？',
+      message: '切换门店会清空已填的喷漆项目，是否继续？',
+      confirmButtonText: '切换门店',
+      cancelButtonText: '取消',
+    }).then(() => {
+      applyShop(value)
+    }).catch(() => {})
+    return
+  }
+  applyShop(value)
+}
+
+function applyShop(value: string) {
   form.shopId = value
   if (value) {
     loadStandards(value)
     loadOrderNoRules(value)
+  }
+  else {
+    standards.value = []
+    form.items = []
   }
 }
 
@@ -187,6 +231,10 @@ function getItemAutoPaintCount(index: number): number {
   return computeItemPaintCount(item, std, specialPaints.value)
 }
 
+function getStandard(categoryId: string) {
+  return standards.value.find(s => s.categoryId === categoryId)
+}
+
 // 幅数小数位控制：默认显示1位小数，聚焦输入时允许输入2位小数
 const paintFocusIndex = ref<number | null>(null)
 
@@ -222,7 +270,87 @@ function getSpecialPaintName(specialPaintId?: string) {
   return sp ? `${sp.name} x${sp.multiplier}` : '无'
 }
 
+// ===== 喷漆项目：仅展示已填 / 已有覆盖幅数的项目（P0-4 / V2 P0-4） =====
+const visibleItems = computed(() =>
+  form.items
+    .map((item, index) => ({ item, index, std: getStandard(item.categoryId) }))
+    .filter(({ item }) => item.quantity > 0 || (item.overridePaintCount !== undefined && item.overridePaintCount !== null)),
+)
+
+const hasFilledItems = computed(() => visibleItems.value.length > 0)
+
+const selectedCategoryIds = computed(() =>
+  form.items.filter(i => i.quantity > 0).map(i => i.categoryId),
+)
+
+const showAddPartPicker = ref(false)
+
+function openAddPart() {
+  if (!form.shopId) {
+    showNotify({ type: 'warning', message: '请先选择门店' })
+    return
+  }
+  if (standards.value.length === 0) {
+    showNotify({ type: 'warning', message: '部位标准加载中，请稍后重试' })
+    return
+  }
+  if (selectedCategoryIds.value.length >= standards.value.length) {
+    showNotify({ type: 'warning', message: '所有部位已选择' })
+    return
+  }
+  showAddPartPicker.value = true
+}
+
+function onAddPartsConfirm(selections: Array<{ id: string, quantity: number, newPartQuantity?: number }>) {
+  for (const sel of selections) {
+    const item = form.items.find(i => i.categoryId === sel.id)
+    if (!item)
+      continue
+    // 同一部位重复添加：数量合并，不静默新增或丢弃（V2 P0-4）
+    const addQty = Math.max(1, Number(sel.quantity) || 1)
+    item.quantity = Math.min(99, (item.quantity || 0) + addQty)
+    item.newPartQuantity = Math.min(item.quantity, Math.max(item.newPartQuantity || 0, Number(sel.newPartQuantity) || 0))
+  }
+}
+
+function removeItem(index: number) {
+  const item = form.items[index]
+  if (!item)
+    return
+  item.quantity = 0
+  item.newPartQuantity = 0
+  item.specialPaintId = undefined
+  item.overridePaintCount = undefined
+}
+
+function onItemQuantityChange(index: number) {
+  const item = form.items[index]
+  if (!item)
+    return
+  if (!item.quantity || item.quantity <= 0) {
+    const ov = item.overridePaintCount
+    if (ov !== undefined && ov !== null && ov < 0) {
+      // 负幅数调整行：最小数量约束为 1，不允许数量 0 静默提交（V2 P0-4）
+      item.quantity = 1
+      showNotify({ type: 'warning', message: '调整单数量不能为 0，可点右上角删除该行' })
+      return
+    }
+    // 普通项目数量归零：清空覆盖值并收起，不保留数量 0 的异常行
+    item.quantity = 0
+    item.newPartQuantity = 0
+    item.overridePaintCount = undefined
+    return
+  }
+  if (item.newPartQuantity && item.newPartQuantity > item.quantity) {
+    item.newPartQuantity = item.quantity
+  }
+}
+
 async function handleSubmit(opts?: { skipStrict?: boolean }) {
+  if (!allowManual.value) {
+    showNotify({ type: 'warning', message: '无建单权限' })
+    return
+  }
   const skipStrict = opts?.skipStrict ?? false
   if (!form.shopId) {
     showNotify({ type: 'warning', message: '请选择门店' })
@@ -279,6 +407,19 @@ async function handleSubmit(opts?: { skipStrict?: boolean }) {
     return
   }
 
+  // 保存前校验「有覆盖值但数量 ≤0」的异常行，阻止提交并定位到该行（V2 P0-4）
+  const badIndex = form.items.findIndex(item =>
+    item.overridePaintCount !== undefined
+    && item.overridePaintCount !== null
+    && (!item.quantity || item.quantity <= 0),
+  )
+  if (!skipStrict && badIndex >= 0) {
+    const bad = form.items[badIndex]
+    const name = getStandard(bad.categoryId)?.category?.name || getStandard(bad.categoryId)?.alias || '喷漆项目'
+    showNotify({ type: 'warning', message: `「${name}」有覆盖幅数但数量为 0，请调整数量或删除该行` })
+    return
+  }
+
   const validItems = form.items.filter(item => item.quantity > 0)
   if (!skipStrict && validItems.length === 0) {
     showNotify({ type: 'warning', message: '请至少添加一个喷漆项目' })
@@ -320,10 +461,13 @@ async function handleSubmit(opts?: { skipStrict?: boolean }) {
     createdOrderNo.value = created?.orderNo || ''
     // 新工单不在列表缓存中，标记列表过期（返回列表时静默刷新）
     sessionStorage.setItem('work-order-list-dirty', '1')
+    // 保存成功：解除未保存拦截
+    baseline.value = formSignature()
+    saved.value = true
     showNotify({ type: 'success', message: '创建成功，可继续上传该工单图片' })
   }
   catch {
-    showNotify({ type: 'danger', message: '创建失败' })
+    showNotify({ type: 'danger', message: '创建失败，请检查填写内容后重试' })
   }
   finally {
     submitting.value = false
@@ -413,7 +557,14 @@ function goVehicleHistory() {
   router.push({ name: '/work-order/vehicle-history', query: { id: vehicleFound.value.id, plate: vehicleFound.value.plateNumber } })
 }
 
-function handleTakePhoto() {
+// 上传前置校验：门店 + 结算月份必填（上传提升为清晰的主操作，未选时说明原因）
+const uploadReady = computed(() => !!form.shopId && !!form.settlementMonth)
+
+function startUpload() {
+  if (!allowUpload.value) {
+    showNotify({ type: 'warning', message: '无上传图片权限' })
+    return
+  }
   if (!form.shopId) {
     showNotify({ type: 'warning', message: '请先选择门店' })
     return
@@ -421,32 +572,6 @@ function handleTakePhoto() {
   if (!form.settlementMonth) {
     showNotify({ type: 'warning', message: '请先选择结算月份' })
     return
-  }
-  // 先选择上传模式（直接创建工单 / OCR 创建工单）
-  showUploadModePicker.value = true
-}
-
-// 上传模式选择（van-action-sheet，选择后自动关闭并继续）
-const uploadModeActions = [
-  { name: '直接创建工单', subname: '每张图片上传成功后自动创建一个独立工单（一图一单），需先选门店和结算月份' },
-  { name: 'OCR 创建工单', subname: '图片存入图片池，系统后台 OCR 识别后按门店/月份自动补建新工单' },
-]
-
-function onUploadModeSelect(action: { name: string }) {
-  uploadMode.value = action.name === '直接创建工单' ? 'create' : 'ocr'
-  onUploadModeConfirm()
-}
-
-// 选择上传模式后进入文件选择
-async function onUploadModeConfirm() {
-  showUploadModePicker.value = false
-  if (uploadMode.value === 'create' && !createdOrderId.value) {
-    // 直接创建工单：每张图片上传成功后会自动创建一个独立工单，前置仅需门店+结算月份。
-    // 此处只做前置校验；建单在图片上传成功后进行（batchQuickCreate）。
-    if (!form.shopId || !form.settlementMonth) {
-      showNotify({ type: 'warning', message: '请先选择门店和结算月份，再使用「直接创建工单」上传图片' })
-      return
-    }
   }
   pickFilesAndUpload()
 }
@@ -471,10 +596,12 @@ const batchCreating = ref(false)
 const batchProgress = ref({ current: 0, total: 0, success: 0, failed: 0 })
 const batchResults = ref<Array<{ fileName: string, success: boolean, message: string }>>([])
 const showBatchResult = ref(false)
-// OCR 识别模式：basic 仅基础资料 / items 仅部位 / all 全部（用于单张图片手动智能识别）
-const ocrMode = ref<'basic' | 'items' | 'all'>('basic')
 
 async function batchQuickCreate(files: File[]) {
+  if (uploadMode.value === 'create' && !allowDirectCreate.value) {
+    showNotify({ type: 'warning', message: '无直接建单权限，请切换上传方式' })
+    return
+  }
   batchCreating.value = true
   batchProgress.value = { current: 0, total: files.length, success: 0, failed: 0 }
   batchResults.value = []
@@ -568,21 +695,13 @@ function onBatchResultConfirm() {
   showBatchResult.value = false
 }
 
-// 部位数量改变时，收敛超过部位数量的新件数量
-function clampNewPart(index: number) {
-  const item = form.items[index]
-  if (!item)
-    return
-  if (item.newPartQuantity && item.newPartQuantity > (item.quantity || 0)) {
-    item.newPartQuantity = item.quantity || 0
-  }
-}
-
 // OCR 识别状态
 const ocrLoading = ref(false)
 
-// OCR 识别（仅识别填入表单，不创建工单）
+// OCR 识别（仅识别填入表单，不创建工单；仅基础资料，只填空字段）
 function handleOcrRecognize() {
+  if (!allowOcr.value || !allowManual.value)
+    return
   if (!form.shopId) {
     showNotify({ type: 'warning', message: '请先选择门店' })
     return
@@ -598,27 +717,10 @@ function handleOcrRecognize() {
     ocrLoading.value = true
     try {
       const compressed = await compressImage(file)
-      const result = await ocrRecognizeImage(compressed, form.shopId, ocrMode.value)
+      const result = await ocrRecognizeImage(compressed, form.shopId)
 
       // 基础字段填充统一走 applyOcrFields（仅填充空白字段，与详情页口径一致）
       const { filledMessages, orderNoCorrected, vinCorrected } = applyOcrFields(form, result)
-
-      // 部位项目：用 OCR 识别到的部位填充（仅填充数量为0的部位）
-      if (result.items && result.items.length > 0) {
-        const matchedItems = result.items.filter(it => it.matched && it.categoryId)
-        let filledItemCount = 0
-        for (const ocrItem of matchedItems) {
-          const formItem = form.items.find(fi => fi.categoryId === ocrItem.categoryId)
-          if (formItem && (!formItem.quantity || formItem.quantity === 0)) {
-            formItem.quantity = ocrItem.quantity
-            formItem.newPartQuantity = ocrItem.newPartQuantity
-            filledItemCount++
-          }
-        }
-        if (filledItemCount > 0) {
-          filledMessages.push(`部位(${filledItemCount})`)
-        }
-      }
 
       if (filledMessages.length > 0) {
         showNotify({ type: 'success', message: `已填充 ${filledMessages.join('、')}` })
@@ -651,7 +753,7 @@ function handleOcrRecognize() {
       }
     }
     catch {
-      showNotify({ type: 'danger', message: 'OCR识别失败' })
+      showNotify({ type: 'danger', message: 'OCR 识别失败，请重试或手动填写' })
     }
     finally {
       ocrLoading.value = false
@@ -660,178 +762,430 @@ function handleOcrRecognize() {
   input.click()
 }
 
-onMounted(() => {
-  isManual.value = (route.query.mode as string) === 'manual'
+// ===== 未保存拦截（V2 P0-3） =====
+function formSignature() {
+  const base = [
+    form.shopId,
+    form.orderNo,
+    form.orderDate,
+    form.settlementMonth,
+    form.plateNumber,
+    form.carModel,
+    form.vin,
+    form.brand,
+    form.customerName,
+    form.phone,
+    form.remark,
+  ].join('|')
+  const items = form.items
+    .filter(i => i.quantity > 0 || (i.overridePaintCount !== undefined && i.overridePaintCount !== null) || i.specialPaintId)
+    .map(i => `${i.categoryId}:${i.quantity}:${i.newPartQuantity || 0}:${i.specialPaintId || ''}:${i.overridePaintCount ?? ''}`)
+    .join(';')
+  return `${base}||${items}`
+}
+
+const baseline = ref('')
+const saved = ref(false)
+const isDirty = computed(() => !saved.value && baseline.value !== '' && formSignature() !== baseline.value)
+
+useLeaveGuard({
+  isDirty: () => isDirty.value,
+  isBusy: () => submitting.value || batchCreating.value,
+  title: '放弃新建工单？',
+  message: '当前填写的内容尚未提交，离开后将丢失。',
+  busyMessage: '正在提交或上传，请稍候完成后再离开',
+})
+
+onMounted(async () => {
+  const requestedManual = (route.query.mode as string) === 'manual'
+  if (requestedManual && allowManual.value)
+    isManual.value = true
+  else if (allowUpload.value)
+    isManual.value = false
+  else
+    isManual.value = allowManual.value
   const today = formatLocalDate(new Date())
   // 工单日期默认不填，可通过OCR识别填充
   form.settlementMonth = today.slice(0, 7)
   loadSpecialPaints()
+  // 在岗期 scope（月份/日期选项用）
+  scope.value = await getMyScopeCached()
   // 仅绑定 1 个门店时自动选中并加载其标准/工单号规则（沿用原 loadShops 副作用）
-  ensureShops().then(async (list) => {
-    if (list.length === 1 && !form.shopId) {
-      form.shopId = list[0].id
-      await loadStandards(form.shopId)
-      loadOrderNoRules(form.shopId)
-    }
-  })
+  const list = await ensureShops()
+  if (list.length === 1 && !form.shopId) {
+    form.shopId = list[0].id
+    await loadStandards(form.shopId)
+    loadOrderNoRules(form.shopId)
+  }
+  // 系统自动回填完成后再建立脏检查基线，避免把默认值误判为用户修改（V2 P0-3）
+  baseline.value = formSignature()
 })
 </script>
 
 <template>
   <div class="create-page">
-    <!-- 批量上传前的必要信息 -->
-    <div v-if="!isManual" class="pre-fields">
-      <van-cell title="门店" :value="shopName || '请选择门店'" is-link @click="showShopPicker = true" />
-      <van-cell title="结算月份" :value="form.settlementMonth || '请选择结算月份'" is-link @click="showMonthPicker = true" />
-    </div>
-
-    <!-- 拍照建单入口 -->
-    <div v-if="!isManual" class="photo-entry">
-      <div class="photo-icon-wrap" @click="handleTakePhoto">
-        <van-icon name="photograph" size="48" color="#fff" />
-      </div>
-      <div class="photo-text" @click="handleTakePhoto">
-        批量上传工单图片
-      </div>
-      <div class="photo-hint" @click="handleTakePhoto">
-        上传前请选择「直接创建工单」或「OCR 创建工单」
-      </div>
-      <!-- 上传模式选择 -->
-      <div class="upload-mode" @click="handleTakePhoto">
-        <span class="mode-label">上传模式</span>
-        <span class="mode-value">{{ uploadMode === 'create' ? '直接创建工单' : 'OCR 创建工单' }}</span>
-        <van-icon name="arrow" class="mode-arrow" />
-      </div>
-      <div v-if="uploadMode === 'create'" class="mode-tip">
-        每张图片上传成功后会自动创建一个独立工单（一图一单），图片作为该工单的施工前照片；需先选择门店和结算月份
-      </div>
-      <div v-else class="mode-tip">
-        图片存入图片池，系统后台 OCR 识别后按门店/月份自动补建工单
-      </div>
-    </div>
-
-    <div class="divider-text" @click="isManual = true">
-      <div class="divider-line" />
-      <span class="divider-label">或手动填写</span>
-      <div class="divider-line" />
-    </div>
-
-    <!-- 表单 -->
-    <div class="form-section">
-      <div class="ocr-btn-wrap">
-        <van-button type="primary" size="small" plain icon="scan" :loading="ocrLoading" loading-text="识别中..." @click="handleOcrRecognize">
-          OCR识别填充
-        </van-button>
-      </div>
-      <van-cell title="门店" :value="shopName || '请选择门店'" is-link @click="showShopPicker = true" />
-      <van-field v-model="form.orderNo" label="工单号" placeholder="请输入工单号" :error-message="orderNoError" @update:model-value="orderNoError = ''" />
-      <van-cell title="工单日期" :value="form.orderDate || '请选择日期（可选）'" is-link @click="showDatePicker = true" />
-      <van-cell title="结算月份" :value="form.settlementMonth || '请选择结算月份'" is-link @click="showMonthPicker = true" />
-      <van-field
-        v-model="form.plateNumber"
-        label="车牌号"
-        placeholder="请输入车牌号"
-        :error-message="plateNumberError"
-        :loading="vehicleLookingUp"
-        @blur="onPlateNumberBlur"
-        @update:model-value="() => { plateNumberError = ''; onPlateNumberInput(); }"
-      >
-        <template v-if="vehicleFound" #button>
-          <van-button size="small" type="primary" plain @click="goVehicleHistory">
-            历史{{ vehicleFound.totalOrderCount }}单
-          </van-button>
-        </template>
-      </van-field>
-      <van-notice-bar
-        v-if="vehicleFound"
-        left-icon="checked"
-        :text="`已匹配历史车辆${vehicleMatchedFields.length ? `，已填充：${vehicleMatchedFields.join('、')}` : ''}（累计 ${vehicleFound.totalOrderCount} 单 / ${Number(vehicleFound.totalPaintCount).toFixed(1)} 幅）`"
-        background="var(--color-success-bg)"
-        color="var(--color-success)"
-        style="margin: 0 16px 8px;"
-      />
-      <van-field v-model="form.carModel" label="车型" placeholder="请输入车型" />
-      <van-field
-        v-model="form.vin"
-        label="车架号"
-        placeholder="请输入车架号(VIN)"
-        :error-message="vinError || ocrVinCorrectionMsg"
-        @update:model-value="ocrVinCorrectionMsg = ''"
-      />
-      <van-notice-bar v-if="ocrVinCorrectionMsg" left-icon="warning-o" :text="ocrVinCorrectionMsg" background="var(--color-warning-bg)" color="var(--color-warning)" style="margin: 0 16px 8px;" />
-      <van-field v-model="form.brand" label="品牌" placeholder="请输入品牌" />
-      <van-field v-model="form.customerName" label="客户名称" placeholder="请输入客户名称" />
-      <van-field v-model="form.phone" label="联系电话" placeholder="请输入电话" type="tel" :error-message="phoneError" @update:model-value="phoneError = ''" />
-      <van-field v-model="form.remark" label="备注" type="textarea" placeholder="请输入备注" rows="2" />
-    </div>
-
-    <!-- 喷漆项目 -->
-    <div v-if="standards.length" class="items-section">
-      <div class="section-title">
-        喷漆项目
-        <span class="total-count">总幅数: {{ formatAutoPaintCount(totalPaintCount, form.items.some(i => i.specialPaintId)) }}</span>
-      </div>
-      <div v-if="isAdjustmentOrder" class="adjust-hint">
-        <van-icon name="warning-o" size="12" />
-        含负幅数，将作为「调整单」提交：只冲抵统计幅数，不计入工单数
-      </div>
-
-      <div v-for="(item, index) in form.items" :key="index" class="item-row">
-        <div class="item-name">
-          {{ standards[index]?.category?.name || standards[index]?.alias || `项目${index + 1}` }}
+    <div class="create-inner">
+      <template v-if="allowManual || allowUpload">
+        <!-- 归属（必填，前置） -->
+        <div class="owner-card">
+          <button type="button" class="cc-field owner-row" @click="showShopPicker = true">
+            <span class="owner-label">门店<i class="cc-req">*</i></span>
+            <span class="f-val" :class="{ 'f-ph': !shopName }">{{ shopName || '请选择门店' }}</span>
+            <van-icon name="arrow" size="14" class="f-arrow" />
+          </button>
+          <button type="button" class="cc-field owner-row" @click="showMonthPicker = true">
+            <span class="owner-label">结算月份<i class="cc-req">*</i></span>
+            <span class="f-val" :class="{ 'f-ph': !form.settlementMonth }">{{ form.settlementMonth || '请选择结算月份' }}</span>
+            <van-icon name="arrow" size="14" class="f-arrow" />
+          </button>
         </div>
-        <div class="item-controls">
-          <div class="control-group">
-            <span class="control-label">数量</span>
-            <van-stepper v-model="item.quantity" min="0" @change="clampNewPart(index)" />
+
+        <!-- 方式分段控件（仅同时具备两种方式权限时展示） -->
+        <div v-if="allowUpload && allowManual" class="seg mode-seg" role="tablist" aria-label="建单方式">
+          <button
+            type="button"
+            class="seg-btn"
+            :class="{ on: !isManual }"
+            role="tab"
+            :aria-selected="!isManual"
+            @click="isManual = false"
+          >
+            <van-icon name="photograph" size="16" />拍照 / 上传
+          </button>
+          <button
+            type="button"
+            class="seg-btn"
+            :class="{ on: isManual }"
+            role="tab"
+            :aria-selected="isManual"
+            @click="isManual = true"
+          >
+            <van-icon name="edit" size="16" />手动录入
+          </button>
+        </div>
+
+        <!-- 拍照 / 上传面板 -->
+        <template v-if="!isManual">
+          <div class="form-sec-title mode-sec-title">
+            上传方式
           </div>
-          <div v-if="Number(standards[index]?.newPartAddition) > 0" class="control-group">
-            <span class="control-label">新件</span>
-            <van-stepper v-model="item.newPartQuantity" min="0" :max="item.quantity" />
+          <button
+            v-if="allowDirectCreate"
+            type="button"
+            class="mode-card"
+            :class="{ on: uploadMode === 'create' }"
+            :aria-pressed="uploadMode === 'create'"
+            @click="uploadMode = 'create'"
+          >
+            <span class="mode-radio">
+              <van-icon name="success" size="13" />
+            </span>
+            <span class="mode-body">
+              <span class="mode-title">直接建单</span>
+              <span class="mode-desc">每张图片上传成功后自动创建一个独立工单（一图一单），图片作为该工单的施工前照片</span>
+            </span>
+          </button>
+          <button
+            v-if="allowOcrMode"
+            type="button"
+            class="mode-card"
+            :class="{ on: uploadMode === 'ocr' }"
+            :aria-pressed="uploadMode === 'ocr'"
+            @click="uploadMode = 'ocr'"
+          >
+            <span class="mode-radio">
+              <van-icon name="success" size="13" />
+            </span>
+            <span class="mode-body">
+              <span class="mode-title">OCR 建单</span>
+              <span class="mode-desc">图片存入图片池，系统后台 OCR 识别后按门店 / 结算月份自动补建新工单</span>
+            </span>
+          </button>
+
+          <button
+            type="button"
+            class="upload-zone"
+            :class="{ disabled: !uploadReady }"
+            :aria-disabled="!uploadReady"
+            @click="startUpload"
+          >
+            <span class="uz-ico">
+              <van-icon name="photograph" size="26" />
+            </span>
+            <span class="uz-title">{{ uploadReady ? '选择照片上传' : '请先选择门店与结算月份' }}</span>
+            <span class="uz-sub">支持一次选择多张；每张图片的处理结果都会单独列出</span>
+          </button>
+
+          <div class="cc-hint-strip upload-hint">
+            <van-icon name="info-o" size="15" class="cc-info-ico" />
+            <span v-if="uploadMode === 'create'">直接建单：每张图片上传后立即生成一条独立工单，适合现场拍照即建单。</span>
+            <span v-else>OCR 建单：图片先进入图片池，识别后需在图片池确认归类或补建工单。</span>
           </div>
-          <div class="control-group">
-            <span class="control-label">幅数</span>
-            <div class="paint-count-control">
-              <van-stepper
-                v-if="item.overridePaintCount !== undefined && item.overridePaintCount !== null"
-                :model-value="item.overridePaintCount"
-                min="-99" max="99" step="0.1" :decimal-length="getPaintDecimalLength(paintFocusIndex, index, item.overridePaintCount)"
-                input-width="48px"
-                @focus="paintFocusIndex = index"
-                @blur="onPaintCountBlur(item)"
-                @update:model-value="(val: number) => { item.overridePaintCount = val }"
-              />
-              <span v-else class="paint-count-value" @click="item.overridePaintCount = Number(formatAutoPaintCount(getItemAutoPaintCount(index), Boolean(item.specialPaintId)))">
-                {{ formatAutoPaintCount(getItemAutoPaintCount(index), Boolean(item.specialPaintId)) }}
-              </span>
-              <van-icon
-                v-if="item.overridePaintCount !== undefined && item.overridePaintCount !== null"
-                name="close"
-                size="14"
-                color="var(--color-error)"
-                style="margin-left: 4px; cursor: pointer;"
-                @click="item.overridePaintCount = undefined"
-              />
+        </template>
+
+        <!-- 手动录入面板 -->
+        <template v-else>
+          <!-- 车辆信息 -->
+          <div class="form-sec">
+            <div class="form-sec-title">
+              <span>车辆信息</span>
+              <button
+                v-if="allowOcr"
+                type="button"
+                class="ocr-link"
+                :disabled="ocrLoading"
+                @click="handleOcrRecognize"
+              >
+                <van-icon name="scan" size="15" />{{ ocrLoading ? '识别中…' : 'OCR 识别填充' }}
+              </button>
+            </div>
+            <p v-if="allowOcr" class="ocr-note">
+              仅识别基础资料，只填充空字段
+            </p>
+            <div class="form-grid">
+              <div class="field-wrap full">
+                <div class="cc-field" :class="{ err: !!plateNumberError }">
+                  <input
+                    v-model="form.plateNumber"
+                    placeholder="车牌号（必填）"
+                    maxlength="12"
+                    @blur="onPlateNumberBlur"
+                    @input="() => { plateNumberError = ''; onPlateNumberInput() }"
+                  >
+                  <span v-if="vehicleLookingUp" class="f-suffix">查询中…</span>
+                </div>
+                <div v-if="plateNumberError" class="field-err">
+                  {{ plateNumberError }}
+                </div>
+              </div>
+
+              <div v-if="vehicleFound" class="vehicle-hit full">
+                <span class="vehicle-hit-text">
+                  已匹配历史车辆{{ vehicleMatchedFields.length ? `，已填充：${vehicleMatchedFields.join('、')}` : '' }}（累计 {{ vehicleFound.totalOrderCount }} 单 / {{ Number(vehicleFound.totalPaintCount).toFixed(1) }} 幅）
+                </span>
+                <button type="button" class="cc-btn ghost xs" @click="goVehicleHistory">
+                  历史 {{ vehicleFound.totalOrderCount }} 单
+                </button>
+              </div>
+
+              <div class="field-wrap">
+                <div class="cc-field">
+                  <input v-model="form.carModel" placeholder="车型">
+                </div>
+              </div>
+              <div class="field-wrap">
+                <div class="cc-field">
+                  <input v-model="form.brand" placeholder="品牌">
+                </div>
+              </div>
+              <div class="field-wrap full">
+                <div class="cc-field" :class="{ err: !!vinError || !!ocrVinCorrectionMsg }">
+                  <input
+                    v-model="form.vin"
+                    placeholder="车架号（VIN，选填）"
+                    @input="ocrVinCorrectionMsg = ''"
+                  >
+                </div>
+                <div v-if="vinError || ocrVinCorrectionMsg" class="field-err">
+                  {{ vinError || ocrVinCorrectionMsg }}
+                </div>
+              </div>
+              <div class="field-wrap">
+                <div class="cc-field">
+                  <input v-model="form.customerName" placeholder="客户名称（选填）">
+                </div>
+              </div>
+              <div class="field-wrap">
+                <div class="cc-field" :class="{ err: !!phoneError }">
+                  <input
+                    v-model="form.phone"
+                    type="tel"
+                    inputmode="tel"
+                    placeholder="联系电话（选填）"
+                    @input="phoneError = ''"
+                  >
+                </div>
+                <div v-if="phoneError" class="field-err">
+                  {{ phoneError }}
+                </div>
+              </div>
+              <div class="field-wrap full">
+                <textarea
+                  v-model="form.remark"
+                  class="cc-textarea"
+                  rows="2"
+                  placeholder="备注（选填）"
+                />
+              </div>
             </div>
           </div>
-        </div>
-        <div v-if="specialPaints.length > 0 && item.quantity > 0" class="special-paint-row">
-          <van-cell
-            title="特殊车漆"
-            :value="getSpecialPaintName(item.specialPaintId)"
-            is-link
-            @click="openSpecialPaintPicker(index)"
-          />
-        </div>
+
+          <!-- 工单信息 -->
+          <div class="form-sec">
+            <div class="form-sec-title">
+              <span>工单信息</span>
+            </div>
+            <div class="form-grid">
+              <div class="field-wrap">
+                <div class="cc-field" :class="{ err: !!orderNoError }">
+                  <input v-model="form.orderNo" placeholder="工单号（选填）" @input="orderNoError = ''">
+                </div>
+                <div v-if="orderNoError" class="field-err">
+                  {{ orderNoError }}
+                </div>
+              </div>
+              <button type="button" class="cc-field field-btn" @click="showDatePicker = true">
+                <span class="f-val" :class="{ 'f-ph': !form.orderDate }">{{ form.orderDate || '工单日期（可选）' }}</span>
+                <van-icon name="calendar-o" size="16" class="f-arrow" />
+              </button>
+            </div>
+          </div>
+
+          <!-- 喷漆项目（仅展示已填 / 已有覆盖幅数的项目） -->
+          <div class="form-sec">
+            <div class="form-sec-title">
+              <span>喷漆项目</span>
+              <span class="items-total">
+                预计合计 <b class="cc-num">{{ formatAutoPaintCount(totalPaintCount, form.items.some(i => i.specialPaintId)) }}</b> 幅
+              </span>
+            </div>
+
+            <div v-if="isAdjustmentOrder" class="adjust-hint">
+              <van-icon name="warning-o" size="13" />
+              <span>含负幅数，将作为「调整单」提交：只冲抵统计幅数，不计入工单数</span>
+            </div>
+
+            <div v-if="visibleItems.length === 0" class="items-empty">
+              <van-icon name="notes-o" size="22" />
+              <span>还没有喷漆项目，点击下方「添加部位」选择</span>
+            </div>
+
+            <div v-for="row in visibleItems" :key="row.item.categoryId" class="item-card">
+              <div class="item-head">
+                <span class="item-name">{{ row.std?.category?.name || row.std?.alias || '喷漆项目' }}</span>
+                <button
+                  type="button"
+                  class="item-del"
+                  :aria-label="`移除 ${row.std?.category?.name || '该部位'}`"
+                  @click="removeItem(row.index)"
+                >
+                  <van-icon name="cross" size="16" />
+                </button>
+              </div>
+              <div class="item-grid">
+                <div class="ei-cell">
+                  <div class="ei-label">
+                    数量
+                  </div>
+                  <van-stepper
+                    v-model="row.item.quantity"
+                    min="0"
+                    :max="99"
+                    button-size="32px"
+                    input-width="34px"
+                    @change="() => onItemQuantityChange(row.index)"
+                  />
+                </div>
+                <div v-if="Number(row.std?.newPartAddition) > 0" class="ei-cell">
+                  <div class="ei-label">
+                    新件
+                  </div>
+                  <van-stepper
+                    v-model="row.item.newPartQuantity"
+                    min="0"
+                    :max="row.item.quantity"
+                    button-size="32px"
+                    input-width="34px"
+                  />
+                </div>
+                <div class="ei-cell">
+                  <div class="ei-label">
+                    幅数
+                  </div>
+                  <div class="paint-ctl">
+                    <van-stepper
+                      v-if="row.item.overridePaintCount !== undefined && row.item.overridePaintCount !== null"
+                      :model-value="row.item.overridePaintCount"
+                      min="-99"
+                      max="99"
+                      step="0.1"
+                      :decimal-length="getPaintDecimalLength(paintFocusIndex, row.index, row.item.overridePaintCount)"
+                      button-size="32px"
+                      input-width="44px"
+                      @focus="paintFocusIndex = row.index"
+                      @blur="onPaintCountBlur(row.item)"
+                      @update:model-value="(val: number) => { row.item.overridePaintCount = val }"
+                    />
+                    <button
+                      v-else
+                      type="button"
+                      class="paint-auto"
+                      title="点击改为手动输入（-99 ~ 99，可负数）"
+                      @click="row.item.overridePaintCount = Number(formatAutoPaintCount(getItemAutoPaintCount(row.index), Boolean(row.item.specialPaintId)))"
+                    >
+                      {{ formatAutoPaintCount(getItemAutoPaintCount(row.index), Boolean(row.item.specialPaintId)) }}
+                    </button>
+                    <button
+                      v-if="row.item.overridePaintCount !== undefined && row.item.overridePaintCount !== null"
+                      type="button"
+                      class="paint-clear"
+                      aria-label="恢复自动计算"
+                      @click="row.item.overridePaintCount = undefined"
+                    >
+                      <van-icon name="cross" size="13" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <div v-if="specialPaints.length > 0 && row.item.quantity > 0" class="special-row">
+                <span class="ei-label">特殊车漆</span>
+                <button type="button" class="special-btn" @click="openSpecialPaintPicker(row.index)">
+                  {{ getSpecialPaintName(row.item.specialPaintId) }}
+                  <van-icon name="arrow" size="12" />
+                </button>
+              </div>
+            </div>
+
+            <button type="button" class="cc-btn ghost add-part-btn" @click="openAddPart">
+              <van-icon name="plus" size="16" />添加部位
+            </button>
+          </div>
+        </template>
+      </template>
+      <div v-else class="no-perm-card">
+        <van-icon name="lock" size="28" />
+        <b>当前账号无建单权限</b>
+        <span>请联系管理员为账号分配建单或图片池相关权限</span>
       </div>
     </div>
 
-    <!-- 提交按钮 -->
-    <div class="submit-bar">
-      <van-button type="primary" round block :loading="submitting" loading-text="提交中..." @click="handleSubmit">
-        提交工单
-      </van-button>
-    </div>
+    <!-- 底部主按钮 -->
+    <AppActionBar
+      v-if="allowManual || allowUpload"
+      :show-total="isManual"
+      :total="formatAutoPaintCount(totalPaintCount, form.items.some(i => i.specialPaintId))"
+      label="预计合计"
+    >
+      <button
+        v-if="!isManual"
+        type="button"
+        class="cc-btn grow"
+        :class="{ disabled: !uploadReady }"
+        @click="startUpload"
+      >
+        <van-icon name="photograph" size="18" />选择照片
+      </button>
+      <button
+        v-else
+        type="button"
+        class="cc-btn grow"
+        :class="{ disabled: submitting || !form.shopId }"
+        :disabled="submitting"
+        @click="handleSubmit()"
+      >
+        {{ submitting ? '提交中…' : '提交工单' }}
+      </button>
+    </AppActionBar>
 
     <!-- 选择器 -->
     <ShopPicker
@@ -865,13 +1219,13 @@ onMounted(() => {
       @confirm="onSpecialPaintConfirm"
     />
 
-    <!-- 上传模式选择 -->
-    <van-action-sheet
-      v-model:show="showUploadModePicker"
-      :actions="uploadModeActions"
-      cancel-text="取消"
-      description="选择上传方式"
-      @select="onUploadModeSelect"
+    <!-- 添加部位：复用统一部位选择器（新建页无参照图） -->
+    <AddPartPicker
+      v-model:show="showAddPartPicker"
+      :standards="standards"
+      :selected-ids="selectedCategoryIds"
+      :images="[]"
+      @confirm="onAddPartsConfirm"
     />
 
     <!-- 批量上传结果弹窗 -->
@@ -884,29 +1238,27 @@ onMounted(() => {
       @confirm="onBatchResultConfirm"
       @cancel="onBatchResultConfirm"
     >
-      <div style="padding: 12px 16px; max-height: 400px; overflow-y: auto;">
-        <div style="display: flex; gap: 12px; margin-bottom: 12px;">
-          <van-tag type="success" size="large">
-            成功 {{ batchProgress.success }}
-          </van-tag>
-          <van-tag type="danger" size="large">
-            失败 {{ batchProgress.failed }}
-          </van-tag>
-          <van-tag type="primary" size="large">
-            共 {{ batchProgress.total }}
-          </van-tag>
+      <div class="batch-result">
+        <div class="batch-sum">
+          <span class="bs-item ok">成功 {{ batchProgress.success }}</span>
+          <span class="bs-item fail">失败 {{ batchProgress.failed }}</span>
+          <span class="bs-item total">共 {{ batchProgress.total }}</span>
         </div>
         <div
           v-for="(item, index) in batchResults"
           :key="index"
-          style="display: flex; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--neutral-100);"
+          class="batch-row"
         >
-          <van-icon :name="item.success ? 'success' : 'cross'" :color="item.success ? 'var(--color-success)' : 'var(--color-error)'" />
-          <div style="flex: 1; min-width: 0;">
-            <div style="font-size: 13px; color: var(--text-regular); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+          <van-icon
+            :name="item.success ? 'success' : 'cross'"
+            size="16"
+            :color="item.success ? 'var(--signal-done)' : 'var(--signal-danger)'"
+          />
+          <div class="batch-row-main">
+            <div class="batch-file">
               {{ item.fileName }}
             </div>
-            <div style="font-size: 12px; color: var(--text-tertiary);">
+            <div class="batch-msg">
               {{ item.message }}
             </div>
           </div>
@@ -926,243 +1278,594 @@ onMounted(() => {
 .create-page {
   min-height: 100vh;
   background: var(--color-bg);
-  padding-bottom: 80px;
+  padding-bottom: calc(104px + env(safe-area-inset-bottom));
 }
 
-.pre-fields {
-  margin: 12px;
-  border-radius: 8px;
-  overflow: hidden;
-  background: var(--color-surface);
+.create-inner {
+  padding: 12px 16px 0;
 }
 
-.photo-entry {
+.no-perm-card {
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 30px 0;
+  gap: 8px;
+  margin-top: 24px;
+  padding: 32px 16px;
+  border: 1px solid var(--color-border);
+  border-radius: 16px;
   background: var(--color-surface);
-  margin: 12px 16px;
-  border-radius: 10px;
-  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.04);
+  color: var(--text-tertiary);
+  text-align: center;
+
+  b {
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--text-primary);
+  }
+
+  span {
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--text-secondary);
+  }
 }
 
-.photo-icon-wrap {
-  width: 70px;
-  height: 70px;
-  background: linear-gradient(135deg, var(--color-primary), color-mix(in srgb, var(--color-primary) 60%, #fff));
-  border-radius: 20px;
+/* 归属 */
+.owner-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.owner-row {
+  width: 100%;
+  border: 1px solid var(--color-border);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  background: var(--color-surface);
+
+  &:active {
+    background: var(--color-surface-alt);
+  }
+}
+
+.owner-label {
+  width: 68px;
+  flex: none;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.f-arrow {
+  color: var(--text-tertiary);
+  flex: none;
+}
+
+.mode-seg {
+  margin-top: 14px;
+}
+
+.mode-sec-title {
+  margin-top: 18px;
+  margin-bottom: 0;
+}
+
+.mode-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  width: 100%;
+  margin-top: 8px;
+  padding: 13px 12px;
+  border: 1.5px solid var(--color-border);
+  border-radius: 14px;
+  background: var(--color-surface);
+  text-align: left;
+  font-family: inherit;
+  cursor: pointer;
+
+  &.on {
+    border-color: var(--signal-action);
+    background: var(--signal-action-bg);
+
+    .mode-radio {
+      border-color: var(--signal-action);
+      background: var(--signal-action);
+      color: var(--text-invert);
+
+      :deep(.van-icon) {
+        opacity: 1;
+      }
+    }
+  }
+}
+
+.mode-radio {
   display: flex;
   align-items: center;
   justify-content: center;
-  margin-bottom: 12px;
-  box-shadow: 0 4px 12px rgba(22, 119, 255, 0.3);
-}
-
-.photo-text {
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--text-regular);
-  margin-bottom: 4px;
-}
-
-.photo-hint {
-  font-size: 13px;
-  color: var(--text-tertiary);
-}
-
-.divider-text {
-  display: flex;
-  align-items: center;
-  padding: 16px 30px;
-  gap: 12px;
-}
-
-.divider-line {
-  flex: 1;
-  height: 1px;
-  background: var(--neutral-200);
-}
-
-.divider-label {
-  font-size: 13px;
-  color: var(--text-tertiary);
-  white-space: nowrap;
-}
-
-.form-section {
-  margin: 0 16px;
+  width: 20px;
+  height: 20px;
+  margin-top: 1px;
+  border: 1.5px solid var(--color-border-strong);
+  border-radius: 50%;
   background: var(--color-surface);
-  border-radius: 10px;
-  overflow: hidden;
-  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.04);
+  color: transparent;
+  flex: none;
+
+  :deep(.van-icon) {
+    opacity: 0;
+  }
 }
 
-.ocr-btn-wrap {
-  padding: 10px 14px;
-  border-bottom: 1px solid var(--neutral-100);
-  display: flex;
-  justify-content: flex-end;
+.mode-body {
+  display: block;
+  min-width: 0;
 }
 
-.items-section {
-  margin: 12px 16px;
-  background: var(--color-surface);
-  border-radius: 10px;
-  padding: 14px;
-  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.04);
-}
-
-.section-title {
-  font-size: 15px;
-  font-weight: 600;
+.mode-title {
+  display: block;
+  font-size: 14.5px;
+  font-weight: 700;
+  line-height: 1.35;
   color: var(--text-primary);
-  margin-bottom: 10px;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
 }
 
-.total-count {
+.mode-desc {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+
+.upload-zone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  margin-top: 12px;
+  padding: 26px 16px 22px;
+  border: 1.5px dashed var(--color-border-strong);
+  border-radius: 16px;
+  background: var(--color-surface);
+  font-family: inherit;
+  text-align: center;
+  cursor: pointer;
+
+  &:active {
+    background: var(--signal-action-bg);
+  }
+
+  &.disabled {
+    opacity: 0.72;
+    border-color: var(--color-border);
+    background: var(--neutral-100);
+  }
+}
+
+.uz-ico {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  margin-bottom: 10px;
+  border-radius: 16px;
+  background: var(--signal-action-bg);
+  color: var(--signal-action);
+}
+
+.uz-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.uz-sub {
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.upload-hint {
+  margin-top: 12px;
+}
+
+/* 表单分组 */
+.form-sec {
+  margin-top: 18px;
+}
+
+.form-sec-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
   font-size: 13px;
+  font-weight: 700;
+  color: var(--text-regular);
+
+  span {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--text-secondary);
+  }
+}
+
+.ocr-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--signal-action-bg);
+  color: var(--signal-action-press);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+
+  &:disabled {
+    opacity: 0.6;
+  }
+}
+
+.ocr-note {
+  margin: -2px 0 8px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.form-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+
+  .full {
+    grid-column: 1 / -1;
+  }
+
+  .cc-field {
+    height: 46px;
+  }
+}
+
+.field-wrap {
+  min-width: 0;
+}
+
+.cc-field.err {
+  border-color: var(--signal-danger);
+}
+
+.field-err {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--signal-danger-text);
+  line-height: 1.4;
+}
+
+.f-suffix {
+  flex: none;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.field-btn {
+  width: 100%;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  background: var(--color-surface);
+}
+
+.vehicle-hit {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: var(--signal-done-bg);
+  color: var(--signal-done-text);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.vehicle-hit-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.cc-textarea {
+  width: 100%;
+  min-height: 64px;
+  padding: 11px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-surface);
+  font-family: inherit;
+  font-size: 14px;
   font-weight: 500;
-  color: var(--color-primary);
+  line-height: 1.5;
+  color: var(--text-primary);
+  resize: vertical;
+  outline: 0;
+
+  &::placeholder {
+    color: var(--text-tertiary);
+    font-weight: 400;
+  }
+
+  &:focus {
+    border-color: var(--signal-action);
+  }
+}
+
+.items-total {
+  font-size: 12px;
+  color: var(--text-secondary);
+
+  b {
+    font-family: var(--font-number);
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--text-primary);
+  }
 }
 
 .adjust-hint {
   display: flex;
-  align-items: center;
-  gap: 4px;
+  align-items: flex-start;
+  gap: 5px;
   margin-bottom: 10px;
-  padding: 6px 10px;
-  border-radius: 6px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--signal-pending-bg);
+  color: var(--signal-pending-text);
   font-size: 12px;
-  line-height: 1.4;
-  color: var(--color-warning);
-  background: var(--color-warning-bg);
+  line-height: 1.45;
 }
 
-.item-row {
-  padding: 10px 0;
-  border-bottom: 1px solid var(--neutral-100);
-
-  &:last-child {
-    border-bottom: none;
-  }
-}
-
-.item-name {
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--text-regular);
-  margin-bottom: 8px;
-}
-
-.item-controls {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px 16px;
-  margin-top: 4px;
-
-  // 幅数（最后一项）独占整行，stepper 撑满更易操作
-  .control-group:last-child {
-    grid-column: 1 / -1;
-
-    .paint-count-control {
-      flex: 1;
-    }
-
-    :deep(.van-stepper) {
-      width: 100%;
-    }
-  }
-}
-
-.control-group {
+.items-empty {
   display: flex;
+  flex-direction: column;
   align-items: center;
   gap: 6px;
-}
-
-.control-label {
+  padding: 22px 12px;
+  border: 1px dashed var(--color-border);
+  border-radius: 14px;
+  color: var(--text-secondary);
   font-size: 12px;
-  color: var(--text-tertiary);
-}
-
-.paint-count-control {
-  display: flex;
-  align-items: center;
-}
-
-.paint-count-value {
-  font-size: 13px;
-  color: var(--text-regular);
-  cursor: pointer;
-  padding: 2px 6px;
-  border-radius: 4px;
-  background: var(--color-bg);
-  min-width: 40px;
   text-align: center;
 }
 
-.special-paint-row {
-  margin-top: 8px;
-
-  :deep(.van-cell) {
-    padding: 6px 0;
-    font-size: 13px;
-  }
-}
-
-.submit-bar {
-  position: fixed;
-  bottom: 0;
-  left: 0;
-  right: 0;
-  padding: 10px 16px;
-  padding-bottom: calc(10px + env(safe-area-inset-bottom));
+.item-card {
+  margin-top: 10px;
+  padding: 11px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 14px;
   background: var(--color-surface);
-  box-shadow: 0 -2px 6px rgba(0, 0, 0, 0.06);
-
-  :deep(.van-button) {
-    height: 44px;
-    font-size: 16px;
-    font-weight: 600;
-    background: linear-gradient(135deg, var(--color-primary), color-mix(in srgb, var(--color-primary) 60%, #fff));
-    border: none;
-  }
 }
 
-// 上传模式选择入口
-.upload-mode {
+.item-head {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin: 14px 24px 0;
-  padding: 12px 14px;
-  background: rgba(255, 255, 255, 0.15);
-  border-radius: 12px;
+  justify-content: space-between;
+  min-height: 36px;
+}
 
-  .mode-label {
-    font-size: 13px;
-    color: rgba(255, 255, 255, 0.85);
+.item-name {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.item-del {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  margin-right: -6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+}
+
+.item-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.15fr;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.ei-cell {
+  min-width: 0;
+
+  :deep(.van-stepper) {
+    width: 100%;
+    height: 40px;
+    background: var(--neutral-100);
+    border: 1px solid var(--color-border);
+    border-radius: 10px;
+    overflow: hidden;
   }
-  .mode-value {
-    flex: 1;
-    text-align: right;
-    font-size: 14px;
-    font-weight: 600;
-    color: #fff;
+
+  :deep(.van-stepper__minus),
+  :deep(.van-stepper__plus) {
+    width: 32px;
+    height: 40px;
+    background: transparent;
+    color: var(--text-regular);
   }
-  .mode-arrow {
-    color: rgba(255, 255, 255, 0.85);
+
+  :deep(.van-stepper__input) {
+    height: 40px;
+    background: transparent;
+    font-family: var(--font-number);
+    font-size: 16px;
+    font-weight: 700;
+    color: var(--text-primary);
   }
 }
 
-.mode-tip {
-  margin: 8px 24px 0;
+.ei-label {
+  margin-bottom: 4px;
   font-size: 12px;
-  line-height: 1.5;
-  color: rgba(255, 255, 255, 0.8);
+  color: var(--text-secondary);
+}
+
+.paint-ctl {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.paint-auto {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  padding: 0 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--neutral-100);
+  color: var(--text-primary);
+  font-family: var(--font-number);
+  font-size: 16px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.paint-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: var(--signal-danger-bg);
+  color: var(--signal-danger-text);
+  flex: none;
+  cursor: pointer;
+}
+
+.special-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 8px;
+  padding: 0 4px 0 10px;
+  min-height: 40px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--color-surface-alt);
+
+  .ei-label {
+    margin-bottom: 0;
+  }
+}
+
+.special-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 40px;
+  padding: 0 8px;
+  border: 0;
+  background: transparent;
+  color: var(--text-regular);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.add-part-btn {
+  width: 100%;
+  height: 46px;
+  margin-top: 10px;
+  border-radius: 12px;
+  font-size: 14px;
+}
+
+.batch-result {
+  max-height: 400px;
+  overflow-y: auto;
+  padding: 12px 16px;
+}
+
+.batch-sum {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.bs-item {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+
+  &.ok {
+    background: var(--signal-done-bg);
+    color: var(--signal-done-text);
+  }
+
+  &.fail {
+    background: var(--signal-danger-bg);
+    color: var(--signal-danger-text);
+  }
+
+  &.total {
+    background: var(--tag-neutral-bg);
+    color: var(--tag-neutral-text);
+  }
+}
+
+.batch-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--neutral-100);
+
+  &:last-child {
+    border-bottom: 0;
+  }
+}
+
+.batch-row-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.batch-file {
+  font-size: 13px;
+  color: var(--text-regular);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.batch-msg {
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.45;
 }
 </style>

@@ -7,16 +7,22 @@ import {
   updatePaintVehicle,
 } from '@/api/paint'
 import type { PaintVehicle } from '@/api/types/paint'
-import { canVehicleDelete } from '@/utils/permission'
+import { canManageVehicle, canVehicleDelete, canVehicleUpdate } from '@/utils/permission'
 import { phoneRegex, plateNumberRegex, vinRegex } from '@/utils/validators'
 import { showNotify } from 'vant'
 import { confirmDeleteVehicle } from '@/composables/useConfirm'
+import AppActionBar from '@/components/AppActionBar.vue'
 
 const route = useRoute()
 const router = useRouter()
 
-const allowDelete = canVehicleDelete()
 const mode = computed(() => route.query.mode === 'edit' ? 'edit' : 'add')
+// 权限控制（响应式）：新增 vehicle:create / 编辑 vehicle:update / 删除 vehicle:delete
+const allowCreate = computed(() => canManageVehicle())
+const allowUpdate = computed(() => canVehicleUpdate())
+const allowDelete = computed(() => canVehicleDelete())
+// 当前模式是否可保存：新增需 create，编辑需 update
+const canSave = computed(() => mode.value === 'add' ? allowCreate.value : allowUpdate.value)
 const vehicleId = computed(() => (route.query.id as string) || '')
 const loading = ref(false)
 const saving = ref(false)
@@ -127,6 +133,12 @@ async function onPlateNumberBlur() {
 
 // 保存
 async function handleSave() {
+  if (saving.value || deleting.value)
+    return
+  if (!canSave.value) {
+    showNotify({ type: 'warning', message: mode.value === 'add' ? '无新增车辆权限' : '无编辑车辆权限' })
+    return
+  }
   const plateValid = validatePlateNumber()
   const vinValid = validateVin()
   const phoneValid = validatePhone()
@@ -171,6 +183,12 @@ async function handleSave() {
 
 // 删除
 async function handleDelete() {
+  if (saving.value || deleting.value)
+    return
+  if (!allowDelete.value) {
+    showNotify({ type: 'warning', message: '无删除车辆权限' })
+    return
+  }
   try {
     await confirmDeleteVehicle()
     deleting.value = true
@@ -205,137 +223,176 @@ onMounted(() => {
 <template>
   <div class="vehicle-edit-page">
     <van-nav-bar
+      class="cc-navbar"
       :title="mode === 'add' ? '新增车辆' : '编辑车辆'"
       left-arrow
       @click-left="router.back()"
     >
       <template v-if="mode === 'edit' && vehicleId" #right>
-        <van-icon name="orders-o" size="20" color="var(--color-primary)" @click="goHistory" />
+        <button
+          type="button"
+          class="cc-icon-btn nav-history-btn"
+          aria-label="查看历史工单"
+          @click="goHistory"
+        >
+          <van-icon name="orders-o" size="20" />
+        </button>
       </template>
     </van-nav-bar>
 
     <AppLoading v-if="loading" />
 
-    <template v-else>
-      <div class="form-section">
-        <!-- 车辆信息 -->
-        <div class="form-group">
-          <div class="group-title">
-            车辆信息
-          </div>
-          <van-cell-group inset>
-            <van-field
-              v-model="form.plateNumber"
-              label="车牌号"
-              placeholder="如：粤B12345"
-              required
-              :error-message="plateError"
-              @blur="onPlateNumberBlur"
-            />
-            <van-field
-              v-model="form.vin"
-              label="车架号"
-              placeholder="17位VIN（选填）"
-              :error-message="vinError"
-            />
-            <van-field
-              v-model="form.carModel"
-              label="车型"
-              placeholder="如：别克英朗"
-            />
-            <van-field
-              v-model="form.brand"
-              label="品牌"
-              placeholder="如：别克"
-            />
-          </van-cell-group>
-        </div>
-
-        <!-- 客户信息 -->
-        <div class="form-group">
-          <div class="group-title">
-            客户信息
-          </div>
-          <van-cell-group inset>
-            <van-field
-              v-model="form.customerName"
-              label="客户名称"
-              placeholder="客户名称"
-            />
-            <van-field
-              v-model="form.phone"
-              label="电话"
-              placeholder="联系电话"
-              type="tel"
-              :error-message="phoneError"
-            />
-            <van-field
-              v-model="form.contactPerson"
-              label="联系人"
-              placeholder="联系人"
-            />
-          </van-cell-group>
-        </div>
-
-        <!-- 备注 -->
-        <div class="form-group">
-          <div class="group-title">
-            备注
-          </div>
-          <van-cell-group inset>
-            <van-field
-              v-model="form.remark"
-              label="备注"
-              placeholder="备注"
-              type="textarea"
-              rows="2"
-              autosize
-            />
-          </van-cell-group>
-        </div>
+    <div v-else class="form-wrap">
+      <div v-if="!canSave" class="cc-hint-strip readonly-tip">
+        <van-icon name="info-o" class="cc-info-ico" size="15" />
+        <span>{{ mode === 'add' ? '当前账号无新增车辆权限，仅可查看' : '当前账号无编辑车辆权限，仅可查看' }}</span>
       </div>
+      <!-- 车辆信息 -->
+      <section class="cc-card form-group">
+        <h2 class="group-title">
+          车辆信息
+        </h2>
+        <label class="ef">
+          <span class="ef-label">车牌号<i class="cc-req">*</i></span>
+          <input
+            v-model="form.plateNumber"
+            class="ef-input" :disabled="!canSave"
+            placeholder="如：粤B12345"
+            autocapitalize="characters"
+            autocomplete="off"
+            @input="plateError = ''"
+            @blur="onPlateNumberBlur"
+          >
+          <p v-if="plateError" class="ef-err">
+            {{ plateError }}
+          </p>
+        </label>
+        <label class="ef">
+          <span class="ef-label">车架号</span>
+          <input
+            v-model="form.vin"
+            class="ef-input" :disabled="!canSave"
+            placeholder="17 位 VIN（选填）"
+            autocapitalize="characters"
+            autocomplete="off"
+            @input="vinError = ''"
+          >
+          <p v-if="vinError" class="ef-err">
+            {{ vinError }}
+          </p>
+        </label>
+        <div class="ef-row">
+          <label class="ef">
+            <span class="ef-label">车型</span>
+            <input v-model="form.carModel" class="ef-input" :disabled="!canSave" placeholder="如：别克英朗" autocomplete="off">
+          </label>
+          <label class="ef">
+            <span class="ef-label">品牌</span>
+            <input v-model="form.brand" class="ef-input" :disabled="!canSave" placeholder="如：别克" autocomplete="off">
+          </label>
+        </div>
+      </section>
+
+      <!-- 客户信息 -->
+      <section class="cc-card form-group">
+        <h2 class="group-title">
+          客户信息
+        </h2>
+        <label class="ef">
+          <span class="ef-label">客户名称</span>
+          <input v-model="form.customerName" class="ef-input" :disabled="!canSave" placeholder="客户名称" autocomplete="off">
+        </label>
+        <label class="ef">
+          <span class="ef-label">电话</span>
+          <input
+            v-model="form.phone"
+            class="ef-input" :disabled="!canSave"
+            placeholder="联系电话"
+            type="tel"
+            inputmode="tel"
+            autocomplete="off"
+            @input="phoneError = ''"
+          >
+          <p v-if="phoneError" class="ef-err">
+            {{ phoneError }}
+          </p>
+        </label>
+        <label class="ef">
+          <span class="ef-label">联系人</span>
+          <input v-model="form.contactPerson" class="ef-input" :disabled="!canSave" placeholder="联系人" autocomplete="off">
+        </label>
+      </section>
+
+      <!-- 备注 -->
+      <section class="cc-card form-group">
+        <h2 class="group-title">
+          备注
+        </h2>
+        <label class="ef">
+          <span class="ef-label">备注</span>
+          <textarea
+            v-model="form.remark"
+            class="ef-textarea"
+            :disabled="!canSave"
+            rows="3"
+            placeholder="备注信息（选填）"
+          />
+        </label>
+      </section>
 
       <!-- 车牌查重提示 -->
-      <div v-if="plateConflict" class="conflict-tip">
-        <van-notice-bar left-icon="warning-o" :text="plateConflict" wrapable />
+      <div v-if="plateConflict" class="cc-hint-strip conflict-tip">
+        <van-icon name="warning-o" class="cc-info-ico" size="15" />
+        <span>{{ plateConflict }}</span>
       </div>
 
       <!-- 统计信息（编辑模式） -->
-      <div v-if="mode === 'edit' && vehicleData" class="stats-section">
-        <div class="group-title">
+      <section v-if="mode === 'edit' && vehicleData" class="cc-card form-group">
+        <h2 class="group-title">
           车辆统计
+        </h2>
+        <div class="stat-grid">
+          <div class="stat-cell">
+            <span>累计工单</span>
+            <b class="cc-num">{{ vehicleData.totalOrderCount }}<small>单</small></b>
+          </div>
+          <div class="stat-cell">
+            <span>累计幅数</span>
+            <b class="cc-num">{{ Number(vehicleData.totalPaintCount).toFixed(1) }}<small>幅</small></b>
+          </div>
+          <div class="stat-cell">
+            <span>最近进店</span>
+            <b class="stat-text">{{ vehicleData.lastOrderAt ? vehicleData.lastOrderAt.slice(0, 10) : '-' }}</b>
+          </div>
+          <div class="stat-cell">
+            <span>最近门店</span>
+            <b class="stat-text">{{ vehicleData.lastShopName || '-' }}</b>
+          </div>
         </div>
-        <van-cell-group inset>
-          <van-cell title="累计工单" :value="`${vehicleData.totalOrderCount} 单`" />
-          <van-cell title="累计幅数" :value="`${Number(vehicleData.totalPaintCount).toFixed(1)} 幅`" />
-          <van-cell title="最近进店" :value="vehicleData.lastOrderAt ? vehicleData.lastOrderAt.slice(0, 10) : '-'" />
-          <van-cell title="最近门店" :value="vehicleData.lastShopName || '-'" />
-        </van-cell-group>
-      </div>
-    </template>
+      </section>
+    </div>
 
     <!-- 底部操作栏 -->
-    <div v-if="!loading" class="action-bar">
-      <van-button
+    <AppActionBar v-if="!loading && (canSave || (mode === 'edit' && allowDelete))" :show-total="false">
+      <button
         v-if="mode === 'edit' && allowDelete"
-        type="danger"
-        round
-        block
-        :loading="deleting"
+        type="button"
+        class="cc-btn danger-text delete-btn"
+        :disabled="deleting || saving"
         @click="handleDelete"
       >
-        删除车辆
-      </van-button>
-      <van-button
-        type="primary"
-        round
-        block
-        :loading="saving"
+        {{ deleting ? '删除中…' : '删除车辆' }}
+      </button>
+      <button
+        v-if="canSave"
+        type="button"
+        class="cc-btn grow"
+        :disabled="saving || deleting"
         @click="handleSave"
       >
-        保存
-      </van-button>
-    </div>
+        {{ saving ? '保存中…' : '保存' }}
+      </button>
+    </AppActionBar>
   </div>
 </template>
 
@@ -352,73 +409,171 @@ onMounted(() => {
 .vehicle-edit-page {
   min-height: 100vh;
   background: var(--color-bg);
-  padding-bottom: 100px;
+  padding-bottom: calc(84px + env(safe-area-inset-bottom));
 }
 
-.loading-wrap {
-  display: flex;
-  justify-content: center;
-  padding: 60px 0;
+.nav-history-btn {
+  width: 44px;
+  height: 44px;
+  color: var(--text-primary);
 }
 
-.form-section {
-  margin-top: 12px;
+.form-wrap {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 12px;
+  padding: 8px 14px 16px;
 }
 
 .form-group {
   display: flex;
   flex-direction: column;
+  gap: 12px;
+  padding: 14px;
 }
 
 .group-title {
-  display: flex;
-  align-items: center;
-  padding: 0 16px 8px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--color-text-secondary);
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text-primary);
+  line-height: 1.3;
+}
 
-  &::before {
-    content: '';
-    display: inline-block;
-    width: 3px;
-    height: 13px;
-    margin-right: 6px;
-    border-radius: 2px;
-    background: var(--color-primary);
+.ef {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ef-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.ef-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.ef-input {
+  width: 100%;
+  height: 48px;
+  padding: 0 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-surface);
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-primary);
+  outline: 0;
+
+  &:focus {
+    border-color: var(--signal-action);
+    box-shadow: 0 0 0 3px var(--signal-action-bg);
+  }
+
+  &::placeholder {
+    color: var(--text-tertiary);
+    font-weight: 400;
   }
 }
 
-.stats-section {
-  .group-title {
-    padding-top: 4px;
+.ef-textarea {
+  width: 100%;
+  min-height: 84px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-surface);
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text-primary);
+  outline: 0;
+  resize: none;
+
+  &:focus {
+    border-color: var(--signal-action);
+    box-shadow: 0 0 0 3px var(--signal-action-bg);
   }
+
+  &::placeholder {
+    color: var(--text-tertiary);
+  }
+}
+
+.ef-err {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--signal-danger-text);
 }
 
 .conflict-tip {
-  margin: 0 16px;
+  background: var(--signal-pending-bg);
+  color: var(--signal-pending-text);
 
-  :deep(.van-notice-bar) {
-    border-radius: 8px;
+  .cc-info-ico {
+    color: var(--signal-pending);
   }
 }
 
-.stats-section {
-  margin-top: 12px;
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
 }
 
-.action-bar {
-  position: fixed;
-  left: 16px;
-  right: 16px;
-  bottom: 16px;
+.stat-cell {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding-bottom: env(safe-area-inset-bottom);
-  z-index: 100;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--neutral-100);
+
+  span {
+    font-size: 12px;
+    color: var(--text-secondary);
+  }
+
+  b {
+    font-weight: 700;
+    color: var(--text-primary);
+  }
+
+  .cc-num {
+    font-family: var(--font-number);
+    font-size: 20px;
+    line-height: 1.1;
+    font-variant-numeric: tabular-nums;
+
+    small {
+      margin-left: 2px;
+      font-family: var(--font-sans);
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--text-secondary);
+    }
+  }
+
+  .stat-text {
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.45;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+.delete-btn {
+  flex: none;
+  padding: 0 14px;
 }
 </style>

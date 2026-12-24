@@ -1,0 +1,1653 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>喷漆项目列表改版方案 · Web 后台工单编辑</title>
+<style>
+  :root {
+    --w-blue: #155eef;
+    --w-blue-d: #0f4ad0;
+    --w-blue-50: #ebf2ff;
+    --w-on-blue: #ffffff;
+    --w-orange: #ea580c;
+    --w-orange-t: #c2410c;
+    --w-orange-50: #fff4ea;
+    --w-green: #0e9f6e;
+    --w-green-t: #0a7a54;
+    --w-green-50: #e7f7f0;
+    --w-red: #dc2626;
+    --w-red-t: #b42318;
+    --w-red-50: #fdeded;
+    --w-ink: #0b1526;
+    --w-ink2: #334155;
+    --w-ink3: #5b6b82;
+    --w-ink4: #8a98ad;
+    --w-bg: #f2f5f9;
+    --w-surf: #ffffff;
+    --w-line: #e4eaf2;
+    --w-line2: #cbd5e1;
+    --w-tag-bg: #eef2f7;
+    --w-tag-ink: #475569;
+    --w-table-head: #f7f9fc;
+    --w-row-hover: #f8fafd;
+    --w-font-num: 'DIN Alternate', 'DIN Condensed', 'Bahnschrift', 'DIN', ui-sans-serif, system-ui, sans-serif;
+  }
+  html.dark {
+    --w-blue: #4b83ff;
+    --w-blue-d: #8fb1ff;
+    --w-blue-50: rgba(21, 94, 239, 0.2);
+    --w-orange: #fb923c;
+    --w-orange-t: #fdba74;
+    --w-orange-50: rgba(234, 88, 12, 0.2);
+    --w-green: #34d399;
+    --w-green-t: #3ddba8;
+    --w-green-50: rgba(14, 159, 110, 0.2);
+    --w-red: #f87171;
+    --w-red-t: #fca5a5;
+    --w-red-50: rgba(220, 38, 38, 0.2);
+    --w-ink: #e6edf7;
+    --w-ink2: #c7d2e0;
+    --w-ink3: #93a3b8;
+    --w-ink4: #6b7c93;
+    --w-bg: #0b1526;
+    --w-surf: #111c2e;
+    --w-line: #1e2c42;
+    --w-line2: #2a3b55;
+    --w-tag-bg: #1e2c42;
+    --w-tag-ink: #b6c2d4;
+    --w-table-head: #16233a;
+    --w-row-hover: #16233a;
+  }
+
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    background:
+      radial-gradient(1200px 420px at 12% -8%, color-mix(in srgb, var(--w-blue) 7%, transparent), transparent 70%),
+      var(--w-bg);
+    color: var(--w-ink);
+    font: 14px/1.5 -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+    -webkit-font-smoothing: antialiased;
+    min-height: 100vh;
+  }
+  button, select, input { font-family: inherit; }
+  button:focus-visible, select:focus-visible, input:focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--w-blue) 60%, transparent);
+    outline-offset: 2px;
+  }
+
+  .page { max-width: 1210px; margin: 0 auto; padding: 26px 28px 56px; }
+
+  /* ---------- 页头 ---------- */
+  .page-head {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 24px;
+    flex-wrap: wrap;
+    margin-bottom: 18px;
+  }
+  .eyebrow {
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: 0.09em;
+    color: var(--w-blue);
+    margin-bottom: 6px;
+  }
+  h1 { margin: 0 0 6px; font-size: 23px; line-height: 1.25; letter-spacing: -0.01em; }
+  .sub { margin: 0; max-width: 640px; color: var(--w-ink3); font-size: 13px; }
+  .head-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .seg {
+    display: inline-flex;
+    gap: 2px;
+    padding: 3px;
+    border: 1px solid var(--w-line);
+    border-radius: 10px;
+    background: var(--w-surf);
+  }
+  .seg-btn {
+    height: 32px;
+    padding: 0 13px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--w-ink3);
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.14s, color 0.14s;
+  }
+  .seg-btn:hover { color: var(--w-ink); }
+  .seg-btn.is-on {
+    background: var(--w-blue);
+    color: #fff;
+    box-shadow: 0 2px 8px color-mix(in srgb, var(--w-blue) 32%, transparent);
+  }
+  .theme-btn {
+    height: 40px;
+    padding: 0 12px;
+    border: 1px solid var(--w-line);
+    border-radius: 10px;
+    background: var(--w-surf);
+    color: var(--w-ink3);
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .theme-btn:hover { color: var(--w-ink); border-color: var(--w-line2); }
+
+  .layout { display: flex; align-items: flex-start; gap: 22px; }
+  .stage { flex: 1; min-width: 0; }
+  .notes { flex: 0 0 338px; display: flex; flex-direction: column; gap: 12px; position: sticky; top: 18px; }
+
+  /* ---------- 工单卡片 ---------- */
+  .wo-card {
+    padding: 16px;
+    border: 1px solid var(--w-line);
+    border-radius: 14px;
+    background: var(--w-surf);
+    box-shadow: 0 1px 2px rgba(11, 21, 38, 0.03), 0 10px 28px rgba(11, 21, 38, 0.05);
+  }
+  .sec-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+  .sec-title { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 700; }
+  .sec-count {
+    padding: 2px 8px;
+    border-radius: 99px;
+    background: var(--w-tag-bg);
+    color: var(--w-ink3);
+    font-size: 11.5px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  .sec-sub { color: var(--w-ink4); font-size: 12px; }
+  .old-total-inline { color: var(--w-ink3); font-size: 12.5px; }
+  .old-total-inline b { color: var(--w-ink); font: 700 15px var(--w-font-num); margin: 0 2px; }
+
+  /* 工具栏（沿用已实现的双入口） */
+  .wo-items-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+  .wo-add-entries { display: flex; flex-wrap: wrap; gap: 8px; }
+  .wo-add-entry {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    min-height: 46px;
+    padding: 6px 14px 6px 8px;
+    border: 1px solid var(--w-line2);
+    border-radius: 11px;
+    background: var(--w-surf);
+    color: var(--w-ink);
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 0.14s, background 0.14s, box-shadow 0.14s;
+  }
+  .wo-add-entry:hover { border-color: var(--w-blue); background: color-mix(in srgb, var(--w-blue) 4%, var(--w-surf)); }
+  .wo-add-entry__ico {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    background: var(--w-blue-50);
+    color: var(--w-blue-d);
+  }
+  .wo-add-entry__ico svg { width: 17px; height: 17px; }
+  .wo-add-entry__txt { display: flex; flex-direction: column; gap: 1px; line-height: 1.3; }
+  .wo-add-entry__txt b { font-size: 13px; font-weight: 700; white-space: nowrap; }
+  .wo-add-entry__txt small { color: var(--w-ink4); font-size: 11px; white-space: nowrap; }
+  .wo-add-entry.is-primary {
+    border-color: var(--w-blue);
+    background: var(--w-blue);
+    box-shadow: 0 2px 8px color-mix(in srgb, var(--w-blue) 24%, transparent);
+  }
+  .wo-add-entry.is-primary .wo-add-entry__ico { background: rgba(255, 255, 255, 0.18); color: #fff; }
+  .wo-add-entry.is-primary .wo-add-entry__txt b { color: #fff; }
+  .wo-add-entry.is-primary .wo-add-entry__txt small { color: rgba(255, 255, 255, 0.78); }
+  .wo-add-entry.is-primary:hover { border-color: var(--w-blue-d); background: var(--w-blue-d); }
+  .wo-add-manual {
+    margin-left: auto;
+    padding: 6px 8px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--w-ink3);
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .wo-add-manual:hover { background: var(--w-table-head); color: var(--w-ink); }
+
+  /* ---------- 极简版：单行列表 ---------- */
+  .vlist { border: 1px solid var(--w-line); border-radius: 12px; overflow: hidden; background: var(--w-surf); }
+  .v-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 48px;
+    padding: 0 8px 0 14px;
+    border-top: 1px solid var(--w-line);
+    transition: background 0.12s;
+  }
+  .v-item:first-child { border-top: 0; }
+  .v-item:hover { background: var(--w-row-hover); }
+  .v-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; }
+  .v-name { color: var(--w-ink); font-size: 14px; font-weight: 700; letter-spacing: 0.01em; white-space: nowrap; }
+  .v-badge-new {
+    display: inline-flex;
+    align-items: center;
+    height: 19px;
+    padding: 0 6px;
+    border-radius: 5px;
+    background: var(--w-orange);
+    color: #fff;
+    font-size: 10.5px;
+    font-weight: 700;
+    line-height: 1;
+    white-space: nowrap;
+  }
+  .v-ctl { display: inline-flex; align-items: center; }
+  .v-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 28px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--w-ink3);
+    font-size: 14px;
+    line-height: 1;
+    cursor: pointer;
+    transition: 0.12s;
+  }
+  .v-btn:hover:not(:disabled) { background: var(--w-tag-bg); color: var(--w-ink); }
+  .v-btn:disabled { opacity: 0.28; cursor: not-allowed; }
+  .v-num {
+    min-width: 22px;
+    text-align: center;
+    color: var(--w-ink);
+    font: 700 13px var(--w-font-num);
+    font-variant-numeric: tabular-nums;
+  }
+  .v-ctl.is-new {
+    border-radius: 8px;
+    background: var(--w-orange-50);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--w-orange) 26%, transparent);
+  }
+  .v-ctl.is-new .v-btn { color: var(--w-orange-t); }
+  .v-ctl.is-new .v-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--w-orange) 14%, transparent); }
+  .v-ctl.is-new .v-num { color: var(--w-orange-t); }
+  .v-newbtn {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    height: 28px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--w-ink4);
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: 0.12s;
+  }
+  .v-newbtn svg { width: 12px; height: 12px; }
+  .v-newbtn:hover:not(:disabled) { background: var(--w-orange-50); color: var(--w-orange-t); }
+  .v-newbtn:disabled { opacity: 0.35; cursor: not-allowed; }
+  .v-sp-wrap { position: relative; display: inline-flex; align-items: center; }
+  .v-sp {
+    appearance: none;
+    -webkit-appearance: none;
+    max-width: 128px;
+    height: 28px;
+    padding: 0 20px 0 8px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--w-ink4);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: 0.12s;
+  }
+  .v-sp:hover:not(:disabled) { background: var(--w-tag-bg); color: var(--w-ink2); }
+  .v-sp:disabled { opacity: 0.4; cursor: not-allowed; }
+  .v-sp-wrap .sp-caret { right: 5px; width: 11px; height: 11px; margin-top: -5.5px; color: var(--w-ink4); }
+  .v-sp-wrap.is-on .v-sp { background: var(--w-blue-50); color: var(--w-blue-d); }
+  .v-sp-wrap.is-on .sp-caret { color: var(--w-blue-d); }
+  .v-res { flex: 0 0 auto; display: flex; align-items: center; justify-content: flex-end; gap: 2px; min-width: 84px; }
+  .v-res-btn {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 3px;
+    padding: 3px 5px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    cursor: pointer;
+    transition: 0.12s;
+  }
+  .v-res-btn:hover { background: var(--w-blue-50); }
+  .v-res-btn:hover .v-res-num { color: var(--w-blue-d); }
+  .v-res-num {
+    color: var(--w-ink);
+    font: 700 19px/1 var(--w-font-num);
+    letter-spacing: -0.01em;
+    font-variant-numeric: tabular-nums;
+  }
+  .v-res-num.is-muted { color: var(--w-ink4); }
+  .v-res-unit { color: var(--w-ink3); font-size: 11px; font-weight: 600; }
+  .v-res.is-manual .v-res-btn { display: none; }
+  .v-ov-input {
+    width: 52px;
+    height: 28px;
+    padding: 0 4px;
+    border: 1px solid var(--w-orange);
+    border-radius: 7px;
+    background: var(--w-orange-50);
+    color: var(--w-orange-t);
+    font: 700 14px var(--w-font-num);
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+    outline: none;
+  }
+  .v-ov-input::-webkit-inner-spin-button,
+  .v-ov-input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+  .v-restore {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 28px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--w-orange-t);
+    cursor: pointer;
+  }
+  .v-restore svg { width: 13px; height: 13px; }
+  .v-restore:hover { background: var(--w-orange-50); }
+  .v-del {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 28px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--w-ink4);
+    opacity: 0;
+    cursor: pointer;
+    transition: opacity 0.12s, background 0.12s, color 0.12s;
+  }
+  .v-item:hover .v-del,
+  .v-del:focus-visible,
+  .v-del.is-open { opacity: 1; }
+  .v-del:hover { background: var(--w-red-50); color: var(--w-red-t); }
+  .v-del svg { width: 15px; height: 15px; }
+  .v-item .confirm-pop { top: 34px; }
+  .v-empty-pick { margin-left: 0; }
+  .v-hint { color: var(--w-ink4); font-size: 11.5px; white-space: nowrap; }
+
+  /* ---------- 新方案：卡片行列表 ---------- */
+  .list { border: 1px solid var(--w-line); border-radius: 12px; overflow: hidden; background: var(--w-surf); }
+  .item {
+    position: relative;
+    padding: 9px 10px 9px 13px;
+    border-top: 1px solid var(--w-line);
+    transition: background 0.12s;
+  }
+  .item:first-child { border-top: 0; }
+  .item:hover { background: var(--w-row-hover); }
+  .item.has-new::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 10px;
+    bottom: 10px;
+    width: 3px;
+    border-radius: 0 3px 3px 0;
+    background: var(--w-orange);
+  }
+  .item-main { display: flex; align-items: center; gap: 10px; min-height: 30px; }
+  .item-no {
+    flex: 0 0 auto;
+    width: 20px;
+    color: var(--w-ink4);
+    font: 700 11.5px var(--w-font-num);
+    letter-spacing: 0.02em;
+    font-variant-numeric: tabular-nums;
+  }
+  .item-title { flex: 1; min-width: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 5px 6px; }
+  .item-name { font-size: 14px; font-weight: 700; letter-spacing: 0.01em; color: var(--w-ink); }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    height: 20px;
+    padding: 0 7px;
+    border-radius: 6px;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1;
+    white-space: nowrap;
+  }
+  .chip-coef { background: var(--w-tag-bg); color: var(--w-ink2); font-family: var(--w-font-num); letter-spacing: 0.02em; }
+  .chip-freq { padding: 0 2px; background: transparent; color: var(--w-ink4); font-weight: 500; }
+  .badge-new {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 21px;
+    padding: 0 4px 0 8px;
+    border: 1px solid color-mix(in srgb, var(--w-orange) 38%, transparent);
+    border-radius: 99px;
+    background: var(--w-orange-50);
+    color: var(--w-orange-t);
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 1;
+    white-space: nowrap;
+  }
+  .badge-new b {
+    padding: 2px 5px;
+    border-radius: 99px;
+    background: var(--w-orange);
+    color: #fff;
+    font: 700 10.5px var(--w-font-num);
+    line-height: 1.1;
+  }
+  .cat-pick {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 30px;
+    padding: 0 11px;
+    border: 1px dashed var(--w-line2);
+    border-radius: 8px;
+    background: transparent;
+    color: var(--w-ink3);
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: 0.14s;
+  }
+  .cat-pick svg { width: 13px; height: 13px; }
+  .cat-pick:hover { border-color: var(--w-blue); background: var(--w-blue-50); color: var(--w-blue-d); }
+
+  .item-result {
+    flex: 0 0 auto;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 2px;
+    width: 172px;
+    text-align: right;
+  }
+  .res-line { display: flex; align-items: center; justify-content: flex-end; gap: 6px; line-height: 1; }
+  .state {
+    display: inline-flex;
+    align-items: center;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: 5px;
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+  }
+  .state-auto { background: var(--w-tag-bg); color: var(--w-ink3); }
+  .state-manual {
+    background: var(--w-orange-50);
+    border: 1px solid color-mix(in srgb, var(--w-orange) 32%, transparent);
+    color: var(--w-orange-t);
+  }
+  .res-num {
+    color: var(--w-ink);
+    font: 700 20px/1 var(--w-font-num);
+    letter-spacing: -0.01em;
+    font-variant-numeric: tabular-nums;
+  }
+  .res-num.is-muted { color: var(--w-ink4); }
+  .res-unit { color: var(--w-ink3); font-size: 11.5px; font-weight: 600; }
+  .res-detail {
+    color: var(--w-ink4);
+    font-size: 10.5px;
+    line-height: 1.35;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+  .res-detail.is-warn { color: var(--w-orange-t); }
+  .override-input {
+    width: 60px;
+    height: 28px;
+    padding: 0 4px;
+    border: 1px solid var(--w-orange);
+    border-radius: 7px;
+    background: var(--w-orange-50);
+    color: var(--w-orange-t);
+    font: 700 15px var(--w-font-num);
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+    outline: none;
+  }
+  .override-input::-webkit-inner-spin-button,
+  .override-input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+
+  .del-wrap { position: relative; flex: 0 0 auto; }
+  .icon-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--w-ink4);
+    cursor: pointer;
+    transition: 0.12s;
+  }
+  .icon-btn svg { width: 16px; height: 16px; }
+  .icon-btn:hover { background: var(--w-red-50); color: var(--w-red-t); }
+  .confirm-pop {
+    position: absolute;
+    right: 0;
+    top: 32px;
+    z-index: 6;
+    width: 194px;
+    padding: 10px 10px 9px;
+    border: 1px solid var(--w-line);
+    border-radius: 10px;
+    background: var(--w-surf);
+    box-shadow: 0 12px 30px rgba(11, 21, 38, 0.18);
+    text-align: left;
+  }
+  .confirm-pop p { margin: 0 0 8px; color: var(--w-ink2); font-size: 12px; line-height: 1.45; }
+  .confirm-pop .row { display: flex; justify-content: flex-end; gap: 6px; }
+  .mini-btn {
+    height: 26px;
+    padding: 0 10px;
+    border: 1px solid var(--w-line2);
+    border-radius: 7px;
+    background: var(--w-surf);
+    color: var(--w-ink2);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .mini-btn.danger { border-color: var(--w-red); background: var(--w-red); color: #fff; }
+
+  .item-ctrl {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px 16px;
+    margin: 7px 0 0 30px;
+    min-height: 28px;
+  }
+  .ctrl-group { display: inline-flex; align-items: center; gap: 6px; }
+  .ctrl-label { color: var(--w-ink4); font-size: 11px; font-weight: 500; letter-spacing: 0.02em; white-space: nowrap; }
+  .stepper {
+    display: inline-flex;
+    align-items: center;
+    height: 28px;
+    border: 1px solid var(--w-line2);
+    border-radius: 8px;
+    background: var(--w-surf);
+    overflow: hidden;
+  }
+  .stepper button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    border: 0;
+    background: transparent;
+    color: var(--w-ink2);
+    font-size: 14px;
+    line-height: 1;
+    cursor: pointer;
+  }
+  .stepper button:hover:not(:disabled) { background: var(--w-tag-bg); color: var(--w-blue); }
+  .stepper button:disabled { opacity: 0.32; cursor: not-allowed; }
+  .stepper-val {
+    min-width: 24px;
+    text-align: center;
+    color: var(--w-ink);
+    font: 700 13px var(--w-font-num);
+    font-variant-numeric: tabular-nums;
+  }
+  .new-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 28px;
+    padding: 0 10px;
+    border: 1px dashed color-mix(in srgb, var(--w-orange) 55%, transparent);
+    border-radius: 8px;
+    background: var(--w-orange-50);
+    color: var(--w-orange-t);
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: 0.12s;
+  }
+  .new-chip i { font: 700 11px var(--w-font-num); font-style: normal; }
+  .new-chip:hover:not(:disabled) { border-style: solid; background: color-mix(in srgb, var(--w-orange-50) 70%, var(--w-orange) 10%); }
+  .new-chip:disabled { opacity: 0.45; cursor: not-allowed; }
+  .new-ctrl {
+    display: inline-flex;
+    align-items: center;
+    height: 28px;
+    border: 1px solid color-mix(in srgb, var(--w-orange) 70%, transparent);
+    border-radius: 8px;
+    background: var(--w-orange-50);
+    overflow: hidden;
+  }
+  .new-ctrl button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    border: 0;
+    background: transparent;
+    color: var(--w-orange-t);
+    font-size: 14px;
+    cursor: pointer;
+  }
+  .new-ctrl button:hover:not(:disabled) { background: color-mix(in srgb, var(--w-orange) 14%, transparent); }
+  .new-ctrl button:disabled { opacity: 0.32; cursor: not-allowed; }
+  .new-ctrl .stepper-val { min-width: 22px; color: var(--w-orange-t); }
+
+  .sp-wrap { position: relative; display: inline-flex; align-items: center; }
+  .sp-select {
+    appearance: none;
+    -webkit-appearance: none;
+    height: 28px;
+    min-width: 80px;
+    padding: 0 25px 0 9px;
+    border: 1px solid var(--w-line2);
+    border-radius: 8px;
+    background: var(--w-surf);
+    color: var(--w-ink2);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .sp-select:disabled { opacity: 0.55; cursor: not-allowed; }
+  .sp-caret {
+    position: absolute;
+    right: 7px;
+    top: 50%;
+    width: 12px;
+    height: 12px;
+    margin-top: -6px;
+    color: var(--w-ink4);
+    pointer-events: none;
+  }
+  .sp-wrap.is-on .sp-select {
+    border-color: color-mix(in srgb, var(--w-blue) 48%, transparent);
+    background: var(--w-blue-50);
+    color: var(--w-blue-d);
+  }
+  .sp-wrap.is-on .sp-caret { color: var(--w-blue-d); }
+
+  .link-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 28px;
+    margin-left: auto;
+    padding: 0 8px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--w-ink3);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .link-btn svg { width: 13px; height: 13px; }
+  .link-btn:hover:not(:disabled) { background: var(--w-tag-bg); color: var(--w-blue-d); }
+  .link-btn.is-restore { color: var(--w-orange-t); }
+  .link-btn.is-restore:hover { background: var(--w-orange-50); color: var(--w-orange-t); }
+  .link-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+  .item.is-empty .item-ctrl { opacity: 0.45; pointer-events: none; }
+
+  /* 底部汇总条 */
+  .total-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-top: 10px;
+    padding: 9px 14px;
+    border: 1px solid var(--w-line);
+    border-radius: 11px;
+    background: var(--w-table-head);
+  }
+  .total-left { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; color: var(--w-ink3); font-size: 12px; }
+  .total-left b { color: var(--w-ink2); font: 700 13px var(--w-font-num); margin: 0 1px; }
+  .total-left .dot { width: 3px; height: 3px; border-radius: 50%; background: var(--w-line2); margin: 0 3px; }
+  .total-right { display: flex; align-items: baseline; gap: 5px; color: var(--w-ink3); font-size: 12px; white-space: nowrap; }
+  .total-right b {
+    color: var(--w-ink);
+    font: 700 24px/1 var(--w-font-num);
+    letter-spacing: -0.01em;
+    font-variant-numeric: tabular-nums;
+  }
+  .total-right .unit { font-weight: 600; }
+
+  /* ---------- 当前现状（静态复刻） ---------- */
+  .old-table { border: 1px solid var(--w-line); border-radius: 12px; overflow: hidden; }
+  .ot-head, .ot-row {
+    display: grid;
+    grid-template-columns: minmax(130px, 1fr) 76px 76px 116px 104px 34px;
+    align-items: center;
+    gap: 6px;
+    padding: 0 10px;
+  }
+  .ot-head { height: 36px; background: var(--w-table-head); border-bottom: 1px solid var(--w-line); color: var(--w-ink3); font-size: 12px; font-weight: 600; }
+  .ot-row { padding-top: 6px; padding-bottom: 6px; border-bottom: 1px solid var(--w-line); font-size: 13px; }
+  .ot-row:last-of-type { border-bottom: 0; }
+  .ot-cell { min-width: 0; }
+  .ot-select {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    height: 28px;
+    padding: 0 7px;
+    border: 1px solid var(--w-line2);
+    border-radius: 6px;
+    background: var(--w-surf);
+    color: var(--w-ink2);
+    font-size: 12px;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  .ot-select span { overflow: hidden; text-overflow: ellipsis; }
+  .ot-select svg { flex: 0 0 auto; width: 11px; height: 11px; color: var(--w-ink4); }
+  .ot-select.is-muted { color: var(--w-ink4); }
+  .ot-select.is-placeholder { color: var(--w-ink4); border-style: dashed; }
+  .ot-num {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: 28px;
+    padding: 0 4px;
+    border: 1px solid var(--w-line2);
+    border-radius: 6px;
+    color: var(--w-ink3);
+    font-size: 12px;
+    line-height: 1;
+  }
+  .ot-num b { color: var(--w-ink); font: 700 12.5px var(--w-font-num); }
+  .ot-count { display: inline-flex; align-items: center; gap: 6px; color: var(--w-ink); font: 700 13px var(--w-font-num); }
+  .ot-count svg { width: 13px; height: 13px; color: var(--w-ink4); }
+  .ot-count.is-muted { color: var(--w-ink4); }
+  .ot-del { display: inline-flex; align-items: center; justify-content: center; color: var(--w-ink4); }
+  .ot-del svg { width: 15px; height: 15px; }
+  .ot-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 9px 12px;
+    border-top: 1px solid var(--w-line);
+    background: var(--w-table-head);
+    color: var(--w-ink3);
+    font-size: 12.5px;
+  }
+  .ot-foot b { color: var(--w-ink); font: 700 14px var(--w-font-num); }
+  .old-note { margin: 10px 2px 0; color: var(--w-ink4); font-size: 12px; line-height: 1.6; }
+  .old-note b { color: var(--w-ink3); }
+
+  /* ---------- 方案说明 ---------- */
+  .note-card {
+    padding: 14px;
+    border: 1px solid var(--w-line);
+    border-radius: 12px;
+    background: var(--w-surf);
+  }
+  .note-card h3 { display: flex; align-items: center; gap: 7px; margin: 0 0 9px; font-size: 13px; font-weight: 700; }
+  .note-card h3 .n {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 19px;
+    height: 19px;
+    border-radius: 6px;
+    background: var(--w-blue-50);
+    color: var(--w-blue-d);
+    font: 700 11px var(--w-font-num);
+  }
+  .note-list { display: flex; flex-direction: column; gap: 7px; margin: 0; padding: 0; list-style: none; }
+  .note-list li { position: relative; padding-left: 12px; color: var(--w-ink2); font-size: 12.5px; line-height: 1.55; }
+  .note-list li::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 7px;
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--w-line2);
+  }
+  .note-list b { color: var(--w-ink); font-weight: 700; }
+  .note-list code {
+    padding: 1px 4px;
+    border-radius: 4px;
+    background: var(--w-tag-bg);
+    color: var(--w-ink2);
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11px;
+  }
+  .legend { display: flex; flex-direction: column; gap: 9px; }
+  .legend-row { display: flex; align-items: flex-start; gap: 8px; font-size: 12px; line-height: 1.45; color: var(--w-ink3); }
+  .legend-row .demo { flex: 0 0 150px; display: flex; align-items: center; flex-wrap: wrap; gap: 4px; min-height: 24px; }
+  .legend-row .demo .stepper, .legend-row .demo .new-ctrl, .legend-row .demo .new-chip { height: 24px; }
+  .legend-row .demo .new-chip { padding: 0 8px; font-size: 11px; }
+  .legend-row .demo .chip, .legend-row .demo .badge-new { flex: 0 0 auto; }
+  .legend-row .demo .res-num { font-size: 16px; }
+  .legend-row .demo .sp-select { height: 24px; font-size: 11px; min-width: 0; }
+  .legend-row .demo .override-input { height: 24px; width: 52px; font-size: 13px; }
+
+  .toast {
+    position: fixed;
+    left: 50%;
+    bottom: 26px;
+    z-index: 30;
+    transform: translate(-50%, 14px);
+    opacity: 0;
+    pointer-events: none;
+    padding: 9px 14px;
+    border-radius: 10px;
+    background: rgba(11, 21, 38, 0.9);
+    color: #fff;
+    font-size: 12.5px;
+    font-weight: 600;
+    transition: opacity 0.18s, transform 0.18s;
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.22);
+  }
+  .toast.is-on { opacity: 1; transform: translate(-50%, 0); }
+
+  @media (max-width: 1080px) {
+    .layout { flex-direction: column; }
+    .notes { position: static; flex: none; width: 100%; }
+  }
+  @media (max-width: 640px) {
+    .page { padding: 18px 14px 44px; }
+    .item-result { width: 132px; }
+    .item-ctrl { gap: 6px 10px; }
+  }
+</style>
+</head>
+<body>
+<div class="page">
+  <header class="page-head">
+    <div>
+      <div class="eyebrow">Web 后台 · 工单详情编辑</div>
+      <h1>喷漆项目列表 · 改版方案</h1>
+      <p class="sub">A 信息精简 × 自绘行，给你两版对比：<b>极简单行</b>（默认）只留最常用的控件，系数、算式收进悬停提示；<b>卡片行版</b>信息全显。两版都可直接点着试。</p>
+    </div>
+    <div class="head-actions">
+      <div class="seg" role="tablist" aria-label="视图切换">
+        <button type="button" class="seg-btn is-on" data-view="min" role="tab">极简版（可交互）</button>
+        <button type="button" class="seg-btn" data-view="new" role="tab">卡片行版</button>
+        <button type="button" class="seg-btn" data-view="old" role="tab">当前现状</button>
+      </div>
+      <button type="button" class="theme-btn" id="themeBtn" aria-pressed="false">深色预览</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="stage">
+      <div class="wo-card">
+        <!-- ================= 极简版（单行） ================= -->
+        <div id="minView">
+          <div class="sec-head">
+            <div class="sec-title">喷漆项目 <span class="sec-count" id="minSecCount">共 5 项</span></div>
+            <div class="sec-sub">悬停幅数看算式；点幅数可手动改</div>
+          </div>
+
+          <div class="wo-items-toolbar">
+            <div class="wo-add-entries">
+              <button type="button" class="wo-add-entry is-primary js-pick" data-pick="选择部位">
+                <span class="wo-add-entry__ico">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r="1.1" fill="currentColor" stroke="none"/><circle cx="4" cy="12" r="1.1" fill="currentColor" stroke="none"/><circle cx="4" cy="18" r="1.1" fill="currentColor" stroke="none"/></svg>
+                </span>
+                <span class="wo-add-entry__txt"><b>选择部位</b><small>直接挑选，不带图片</small></span>
+              </button>
+              <button type="button" class="wo-add-entry js-pick" data-pick="看图选择">
+                <span class="wo-add-entry__ico">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="M21 15l-4.5-4.5L7 20"/></svg>
+                </span>
+                <span class="wo-add-entry__txt"><b>看图选择</b><small>对照工单图片挑选</small></span>
+              </button>
+            </div>
+            <button type="button" class="wo-add-manual js-manual-min">手动加一行</button>
+          </div>
+
+          <div class="vlist" id="minList" aria-live="polite"></div>
+
+          <div class="total-bar">
+            <div class="total-left" id="minTotalLeft"></div>
+            <div class="total-right"><span>合计</span><b id="minTotalNum">0</b><span class="unit">幅</span></div>
+          </div>
+        </div>
+
+        <!-- ================= 卡片行版 ================= -->
+        <div id="newView" hidden>
+          <div class="sec-head">
+            <div class="sec-title">喷漆项目 <span class="sec-count" id="secCount">共 5 项</span></div>
+            <div class="sec-sub">选择部位或看图挑选，逐项核对幅数</div>
+          </div>
+
+          <div class="wo-items-toolbar">
+            <div class="wo-add-entries">
+              <button type="button" class="wo-add-entry is-primary js-pick" data-pick="选择部位">
+                <span class="wo-add-entry__ico">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r="1.1" fill="currentColor" stroke="none"/><circle cx="4" cy="12" r="1.1" fill="currentColor" stroke="none"/><circle cx="4" cy="18" r="1.1" fill="currentColor" stroke="none"/></svg>
+                </span>
+                <span class="wo-add-entry__txt"><b>选择部位</b><small>直接挑选，不带图片</small></span>
+              </button>
+              <button type="button" class="wo-add-entry js-pick" data-pick="看图选择">
+                <span class="wo-add-entry__ico">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="M21 15l-4.5-4.5L7 20"/></svg>
+                </span>
+                <span class="wo-add-entry__txt"><b>看图选择</b><small>对照工单图片挑选</small></span>
+              </button>
+            </div>
+            <button type="button" class="wo-add-manual js-manual">手动加一行</button>
+          </div>
+
+          <div class="list" id="list" aria-live="polite"></div>
+
+          <div class="total-bar">
+            <div class="total-left" id="totalLeft"></div>
+            <div class="total-right"><span>合计</span><b id="totalNum">0</b><span class="unit">幅</span></div>
+          </div>
+        </div>
+
+        <!-- ================= 当前现状（静态） ================= -->
+        <div id="oldView" hidden>
+          <div class="sec-head">
+            <div class="sec-title">喷漆项目</div>
+            <div class="old-total-inline">合计 <b>7</b> 幅</div>
+          </div>
+
+          <div class="wo-items-toolbar">
+            <div class="wo-add-entries">
+              <button type="button" class="wo-add-entry is-primary" tabindex="-1">
+                <span class="wo-add-entry__ico">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r="1.1" fill="currentColor" stroke="none"/><circle cx="4" cy="12" r="1.1" fill="currentColor" stroke="none"/><circle cx="4" cy="18" r="1.1" fill="currentColor" stroke="none"/></svg>
+                </span>
+                <span class="wo-add-entry__txt"><b>选择部位</b><small>直接挑选，不带图片</small></span>
+              </button>
+              <button type="button" class="wo-add-entry" tabindex="-1">
+                <span class="wo-add-entry__ico">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="M21 15l-4.5-4.5L7 20"/></svg>
+                </span>
+                <span class="wo-add-entry__txt"><b>看图选择</b><small>对照工单图片挑选</small></span>
+              </button>
+            </div>
+            <button type="button" class="wo-add-manual" tabindex="-1">手动加一行</button>
+          </div>
+
+          <div class="old-table">
+            <div class="ot-head">
+              <span>部位</span><span>数量</span><span>新件</span><span>特殊车漆</span><span>幅数</span><span>删除</span>
+            </div>
+            <div class="ot-row">
+              <span class="ot-cell"><span class="ot-select"><span>前后杠 (1.2幅，常用536次)</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 9l6 6 6-6"/></svg></span></span>
+              <span class="ot-cell"><span class="ot-num">−<b>1</b>+</span></span>
+              <span class="ot-cell"><span class="ot-num">−<b>1</b>+</span></span>
+              <span class="ot-cell"><span class="ot-select is-muted"><span>无</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 9l6 6 6-6"/></svg></span></span>
+              <span class="ot-cell"><span class="ot-count">1.3 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L18.5 9.5a2 2 0 0 0 0-2.8l-1.2-1.2a2 2 0 0 0-2.8 0L4 16v4z"/><path d="M13.5 6.5l4 4"/></svg></span></span>
+              <span class="ot-cell ot-del"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M9 7V4.8c0-.4.4-.8.8-.8h4.4c.4 0 .8.4.8.8V7"/><path d="M6.5 7l.8 11.7c.1 1 .9 1.8 1.9 1.8h5.6c1 0 1.8-.8 1.9-1.8L17.5 7"/></svg></span>
+            </div>
+            <div class="ot-row">
+              <span class="ot-cell"><span class="ot-select"><span>叶子板 (0.8幅，常用454次)</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 9l6 6 6-6"/></svg></span></span>
+              <span class="ot-cell"><span class="ot-num">−<b>1</b>+</span></span>
+              <span class="ot-cell"><span class="ot-num">−<b>0</b>+</span></span>
+              <span class="ot-cell"><span class="ot-select is-muted"><span>无</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 9l6 6 6-6"/></svg></span></span>
+              <span class="ot-cell"><span class="ot-count">0.8 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L18.5 9.5a2 2 0 0 0 0-2.8l-1.2-1.2a2 2 0 0 0-2.8 0L4 16v4z"/><path d="M13.5 6.5l4 4"/></svg></span></span>
+              <span class="ot-cell ot-del"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M9 7V4.8c0-.4.4-.8.8-.8h4.4c.4 0 .8.4.8.8V7"/><path d="M6.5 7l.8 11.7c.1 1 .9 1.8 1.9 1.8h5.6c1 0 1.8-.8 1.9-1.8L17.5 7"/></svg></span>
+            </div>
+            <div class="ot-row">
+              <span class="ot-cell"><span class="ot-select"><span>前保险杠 (1.2幅，常用210次)</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 9l6 6 6-6"/></svg></span></span>
+              <span class="ot-cell"><span class="ot-num">−<b>2</b>+</span></span>
+              <span class="ot-cell"><span class="ot-num">−<b>1</b>+</span></span>
+              <span class="ot-cell"><span class="ot-select is-muted"><span>无</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 9l6 6 6-6"/></svg></span></span>
+              <span class="ot-cell"><span class="ot-count">2.5 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L18.5 9.5a2 2 0 0 0 0-2.8l-1.2-1.2a2 2 0 0 0-2.8 0L4 16v4z"/><path d="M13.5 6.5l4 4"/></svg></span></span>
+              <span class="ot-cell ot-del"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M9 7V4.8c0-.4.4-.8.8-.8h4.4c.4 0 .8.4.8.8V7"/><path d="M6.5 7l.8 11.7c.1 1 .9 1.8 1.9 1.8h5.6c1 0 1.8-.8 1.9-1.8L17.5 7"/></svg></span>
+            </div>
+            <div class="ot-row">
+              <span class="ot-cell"><span class="ot-select"><span>机盖 (1.5幅，常用166次)</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 9l6 6 6-6"/></svg></span></span>
+              <span class="ot-cell"><span class="ot-num">−<b>1</b>+</span></span>
+              <span class="ot-cell"><span class="ot-num">−<b>0</b>+</span></span>
+              <span class="ot-cell"><span class="ot-select"><span>珍珠白 ×1.5</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 9l6 6 6-6"/></svg></span></span>
+              <span class="ot-cell"><span class="ot-count">2.4 * <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L18.5 9.5a2 2 0 0 0 0-2.8l-1.2-1.2a2 2 0 0 0-2.8 0L4 16v4z"/><path d="M13.5 6.5l4 4"/></svg></span></span>
+              <span class="ot-cell ot-del"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M9 7V4.8c0-.4.4-.8.8-.8h4.4c.4 0 .8.4.8.8V7"/><path d="M6.5 7l.8 11.7c.1 1 .9 1.8 1.9 1.8h5.6c1 0 1.8-.8 1.9-1.8L17.5 7"/></svg></span>
+            </div>
+            <div class="ot-row">
+              <span class="ot-cell"><span class="ot-select is-placeholder"><span>选择部位（可搜索）</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 9l6 6 6-6"/></svg></span></span>
+              <span class="ot-cell"><span class="ot-num">−<b>1</b>+</span></span>
+              <span class="ot-cell"><span class="ot-num">−<b>0</b>+</span></span>
+              <span class="ot-cell"><span class="ot-select is-muted"><span>无</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 9l6 6 6-6"/></svg></span></span>
+              <span class="ot-cell"><span class="ot-count is-muted">—</span></span>
+              <span class="ot-cell ot-del"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M9 7V4.8c0-.4.4-.8.8-.8h4.4c.4 0 .8.4.8.8V7"/><path d="M6.5 7l.8 11.7c.1 1 .9 1.8 1.9 1.8h5.6c1 0 1.8-.8 1.9-1.8L17.5 7"/></svg></span>
+            </div>
+            <div class="ot-foot"><span>共 5 个项目</span><span>合计 <b>7</b> 幅</span></div>
+          </div>
+          <p class="old-note"><b>当前问题：</b>6 列表头 + 每行 3 个输入框/下拉，部位名称和「系数/频次」一起被截断；新件、覆盖状态不显眼；合计在标题和表尾重复出现；删除无确认。</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= 说明栏 ================= -->
+    <aside class="notes">
+      <div class="note-card">
+        <h3><span class="n">1</span>极简版做了什么</h3>
+        <ul class="note-list">
+          <li><b>回到单行</b>，行高 48px、无表头，信息密度接近现表；只把挤在一起的控件拆松。</li>
+          <li>每行只剩：部位（+ 新件橙标）｜ 数量 <code>− 1 +</code> ｜ <code>＋新件</code> / 橙色步进 ｜ 车漆 ｜ 幅数 ｜ 删除（悬停出现）。</li>
+          <li>去掉了常驻的「自动」「系数」「常用 N 次」「算式明细」标签，幅数从 20 号加粗数字直接读。</li>
+          <li>合计只在底部一行：共 N 项 · 新件 n 件 ｜ 合计 X 幅。</li>
+        </ul>
+      </div>
+
+      <div class="note-card">
+        <h3><span class="n">2</span>藏起来的信息去哪了</h3>
+        <ul class="note-list">
+          <li><b>系数 / 常用次数</b>：已包含在「选择部位」下拉和两个弹层里，列表里不再重复。</li>
+          <li><b>幅数算式</b>：悬停「1.3 幅」看提示（如 <code>1×1.2 + 1×0.8</code>）。</li>
+          <li><b>新件 +0.1</b>：橙标 <code>新件 1</code> 与 <code>＋新件</code> 保持橙色识别，加成说明放悬停提示。</li>
+          <li><b>手动覆盖</b>：点一下幅数即变橙色输入框；默认就是自动，不再写「自动」标；右侧 ↺ 一键恢复。</li>
+        </ul>
+      </div>
+
+      <div class="note-card">
+        <h3><span class="n">3</span>两版怎么选</h3>
+        <ul class="note-list">
+          <li><b>极简版</b>：48px/行，适合 5~10 项、追求快；代价是算式和系数需要悬停才看得到。</li>
+          <li><b>卡片行版</b>：88px/行，新件、算式、系数一眼全显，适合新人或逐项核对。</li>
+          <li>两版共用同一套状态和幅数口径，先定方向，后续想互换也只是一个视图的差别。</li>
+        </ul>
+      </div>
+
+      <div class="note-card">
+        <h3><span class="n">4</span>实现范围</h3>
+        <ul class="note-list">
+          <li>只改 <code>work-order-operate-drawer.vue</code>：列表改为自绘行，<code>getCategoryPaintCount / totalPaintCount</code> 等口径函数原样复用。</li>
+          <li>OCR 候选卡片、保存校验、两个选择弹层（选择部位 / 看图选择）<b>都不动</b>。</li>
+          <li>&lt; 1180px 时控件保持单行或轻微换行，不出现横向溢出。</li>
+        </ul>
+      </div>
+    </aside>
+  </main>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+(function () {
+  const CATS = {
+    front: { name: '前后杠', base: 1.2, add: 0.1, freq: 536 },
+    fender: { name: '叶子板', base: 0.8, add: 0.1, freq: 454 },
+    fbi: { name: '前保险杠', base: 1.2, add: 0.1, freq: 210 },
+    hood: { name: '机盖', base: 1.5, add: 0.1, freq: 166 },
+    trunk: { name: '后备箱盖', base: 1.0, add: 0.1, freq: 98 }
+  };
+  const SPECIALS = [
+    { id: '', label: '无', mult: 1 },
+    { id: 'pearl', label: '珍珠白', mult: 1.5 },
+    { id: 'silver', label: '金属银', mult: 1.2 },
+    { id: 'matt', label: '哑光黑', mult: 1.3 }
+  ];
+
+  const ICON = {
+    trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M9 7V4.8c0-.4.4-.8.8-.8h4.4c.4 0 .8.4.8.8V7"/><path d="M6.5 7l.8 11.7c.1 1 .9 1.8 1.9 1.8h5.6c1 0 1.8-.8 1.9-1.8L17.5 7"/><path d="M10 11v5M14 11v5"/></svg>',
+    pencil: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L18.5 9.5a2 2 0 0 0 0-2.8l-1.2-1.2a2 2 0 0 0-2.8 0L4 16v4z"/><path d="M13.5 6.5l4 4"/></svg>',
+    rotate: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10a8 8 0 0 1 13.7-3.7L20 8"/><path d="M20 4v4h-4"/><path d="M20 14a8 8 0 0 1-13.7 3.7L4 16"/><path d="M4 20v-4h4"/></svg>',
+    plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
+    caret: '<svg class="sp-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>'
+  };
+
+  let items = [
+    { cat: 'front', qty: 1, newQty: 1, special: '', override: null },
+    { cat: 'fender', qty: 1, newQty: 0, special: '', override: null },
+    { cat: 'fbi', qty: 2, newQty: 1, special: '', override: null },
+    { cat: 'hood', qty: 1, newQty: 0, special: 'pearl', override: 2.4 },
+    { cat: '', qty: 1, newQty: 0, special: '', override: null }
+  ];
+  let confirmIdx = -1;
+
+  const listEl = document.getElementById('list');
+  const secCountEl = document.getElementById('secCount');
+  const totalLeftEl = document.getElementById('totalLeft');
+  const totalNumEl = document.getElementById('totalNum');
+  const toastEl = document.getElementById('toast');
+
+  let toastTimer = 0;
+  function toast(msg) {
+    toastEl.textContent = msg;
+    toastEl.classList.add('is-on');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { toastEl.classList.remove('is-on'); }, 1900);
+  }
+
+  function fmt(n) {
+    const v = Math.round((Number(n) || 0) * 100) / 100;
+    return String(v);
+  }
+  function spOf(id) {
+    return SPECIALS.find(function (s) { return s.id === id; }) || SPECIALS[0];
+  }
+  function calcAuto(it) {
+    const c = CATS[it.cat];
+    if (!c) return 0;
+    const q = it.qty || 0;
+    const nq = Math.min(it.newQty || 0, q);
+    let r = c.base * (q - nq) + (c.base + c.add) * nq;
+    r *= spOf(it.special).mult;
+    return Math.round(r * 100) / 100;
+  }
+  function effCount(it) {
+    if (it.override !== null && it.override !== undefined) return it.override;
+    return calcAuto(it);
+  }
+  function detailOf(it) {
+    const c = CATS[it.cat];
+    if (!c) return '';
+    const auto = calcAuto(it);
+    if (it.override !== null && it.override !== undefined) return '自动计算 ' + fmt(auto) + '（已覆盖）';
+    const q = it.qty || 0;
+    const nq = Math.min(it.newQty || 0, q);
+    const parts = [];
+    if (q - nq > 0) parts.push((q - nq) + '×' + fmt(c.base));
+    if (nq > 0) parts.push(nq + '×' + fmt(c.base + c.add));
+    let s = parts.join(' + ') || '0';
+    const sp = spOf(it.special);
+    if (sp.mult !== 1) s = '(' + s + ')×' + fmt(sp.mult);
+    return s;
+  }
+
+  function rowHTML(it, i) {
+    const c = CATS[it.cat];
+    const auto = calcAuto(it);
+    const isOverride = it.override !== null && it.override !== undefined;
+    const hasNew = !!c && it.newQty > 0;
+    const no = String(i + 1).padStart(2, '0');
+    const sp = spOf(it.special);
+
+    let titleHTML;
+    if (c) {
+      titleHTML =
+        '<span class="item-name">' + c.name + '</span>' +
+        '<span class="chip chip-coef">系数 ' + fmt(c.base) + ' 幅</span>' +
+        (c.freq ? '<span class="chip chip-freq">常用 ' + c.freq + ' 次</span>' : '') +
+        (hasNew
+          ? '<span class="badge-new">新件 ×' + it.newQty + ' <b>+' + fmt(c.add * it.newQty) + '</b></span>'
+          : '');
+    } else {
+      titleHTML =
+        '<button type="button" class="cat-pick" data-act="pick-cat" data-i="' + i + '">' + ICON.plus + ' 选择部位（可搜索）</button>';
+    }
+
+    let resHTML;
+    if (!c) {
+      resHTML =
+        '<div class="res-line"><span class="res-num is-muted">—</span></div>' +
+        '<div class="res-detail">待选部位</div>';
+    } else if (isOverride) {
+      resHTML =
+        '<div class="res-line">' +
+          '<span class="state state-manual">手动</span>' +
+          '<input class="override-input" type="number" step="0.1" min="-99" max="99" value="' + fmt(it.override) + '" data-act="override-input" data-i="' + i + '" aria-label="手动覆盖幅数">' +
+          '<span class="res-unit">幅</span>' +
+        '</div>' +
+        '<div class="res-detail is-warn">' + detailOf(it) + '</div>';
+    } else {
+      resHTML =
+        '<div class="res-line">' +
+          '<span class="state state-auto">自动</span>' +
+          '<span class="res-num">' + fmt(auto) + '</span><span class="res-unit">幅</span>' +
+        '</div>' +
+        '<div class="res-detail">' + detailOf(it) + '</div>';
+    }
+
+    const dis = c ? '' : ' disabled';
+    const qtyCtrl =
+      '<div class="stepper" role="group" aria-label="数量">' +
+        '<button type="button" data-act="qty-minus" data-i="' + i + '"' + ((!c || it.qty <= 0) ? ' disabled' : '') + '>−</button>' +
+        '<span class="stepper-val">' + it.qty + '</span>' +
+        '<button type="button" data-act="qty-plus" data-i="' + i + '"' + ((!c || it.qty >= 99) ? ' disabled' : '') + '>+</button>' +
+      '</div>';
+
+    let newCtrl;
+    if (it.newQty <= 0) {
+      newCtrl =
+        '<button type="button" class="new-chip" data-act="new-plus" data-i="' + i + '"' + ((!c || it.qty <= 0) ? ' disabled' : '') + '>＋ 新件 <i>+' + (c ? fmt(c.add) : '0.1') + '</i></button>';
+    } else {
+      newCtrl =
+        '<div class="new-ctrl" role="group" aria-label="新件数量">' +
+          '<button type="button" data-act="new-minus" data-i="' + i + '"' + dis + '>−</button>' +
+          '<span class="stepper-val">' + it.newQty + '</span>' +
+          '<button type="button" data-act="new-plus" data-i="' + i + '"' + ((!c || it.newQty >= it.qty) ? ' disabled' : '') + '>+</button>' +
+        '</div>';
+    }
+
+    const spSel =
+      '<span class="sp-wrap' + (sp.id ? ' is-on' : '') + '">' +
+        '<select class="sp-select" data-act="special" data-i="' + i + '" aria-label="特殊车漆"' + dis + '>' +
+          SPECIALS.map(function (s) {
+            return '<option value="' + s.id + '"' + (s.id === it.special ? ' selected' : '') + '>' + (s.id ? s.label + ' ×' + fmt(s.mult) : '无') + '</option>';
+          }).join('') +
+        '</select>' + ICON.caret +
+      '</span>';
+
+    const actBtn = isOverride
+      ? '<button type="button" class="link-btn is-restore" data-act="restore" data-i="' + i + '"' + dis + '>' + ICON.rotate + ' 恢复自动</button>'
+      : '<button type="button" class="link-btn" data-act="override" data-i="' + i + '"' + dis + '>' + ICON.pencil + ' 手动改幅数</button>';
+
+    const delHTML =
+      '<div class="del-wrap">' +
+        '<button type="button" class="icon-btn" data-act="del" data-i="' + i + '" aria-label="删除该行" title="删除">' + ICON.trash + '</button>' +
+        (confirmIdx === i
+          ? '<div class="confirm-pop" role="dialog" aria-label="确认删除">' +
+              '<p>删除「' + (c ? c.name : '未选部位') + '」这一项？</p>' +
+              '<div class="row">' +
+                '<button type="button" class="mini-btn" data-act="del-cancel">取消</button>' +
+                '<button type="button" class="mini-btn danger" data-act="del-ok" data-i="' + i + '">删除</button>' +
+              '</div>' +
+            '</div>'
+          : '') +
+      '</div>';
+
+    return (
+      '<article class="item' + (hasNew ? ' has-new' : '') + (isOverride ? ' has-override' : '') + (c ? '' : ' is-empty') + '" data-i="' + i + '">' +
+        '<div class="item-main">' +
+          '<span class="item-no">' + no + '</span>' +
+          '<div class="item-title">' + titleHTML + '</div>' +
+          '<div class="item-result">' + resHTML + '</div>' +
+          delHTML +
+        '</div>' +
+        '<div class="item-ctrl">' +
+          '<span class="ctrl-group"><span class="ctrl-label">数量</span>' + qtyCtrl + '</span>' +
+          '<span class="ctrl-group"><span class="ctrl-label">新件</span>' + newCtrl + '</span>' +
+          '<span class="ctrl-group"><span class="ctrl-label">特殊车漆</span>' + spSel + '</span>' +
+          actBtn +
+        '</div>' +
+      '</article>'
+    );
+  }
+
+  function updateSummary() {
+    const valid = items.filter(function (it) { return !!it.cat; });
+    const total = items.reduce(function (s, it) { return s + (effCount(it) || 0); }, 0);
+    const newCnt = valid.reduce(function (s, it) { return s + (it.newQty || 0); }, 0);
+    const spCnt = valid.filter(function (it) { return !!it.special; }).length;
+
+    secCountEl.textContent = '共 ' + items.length + ' 项';
+    const parts = ['共 <b>' + items.length + '</b> 项'];
+    if (newCnt > 0) parts.push('新件 <b>' + newCnt + '</b> 件');
+    if (spCnt > 0) parts.push('特殊车漆 <b>' + spCnt + '</b> 项');
+    totalLeftEl.innerHTML = parts.join('<span class="dot"></span>');
+    totalNumEl.textContent = fmt(total);
+  }
+
+  function renderList() {
+    if (confirmIdx >= items.length) confirmIdx = -1;
+    listEl.innerHTML = items.map(rowHTML).join('');
+    updateSummary();
+  }
+
+  listEl.addEventListener('click', function (e) {
+    const btn = e.target.closest('[data-act]');
+    if (!btn) return;
+    const act = btn.dataset.act;
+    const i = Number(btn.dataset.i);
+    const it = items[i];
+
+    if (act === 'del') {
+      confirmIdx = (confirmIdx === i ? -1 : i);
+      renderList();
+      return;
+    }
+    if (act === 'del-cancel') {
+      confirmIdx = -1;
+      renderList();
+      return;
+    }
+    if (act === 'del-ok') {
+      const name = it && it.cat ? CATS[it.cat].name : '未选部位';
+      items.splice(i, 1);
+      confirmIdx = -1;
+      renderList();
+      toast('已删除「' + name + '」');
+      return;
+    }
+    if (!it) return;
+    if (act === 'pick-cat') {
+      const used = {};
+      items.forEach(function (x) { if (x.cat) used[x.cat] = true; });
+      const next = Object.keys(CATS).find(function (k) { return !used[k]; }) || 'front';
+      it.cat = next;
+      it.qty = 1;
+      it.newQty = 0;
+      it.special = '';
+      it.override = null;
+      renderList();
+      toast('已选择「' + CATS[next].name + '」（真实界面弹出可搜索下拉）');
+      return;
+    }
+    switch (act) {
+      case 'qty-minus':
+        it.qty = Math.max(0, it.qty - 1);
+        if (it.newQty > it.qty) it.newQty = it.qty;
+        break;
+      case 'qty-plus':
+        it.qty = Math.min(99, it.qty + 1);
+        break;
+      case 'new-plus':
+        if (it.qty > 0) it.newQty = Math.min(it.qty, it.newQty + 1);
+        break;
+      case 'new-minus':
+        it.newQty = Math.max(0, it.newQty - 1);
+        break;
+      case 'override':
+        it.override = calcAuto(it);
+        break;
+      case 'restore':
+        it.override = null;
+        break;
+      default:
+        return;
+    }
+    renderList();
+  });
+
+  listEl.addEventListener('change', function (e) {
+    const t = e.target;
+    if (t && t.dataset && t.dataset.act === 'special') {
+      const it = items[Number(t.dataset.i)];
+      if (it) {
+        it.special = t.value;
+        renderList();
+      }
+    }
+  });
+
+  listEl.addEventListener('input', function (e) {
+    const t = e.target;
+    if (t && t.dataset && t.dataset.act === 'override-input') {
+      const it = items[Number(t.dataset.i)];
+      const v = parseFloat(t.value);
+      if (it && !Number.isNaN(v)) {
+        it.override = Math.round(v * 100) / 100;
+        updateSummary();
+      }
+    }
+  });
+
+  // ==================== 极简版（单行） ====================
+  let minItems = items.map(function (x) { return Object.assign({}, x); });
+  let minConfirm = -1;
+  const minListEl = document.getElementById('minList');
+  const minSecCountEl = document.getElementById('minSecCount');
+  const minTotalLeftEl = document.getElementById('minTotalLeft');
+  const minTotalNumEl = document.getElementById('minTotalNum');
+
+  function minRowHTML(it, i) {
+    const c = CATS[it.cat];
+    const auto = calcAuto(it);
+    const isOverride = it.override !== null && it.override !== undefined;
+    const hasNew = !!c && it.newQty > 0;
+    const sp = spOf(it.special);
+
+    const title = c
+      ? '<span class="v-name">' + c.name + '</span>' +
+        (hasNew ? '<span class="v-badge-new" title="每个新件多加 ' + fmt(c.add) + ' 幅">新件 ' + it.newQty + '</span>' : '')
+      : '<button type="button" class="cat-pick" data-mact="pick" data-i="' + i + '">' + ICON.plus + ' 选择部位（可搜索）</button>';
+
+    let ctrls = '';
+    if (c) {
+      const qtyCtl =
+        '<div class="v-ctl" role="group" aria-label="数量">' +
+          '<button type="button" class="v-btn" data-mact="qty-minus" data-i="' + i + '"' + (it.qty <= 0 ? ' disabled' : '') + '>−</button>' +
+          '<span class="v-num">' + it.qty + '</span>' +
+          '<button type="button" class="v-btn" data-mact="qty-plus" data-i="' + i + '"' + (it.qty >= 99 ? ' disabled' : '') + '>+</button>' +
+        '</div>';
+      const newCtl = it.newQty > 0
+        ? '<div class="v-ctl is-new" role="group" aria-label="新件数量" title="每个新件多加 ' + fmt(c.add) + ' 幅">' +
+            '<button type="button" class="v-btn" data-mact="new-minus" data-i="' + i + '">−</button>' +
+            '<span class="v-num">' + it.newQty + '</span>' +
+            '<button type="button" class="v-btn" data-mact="new-plus" data-i="' + i + '"' + (it.newQty >= it.qty ? ' disabled' : '') + '>+</button>' +
+          '</div>'
+        : '<button type="button" class="v-newbtn" data-mact="new-plus" data-i="' + i + '" title="标记新件，每个多算 ' + fmt(c.add) + ' 幅"' + (it.qty <= 0 ? ' disabled' : '') + '>' + ICON.plus + ' 新件</button>';
+      const spSel =
+        '<span class="v-sp-wrap' + (sp.id ? ' is-on' : '') + '">' +
+          '<select class="v-sp" data-mact="special" data-i="' + i + '" aria-label="特殊车漆" title="特殊车漆按倍数计算">' +
+            SPECIALS.map(function (s) {
+              return '<option value="' + s.id + '"' + (s.id === it.special ? ' selected' : '') + '>' + (s.id ? s.label + ' ×' + fmt(s.mult) : '车漆：无') + '</option>';
+            }).join('') +
+          '</select>' + ICON.caret +
+        '</span>';
+      ctrls = qtyCtl + newCtl + spSel;
+    }
+
+    let res;
+    if (!c) {
+      res = '<div class="v-res"><span class="v-res-num is-muted">—</span></div>';
+    } else if (isOverride) {
+      res =
+        '<div class="v-res is-manual">' +
+          '<input class="v-ov-input" type="number" step="0.1" min="-99" max="99" value="' + fmt(it.override) + '" data-mact="ov-input" data-i="' + i + '" aria-label="手动覆盖幅数" title="自动计算 ' + fmt(auto) + '，已手动覆盖">' +
+          '<button type="button" class="v-restore" data-mact="restore" data-i="' + i + '" title="恢复自动（' + fmt(auto) + ' 幅）" aria-label="恢复自动">' + ICON.rotate + '</button>' +
+        '</div>';
+    } else {
+      res =
+        '<div class="v-res">' +
+          '<button type="button" class="v-res-btn" data-mact="override" data-i="' + i + '" title="自动计算：' + detailOf(it) + '（点击可手动改幅数）">' +
+            '<span class="v-res-num">' + fmt(auto) + '</span><span class="v-res-unit">幅</span>' +
+          '</button>' +
+        '</div>';
+    }
+
+    const del =
+      '<div class="del-wrap">' +
+        '<button type="button" class="v-del' + (minConfirm === i ? ' is-open' : '') + '" data-mact="del" data-i="' + i + '" aria-label="删除该行" title="删除">' + ICON.trash + '</button>' +
+        (minConfirm === i
+          ? '<div class="confirm-pop" role="dialog" aria-label="确认删除">' +
+              '<p>删除「' + (c ? c.name : '未选部位') + '」这一项？</p>' +
+              '<div class="row">' +
+                '<button type="button" class="mini-btn" data-mact="del-cancel">取消</button>' +
+                '<button type="button" class="mini-btn danger" data-mact="del-ok" data-i="' + i + '">删除</button>' +
+              '</div>' +
+            '</div>'
+          : '') +
+      '</div>';
+
+    return (
+      '<div class="v-item' + (c ? '' : ' is-empty') + '" data-i="' + i + '">' +
+        '<div class="v-main">' + title + '</div>' +
+        ctrls +
+        res +
+        del +
+      '</div>'
+    );
+  }
+
+  function updateMinSummary() {
+    const valid = minItems.filter(function (it) { return !!it.cat; });
+    const total = minItems.reduce(function (s, it) { return s + (effCount(it) || 0); }, 0);
+    const newCnt = valid.reduce(function (s, it) { return s + (it.newQty || 0); }, 0);
+    const spCnt = valid.filter(function (it) { return !!it.special; }).length;
+
+    minSecCountEl.textContent = '共 ' + minItems.length + ' 项';
+    const parts = ['共 <b>' + minItems.length + '</b> 项'];
+    if (newCnt > 0) parts.push('新件 <b>' + newCnt + '</b> 件');
+    if (spCnt > 0) parts.push('特殊车漆 <b>' + spCnt + '</b> 项');
+    minTotalLeftEl.innerHTML = parts.join('<span class="dot"></span>');
+    minTotalNumEl.textContent = fmt(total);
+  }
+
+  function renderMinList(focusInputIdx) {
+    if (minConfirm >= minItems.length) minConfirm = -1;
+    minListEl.innerHTML = minItems.map(minRowHTML).join('');
+    updateMinSummary();
+    if (focusInputIdx !== undefined && focusInputIdx >= 0) {
+      const el = minListEl.querySelector('.v-ov-input[data-i="' + focusInputIdx + '"]');
+      if (el) { el.focus(); el.select(); }
+    }
+  }
+
+  minListEl.addEventListener('click', function (e) {
+    const btn = e.target.closest('[data-mact]');
+    if (!btn) return;
+    const act = btn.dataset.mact;
+    const i = Number(btn.dataset.i);
+    const it = minItems[i];
+
+    if (act === 'del') {
+      minConfirm = (minConfirm === i ? -1 : i);
+      renderMinList();
+      return;
+    }
+    if (act === 'del-cancel') {
+      minConfirm = -1;
+      renderMinList();
+      return;
+    }
+    if (act === 'del-ok') {
+      const name = it && it.cat ? CATS[it.cat].name : '未选部位';
+      minItems.splice(i, 1);
+      minConfirm = -1;
+      renderMinList();
+      toast('已删除「' + name + '」');
+      return;
+    }
+    if (!it) return;
+    if (act === 'pick') {
+      const used = {};
+      minItems.forEach(function (x) { if (x.cat) used[x.cat] = true; });
+      const next = Object.keys(CATS).find(function (k) { return !used[k]; }) || 'front';
+      it.cat = next;
+      it.qty = 1;
+      it.newQty = 0;
+      it.special = '';
+      it.override = null;
+      renderMinList();
+      toast('已选择「' + CATS[next].name + '」（真实界面弹出可搜索下拉）');
+      return;
+    }
+    switch (act) {
+      case 'qty-minus':
+        it.qty = Math.max(0, it.qty - 1);
+        if (it.newQty > it.qty) it.newQty = it.qty;
+        break;
+      case 'qty-plus':
+        it.qty = Math.min(99, it.qty + 1);
+        break;
+      case 'new-plus':
+        if (it.qty > 0) it.newQty = Math.min(it.qty, it.newQty + 1);
+        break;
+      case 'new-minus':
+        it.newQty = Math.max(0, it.newQty - 1);
+        break;
+      case 'override':
+        it.override = calcAuto(it);
+        renderMinList(i);
+        return;
+      case 'restore':
+        it.override = null;
+        break;
+      default:
+        return;
+    }
+    renderMinList();
+  });
+
+  minListEl.addEventListener('change', function (e) {
+    const t = e.target;
+    if (t && t.dataset && t.dataset.mact === 'special') {
+      const it = minItems[Number(t.dataset.i)];
+      if (it) {
+        it.special = t.value;
+        renderMinList();
+      }
+    }
+  });
+
+  minListEl.addEventListener('input', function (e) {
+    const t = e.target;
+    if (t && t.dataset && t.dataset.mact === 'ov-input') {
+      const it = minItems[Number(t.dataset.i)];
+      const v = parseFloat(t.value);
+      if (it && !Number.isNaN(v)) {
+        it.override = Math.round(v * 100) / 100;
+        updateMinSummary();
+      }
+    }
+  });
+
+  document.querySelectorAll('#minView .js-manual-min').forEach(function (b) {
+    b.addEventListener('click', function () {
+      minItems.push({ cat: '', qty: 1, newQty: 0, special: '', override: null });
+      minConfirm = -1;
+      renderMinList();
+      toast('已手动加一行，可在行内选择部位');
+    });
+  });
+
+  // 工具栏（新方案视图）
+  document.querySelectorAll('.js-pick').forEach(function (b) {
+    b.addEventListener('click', function () {
+      toast('「' + b.dataset.pick + '」弹层保持现有设计，不在本次调整范围');
+    });
+  });
+  document.querySelectorAll('#newView .js-manual').forEach(function (b) {
+    b.addEventListener('click', function () {
+      items.push({ cat: '', qty: 1, newQty: 0, special: '', override: null });
+      confirmIdx = -1;
+      renderList();
+      toast('已手动加一行，可在行内选择部位');
+    });
+  });
+
+  // 视图切换
+  document.querySelectorAll('.seg-btn').forEach(function (b) {
+    b.addEventListener('click', function () {
+      document.querySelectorAll('.seg-btn').forEach(function (x) {
+        x.classList.toggle('is-on', x === b);
+      });
+      const view = b.dataset.view;
+      document.getElementById('minView').hidden = view !== 'min';
+      document.getElementById('newView').hidden = view !== 'new';
+      document.getElementById('oldView').hidden = view !== 'old';
+    });
+  });
+
+  // 深色预览
+  const themeBtn = document.getElementById('themeBtn');
+  themeBtn.addEventListener('click', function () {
+    const dark = document.documentElement.classList.toggle('dark');
+    themeBtn.textContent = dark ? '浅色预览' : '深色预览';
+    themeBtn.setAttribute('aria-pressed', dark ? 'true' : 'false');
+  });
+
+  renderMinList();
+  renderList();
+})();
+</script>
+</body>
+</html>

@@ -1,8 +1,34 @@
-import { Injectable } from '@nestjs/common';
-import { PrismaService } from '@lib/shared/prisma/prisma.service';
-import path from 'path';
+import { randomBytes } from 'crypto';
 import fs from 'fs/promises';
-import { BACKEND_ROOT } from './upload-root';
+import path from 'path';
+
+import { BadRequestException, Injectable } from '@nestjs/common';
+
+import { PrismaService } from '@lib/shared/prisma/prisma.service';
+
+
+import { isValidMonthString } from './paint-calculation';
+import { BACKEND_ROOT, UPLOAD_DIR } from './upload-root';
+
+/** 按文件头魔数识别真实图片格式，不信任客户端自报 mimetype 与扩展名 */
+function detectImageExt(buffer: Buffer): '.jpg' | '.png' | '.gif' | '.webp' | null {
+  if (!buffer || buffer.length < 12) return null;
+  if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return '.jpg';
+  if (buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return '.png';
+  if (buffer.subarray(0, 4).toString('ascii') === 'GIF8') return '.gif';
+  if (buffer.subarray(0, 4).toString('ascii') === 'RIFF' && buffer.subarray(8, 12).toString('ascii') === 'WEBP') return '.webp';
+  return null;
+}
+
+/** 解析上传目录内的绝对路径，拒绝任何逃逸出 uploads 目录的路径 */
+function resolveInsideUploads(relativePath: string): string {
+  const root = path.resolve(UPLOAD_DIR);
+  const absolute = path.resolve(BACKEND_ROOT, relativePath);
+  if (absolute !== root && !absolute.startsWith(root + path.sep)) {
+    throw new BadRequestException('文件存储路径不合法');
+  }
+  return absolute;
+}
 
 @Injectable()
 export class PaintImageService {
@@ -16,8 +42,14 @@ export class PaintImageService {
     const shop = await this.prisma.paintShop.findUnique({ where: { id: shopId } });
     const shopCode = shop?.code || 'unknown';
     const monthDir = settlementMonth || '未结算';
+    if (shopCode.includes('..') || /[/\\]/.test(shopCode) || monthDir.includes('..') || /[/\\]/.test(monthDir)) {
+      throw new BadRequestException('图片存储目录参数不合法');
+    }
+    if (monthDir !== '未结算' && !isValidMonthString(monthDir)) {
+      throw new BadRequestException('结算月份格式不正确');
+    }
     const relativeDir = `uploads/paint/${shopCode}/${monthDir}`;
-    const absoluteDir = path.join(BACKEND_ROOT, relativeDir);
+    const absoluteDir = resolveInsideUploads(relativeDir);
     await fs.mkdir(absoluteDir, { recursive: true });
     return { relativeDir, absoluteDir };
   }
@@ -25,12 +57,17 @@ export class PaintImageService {
   /**
    * 保存图片文件到指定目录，返回URL
    */
-  async saveImageFile(buffer: Buffer, filename: string, shopId: string, settlementMonth?: string | null): Promise<string> {
+  async saveImageFile(buffer: Buffer, filename: string, shopId: string, settlementMonth?: string | null, mimetype?: string): Promise<string> {
+    void filename;
+    const ext = detectImageExt(buffer);
+    if (!ext) {
+      throw new BadRequestException('文件内容不是有效的 JPG/PNG/GIF/WebP 图片');
+    }
     const { relativeDir, absoluteDir } = await this.getImageStoragePath(shopId, settlementMonth);
-    const ext = path.extname(filename) || '.jpg';
-    const uniqueName = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}${ext}`;
+    const uniqueName = `${Date.now()}-${randomBytes(6).toString('hex')}${ext}`;
     const filePath = path.join(absoluteDir, uniqueName);
     await fs.writeFile(filePath, buffer);
+    void mimetype;
     return `/${relativeDir}/${uniqueName}`;
   }
 
@@ -61,12 +98,15 @@ export class PaintImageService {
         const newAbsolutePath = path.join(newAbsoluteDir, filename);
 
         try {
-          await fs.access(oldAbsolutePath);
-          await fs.rename(oldAbsolutePath, newAbsolutePath);
+          const safeOld = resolveInsideUploads(oldAbsolutePath);
+          const safeNew = resolveInsideUploads(newAbsolutePath);
+          await fs.access(safeOld);
+          await fs.rename(safeOld, safeNew);
+          // 仅当物理文件确实移动成功后才更新数据库 URL，避免源文件缺失导致 404
+          updateData[field] = `/${newRelativeDir}/${filename}`;
         } catch {
-          // 文件不存在则跳过
+          // 文件不存在或移动失败则保留原 URL
         }
-        updateData[field] = `/${newRelativeDir}/${filename}`;
       }
 
       await this.prisma.paintWorkOrderImage.update({
@@ -82,8 +122,8 @@ export class PaintImageService {
   async deletePhysicalFiles(url: string, thumbnailUrl?: string | null) {
     for (const fileUrl of [url, thumbnailUrl]) {
       if (!fileUrl) continue;
-      const absolutePath = path.join(BACKEND_ROOT, fileUrl.replace(/^\//, ''));
       try {
+        const absolutePath = resolveInsideUploads(fileUrl.replace(/^\//, ''));
         await fs.access(absolutePath);
         await fs.unlink(absolutePath);
       } catch {

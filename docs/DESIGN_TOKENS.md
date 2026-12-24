@@ -4,12 +4,14 @@
 
 ## 1. 品牌主色（唯一真相源）
 
-统一主色：**`#2563EB`**（喷漆主题蓝，白字对比度 ~5.2，满足 WCAG AA）。
+统一主色：**`#155EEF`**（清漆 CLEARCOAT 信号蓝，白字对比度 5.4:1，满足 WCAG AA）。
 
 | 端 | 文件 | 字段 | 机制 |
 |---|---|---|---|
-| 后台 `frontend` | `src/theme/settings.ts` | `themeColor: '#2563eb'` | Naive UI `themeOverrides` 由 `src/theme/shared.ts` 程序化派生其余色（含 `info` 跟随主色） |
-| 移动端 `mobile-h5` | `src/styles/var.less` | `--color-primary: #2563eb` | CSS 变量，覆盖 vant 主题 |
+| 后台 `frontend` | `src/theme/settings.ts` | `themeColor: '#155EEF'` | Naive UI `themeOverrides` 由 `store/modules/theme/shared.ts` 的 `getNaiveTheme` 程序化派生其余色（含 `info` 跟随主色） |
+| 移动端 `mobile-h5` | `src/styles/var.less` | `--signal-action: #155eef`（`--color-primary` 别名指向它） | CSS 变量，覆盖 vant 主题 |
+
+> 注：H5 端与 Web 后台（清漆 · 工位台改版后）已统一使用「清漆」令牌，主色均为 `#155EEF`（见 `docs/H5-UI-清漆设计方案.md` 与 `docs/Web-UI-清漆工位台设计方案.md` 第 3 章）。
 
 **约定（必读）**
 - ❌ 禁止在业务代码里硬编码品牌色（如 `#1677ff` / `#646cff` / `#4096ff` 等历史值）。
@@ -21,21 +23,29 @@
 ### 后台 `frontend`（Naive UI + SA Admin 主题）
 | 令牌 | 值 |
 |---|---|
-| 主色 primary | `#2563EB`（由 `themeColor` 派生 50–950 色阶，可用 `rgb(var(--primary-color))` / `var(--primary-50-color)` 等） |
-| success / warning / error / info | `#52c41a` / `#faad14` / `#f5222d` / `#2080f0`（默认 `isInfoFollowPrimary=true` 时跟随主色 `#2563eb`） |
-| 圆角 radius | `8px`（`themeOverrides` 中统一设置，已与 H5 `--border-radius: 8px` 对齐） |
-| 布局底色 layout | `rgb(247, 250, 252)`（类 `bg-layout`） |
-| 暗色模式 | 支持（切换 `darkMode`） |
+| 主色 primary | `#155EEF`（由 `themeColor` 派生 50–950 色阶，可用 `rgb(var(--primary-color))` / `var(--primary-50-color)` 等） |
+| success / warning / error / info | `#0E9F6E` / `#EA580C` / `#DC2626` / `#155EEF`（`isInfoFollowPrimary=true`，info 与主操作蓝合一） |
+| 圆角 radius | `common.borderRadius: 9px`；`Card: 14px`、`Button: 9px`、`Tag: 6px`（`getNaiveTheme` 统一注入） |
+| 布局底色 layout | `rgb(242, 245, 249)`（`#F2F5F9`，类 `bg-layout`） |
+| 清漆令牌 `--w-*` | `--w-blue/-d/-50`、`--w-orange/-t/-50`、`--w-green/-t/-50`、`--w-red/-t/-50`、`--w-ink..ink4`、`--w-bg/surf/line/line2`、`--w-tag-bg/ink`（`styles/css/global.css`） |
+| 桌面密度 | 侧栏 216 / 收起 64、顶栏 56、多标签 38、控件 34、行内按钮 30/28、表格行高 56 |
+| 暗色模式 | 支持（入口在头像菜单；底色 `#0B1526` / 卡片 `#111C2E` / 描边 `#1E2C42` / 主文字 `#E6EDF7` / 辅助 `#93A3B8`） |
 
-### 移动端 `mobile-h5`（vant + CSS 变量）
+### 移动端 `mobile-h5`（vant + CSS 变量，清漆令牌）
 | 令牌 | 值 |
 |---|---|
-| 主色 `--color-primary` | `#2563EB` |
-| 表面/文字/边框 `--color-bg`、`--color-text`、`--color-border` 等 | 见 `var.less` |
-| 圆角 `--radius-sm/md/lg` | `6 / 10 / 16 px` |
-| 间距 `--space-*` | `4 / 8 / 12 / 16 px` |
-| 阴影 `--shadow-*` | 见 `var.less` |
-| 暗色模式 | 支持（`isDark` + `van-config-provider`） |
+| 信号主色 `--signal-action` / `-press` / `-bg` | `#155EEF` / `#0F4AD0` / `#EBF2FF` |
+| 待处理 `--signal-pending` / `-text` / `-bg` | `#EA580C` / `#C2410C` / `#FFF4EA` |
+| 完成 `--signal-done` / `-text` / `-bg` | `#0E9F6E` / `#0A7A54` / `#E7F7F0` |
+| 异常 `--signal-danger` / `-text` / `-bg` | `#DC2626` / `#B42318` / `#FDEDED` |
+| 纸面 `--color-bg` / `--color-surface` / `--color-border` / `--color-border-strong` | `#F2F5F9` / `#FFFFFF` / `#E4EAF2` / `#CBD5E1` |
+| 文字 `--text-primary` / `-regular` / `-secondary` / `-tertiary` | `#0B1526` / `#334155` / `#5B6B82` / `#8A98AD`（tertiary 不承载信息） |
+| 中性标签 `--tag-neutral-bg` / `--tag-neutral-text` | `#EEF2F7` / `#475569`（与 Web 标记同值） |
+| 圆角 `--radius-sm/md/lg/xl` | `10 / 14 / 20 / 24 px` |
+| 间距 `--space-xs/sm/md/lg` | `4 / 8 / 12 / 16 px` |
+| 阴影 `--shadow-card` / `--shadow-bar` | `0 6px 16px rgba(11,21,38,.08)` / `0 -2px 10px rgba(11,21,38,.06)` |
+| 兼容别名 `--color-primary/info/success/warning/error` 与 `-bg` | 全部指向上述信号色 |
+| 暗色模式 | **不支持**（H5 本期只做浅色，已清理 5 处暗色接线，固定 `van-config-provider theme="light"`） |
 
 ## 3. 空状态规范（Empty State）
 
@@ -54,13 +64,13 @@
 所有 ECharts 图表统一从主题令牌取色，避免硬编码散色。封装在 `frontend/src/utils/chart.ts`：
 
 - `getChartPalette()` —— 返回 `{ primary, success, warning, error, info, series[], axis, splitLine, border, text }`。
-  - `series`：多系列分类色板 = 品牌主色 + 语义色（success/warning/error/info）+ 文档化装饰强调色（青蓝 `#38bdf8`、紫 `#a78bfa`、玫红 `#fb7185`）。
-  - `axis / splitLine / border / text`：随暗色模式自适应的坐标/描边/文字色。
+  - `series`：多系列分类色板 = 钴蓝主色 + 四信号色（success/warning/error/info）+ 钴蓝单色阶（`#93B4FF` / `#C9DBFF`），**已删除装饰色**（青蓝 / 紫 / 玫红）。
+  - `axis / splitLine / border / text`：随暗色模式自适应的坐标/描边/文字色（`#5B6B82` / `#E4EAF2` / `#FFFFFF` / `#0B1526`；暗色 `#93A3B8` / `#1E2C42` / `#111C2E` / `#E6EDF7`）。
 - `primaryGradient(topAlpha, bottomAlpha)` —— 用主色生成纵向渐变（areaStyle / 柱状渐变）。
 
 接入范围（改主色即自动同步，无需改图表代码）：
-- 首页看板：`home/modules/line-chart.vue`、`home/modules/pie-chart.vue`、`views/home/index.vue`（汇总卡 / 门店对比进度条 / 部位分布进度条 / 年度趋势柱状渐变）。
-- 统计页：`views/paint/statistics/index.vue`（每日趋势、门店对比、年度趋势、项目类别分布）。
+- 工作台：`views/home/index.vue`（结算进度分段条 / 门店对比 / 每日幅数柱状）。
+- 统计页：`views/paint/statistics/index.vue`（每日幅数趋势 / 状态构成分段条）。
 
 **约定**：新增图表一律走 `getChartPalette()`，禁止在 option 里硬编码颜色。
 
@@ -70,7 +80,7 @@
 
 | 令牌 | 值 | 说明 |
 |---|---|---|
-| `--brand-radius` | `8px` | 品牌圆角，与 Naive `borderRadius`、H5 `--border-radius` 一致 |
+| `--brand-radius` | `8px` | 历史兼容；Web 清漆圆角阶梯为 面板 14 / 弹窗抽屉 16 / 输入按钮 9–10 / 标签胶囊 999（H5 为 `--radius-sm/md/lg/xl` = 10/14/20/24px） |
 | `--brand-shadow-1/2/3` | `0 2px 8px / 0 4px 16px / 0 8px 24px rgba(0,0,0,.08/.12/.16)` | 三级悬浮阴影（暗色下自动加深至 `.36/.48/.56`） |
 | `--brand-spacing-mini/small/middle/large` | `4 / 8 / 16 / 24 px` | 与 H5 `--space-*` 对齐的间距阶梯 |
 
@@ -83,17 +93,17 @@
 ### 语义色（源：`theme/settings.ts` 的 `otherColor` / `themeColor`）
 | 令牌 | 浅色 | 暗色 | 用途 |
 |---|---|---|---|
-| `--color-primary` | `#2563eb` | 同 | 主色（=主题主色） |
-| `--color-info` | `#2080f0` | 同 | 信息蓝 |
-| `--color-success` | `#52c41a` | 同 | 成功绿 |
-| `--color-warning` | `#faad14` | 同 | 警告橙黄 |
-| `--color-error` | `#f5222d` | 同 | 错误红 |
-| `--color-success-bg` / `-bg-strong` | `#f6ffed` / `#e8f5e9` | `rgba(82,196,26,.16)` / `.24` | 成功浅底 / 渐变深绿底 |
-| `--color-success-border` | `#c8e6c9` | `rgba(82,196,26,.4)` | 成功边框绿 |
-| `--color-success-deep` | `#2e7d32` | `#4caf50` | 深绿文字 |
-| `--color-warning-bg` | `#fffbe6` | `rgba(250,173,20,.16)` | 警告浅底 |
-| `--color-error-bg` | `#fff1f0` | `rgba(245,34,45,.16)` | 错误浅底 |
-| `--color-info-bg` | `#e6f4ff` | `rgba(32,128,240,.16)` | 信息浅底 |
+| `--color-primary` | `#155eef` | 同 | 主色（=主题主色），按压 `--color-primary-hover: #0F4AD0` |
+| `--color-info` | `#155eef` | 同 | 信息蓝（与主操作蓝合一） |
+| `--color-success` | `#0e9f6e` | 同 | 完成绿 |
+| `--color-warning` | `#ea580c` | 同 | 待处理橙 |
+| `--color-error` | `#dc2626` | 同 | 异常红 |
+| `--color-success-bg` / `-bg-strong` | `#e7f7f0` / `#d3f0e4` | `rgba(14,159,110,.16)` / `.24` | 成功浅底 / 渐变深绿底 |
+| `--color-success-border` | `#b5e3d0` | `rgba(14,159,110,.4)` | 成功边框绿 |
+| `--color-success-deep` | `#0a7a54` | `#3ddba8` | 深绿文字 |
+| `--color-warning-bg` | `#fff4ea` | `rgba(234,88,12,.18)` | 警告浅底 |
+| `--color-error-bg` | `#fdeded` | `rgba(220,38,38,.18)` | 错误浅底 |
+| `--color-info-bg` | `#ebf2ff` | `rgba(21,94,239,.2)` | 信息浅底 |
 | `--text-strong` | `#333333` | `#e6e6e6` | 标题/强调文字（替代散落 `#333`） |
 | `--text-invert` | `#1f1f1f` | 同 | 浅底容器上的反色文字 |
 
@@ -121,22 +131,24 @@
 
 ## 8. H5 令牌对齐（mobile-h5）
 
-H5 端 `mobile-h5/src/styles/var.less` 的语义色已对齐后台 `theme/settings.ts`（原 `#ff4d4f`→`--color-error`、`#fa8c16`/`#ed6a0c`→`--color-warning`、`#07c160`→`--color-success`），并补充中性灰阶、文字三级与暗色映射，使 web/h5 视觉一致（相当于把后台 M5 在 h5 重做一遍）。
+H5 端 `mobile-h5/src/styles/var.less` 自「清漆 CLEARCOAT」改版起采用「四种信号色 + 一套纸面」令牌体系，完整取值见 `docs/H5-UI-清漆设计方案.md` 3.1 / 3.5 节与上文第 2 节 H5 表。
 
-### 新增令牌（与后台同源）
-- 语义色：`--color-primary/info/success/warning/error`（值同第 7 节）。
-- 语义浅底：`--color-success-bg` / `--color-warning-bg` / `--color-error-bg` / `--color-info-bg`。
-- 表面/背景/边框：`--color-bg`(#f5f7fa) / `--color-surface`(#fff) / `--color-border`(#f0f0f0) / `--neutral-100`(#f5f5f5) / `--neutral-200`(#e8e8e8)。
-- 文字三级：`--text-primary`(#1f1f1f) / `--text-regular`(#333) / `--text-secondary`(#666) / `--text-tertiary`(#999) / `--text-invert`(#fff)。
-- 圆角：`--radius-sm/md/lg`；阴影：`--shadow-card`；间距：`--space-xs/sm/md/lg`。
+### 令牌组成
+- 信号色：`--signal-action/pending/done/danger` 及 `-text` / `-bg` 派生（深色文字专用于浅底，如 `#C2410C` on `#FFF4EA` = 4.8:1）。
+- 兼容别名：`--color-primary/info/success/warning/error` 与 `-bg` 全部指向信号色，历史页面无需一次性改完。
+- 纸面：`--color-bg`(#F2F5F9) / `--color-surface`(#fff) / `--color-border`(#E4EAF2) / `--color-border-strong`(#CBD5E1) / `--neutral-100`(#F1F4F9)。
+- 文字：`--text-primary`(#0B1526) / `--text-regular`(#334155) / `--text-secondary`(#5B6B82) / `--text-tertiary`(#8A98AD) / `--text-invert`(#fff)。
+- 圆角：`--radius-sm/md/lg/xl` = 10/14/20/24；阴影：`--shadow-card` / `--shadow-bar`；间距：`--space-xs/sm/md/lg`。
+- 字体：`--font-sans`（中文系统字体栈）、`--font-number`（DIN，用于幅数 / 单号 / 车牌）。
+- Vant 4 主题变量：`--van-primary-color` 等全部指向上述令牌，避免 Vant 组件出现第二套颜色。
 
-### 接入清单（已切换）
-- 登录/个人中心：`login`、`profile`（渐变 banner 统一为 `color-mix(主色 60% #fff)`）。
-- 工单：`work-order/detail`、`work-order/index`、`work-order/create`、`work-order/vehicle-history`、`pending-image`（含 JS 状态色映射 `PENDING/MATCHED/MANUAL/FAILED`）。
-- 车辆：`vehicle/index`、`vehicle/edit`。
-- 统计/首页：`statistics`、`pages/index`。
+### 接入清单
+- 全部页面统一使用新令牌（P0 令牌阶段已完成基础替换，P1/P2 逐页细化）。
+- 状态色统一由 `constants/order-status.ts` 的 `orderStatusTone()` 派生，不再维护十六进制色表。
+- 暗色模式已整体移除（`index.html` 内联脚本、`App.vue`、`app.less`、`var.less`、`composables/dark.ts` 五处一起清理）。
 
 ### 约定与保留项
-- ❌ 状态色/灰底/文字禁止硬编码（已清零 247+ 处散色）。
-- ✅ 渐变装饰浅色（紫 `#722ed1`/`#b37feb`、warning 浅 `#ffa940`/`#ffc069`、蓝绿 `#10aeff`）作为品牌视觉装饰保留，与后台图表装饰色同策略。
-- 白色 `#fff` 作为中性/反色保留（Vant 组件默认），未强制令牌化。
+- ❌ 禁止硬编码品牌色 / 状态色 / 散落 `#fff`；页面取色一律走令牌。
+- ❌ 禁止恢复 `html.dark` 半套暗色；如后续要做暗色需作为独立需求重新设计。
+- ✅ 0 渐变、0 毛玻璃；图标线性 `currentColor`。
+- ✅ 状态永远三重编码：颜色 + 文字 + 位置（左侧 4px 状态条 / 胶囊 / 页签）。

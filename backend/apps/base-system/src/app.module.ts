@@ -13,16 +13,17 @@ import config, {
 import { GlobalCqrsModule } from '@lib/global/global.module';
 import { SharedModule } from '@lib/global/shared.module';
 import { AuthZModule } from '@lib/infra/casbin';
-import { PrismaModule } from '@lib/shared/prisma/prisma.module';
 import { AllExceptionsFilter } from '@lib/infra/filters/all-exceptions.filter';
 import { ApiKeyModule } from '@lib/infra/guard/api-key/api-key.module';
 import { JwtAuthGuard } from '@lib/infra/guard/jwt.auth.guard';
 import { LogInterceptor } from '@lib/infra/interceptors/log.interceptor';
 import { JwtStrategy } from '@lib/infra/strategies/jwt.passport-strategy';
 import { LoggerModule } from '@lib/logger';
+import { PrismaModule } from '@lib/shared/prisma/prisma.module';
 import { IAuthentication } from '@lib/typings/global';
 
 import { ApiModule } from './api/api.module';
+import { UploadUrlSignInterceptor } from './api/paint/upload-access/interceptors/upload-url-sign.interceptor';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
 
@@ -100,6 +101,9 @@ const strategies = [JwtStrategy];
 
     // 全局操作日志：写操作自动记录，@Log 自定义模块名，@SkipLog 排除
     { provide: APP_INTERCEPTOR, useClass: LogInterceptor },
+
+    // 图片 URL 自动追加短期 HMAC 签名（替代 ?access_token= 查询参数鉴权）
+    { provide: APP_INTERCEPTOR, useClass: UploadUrlSignInterceptor },
   ],
 })
 export class AppModule {}

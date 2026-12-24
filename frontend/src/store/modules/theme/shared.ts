@@ -245,13 +245,19 @@ export function getNaiveTheme(colors: App.Theme.ThemeColor, recommended = false)
   const theme: GlobalThemeOverrides = {
     common: {
       ...getNaiveThemeColors(colors, recommended),
-      borderRadius: '8px'
+      borderRadius: '9px'
     },
     LoadingBar: {
       colorLoading
     },
+    Card: {
+      borderRadius: '14px'
+    },
+    Button: {
+      borderRadius: '9px'
+    },
     Tag: {
-      borderRadius: '8px'
+      borderRadius: '6px'
     }
   };
 

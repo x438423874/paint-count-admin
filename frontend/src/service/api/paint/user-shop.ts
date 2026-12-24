@@ -28,12 +28,18 @@ export function getMyPerms() {
   });
 }
 
-/** 调整指定门店绑定的在岗期（仅超管用：回填历史开始时间 / 设置离岗时间） */
-// eslint-disable-next-line max-params -- userId/shopId/startAt/endAt 与后端 PUT 语义一一对应
-export function updateUserShopTenure(userId: string, shopId: string, startAt: string, endAt?: string | null) {
+/** 调整指定门店某段任期的在岗期（仅超管用：tenureId 精确指定多段任期中的一段，不传取最近一段） */
+// eslint-disable-next-line max-params -- userId/shopId/startAt/endAt/tenureId 与后端 PUT 语义一一对应
+export function updateUserShopTenure(
+  userId: string,
+  shopId: string,
+  startAt: string,
+  endAt?: string | null,
+  tenureId?: string
+) {
   return request({
     url: `/paint/user-shop/user/${userId}/tenure`,
     method: 'put',
-    data: { shopId, startAt, endAt: endAt ?? null }
+    data: { shopId, startAt, endAt: endAt ?? null, tenureId }
   });
 }

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue';
-import { NAlert, NButton, NEmpty, NFormItem, NInput, NInputNumber, NModal, NSpace } from 'naive-ui';
+import { NButton, NEmpty, NFormItem, NInput, NInputNumber, NModal, NSpace } from 'naive-ui';
 import { type OrderNoRule, analyzeOrderNoRules, fetchOrderNoRules, saveOrderNoRules } from '@/service/api';
 
 const props = defineProps<{
@@ -80,9 +80,7 @@ function handleClose() {
     @update:show="handleClose"
   >
     <NSpace vertical :size="12">
-      <NAlert type="info" :bordered="false">
-        规则用于校验和纠正 OCR 识别出的工单号。点击“自动更新”可基于已结算工单重新生成。
-      </NAlert>
+      <p class="cc-note">规则用于校验和纠正 OCR 识别出的工单号。点击「自动更新」可基于已结算工单重新生成。</p>
       <NSpin :show="loading">
         <NEmpty v-if="editingRules.length === 0" description="暂无规则，点击自动更新按钮生成" />
         <div v-for="(rule, index) in editingRules" :key="index" class="flex items-start gap-12px">

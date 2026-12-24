@@ -314,9 +314,9 @@ watch(
       <NSpin :show="loading" class="excel-config-spin">
         <div class="excel-config-scroll">
           <template v-if="step === 1">
-            <NAlert type="info" :bordered="false" class="mb-12px">
-              每家门店的台账格式可能不同。上传该门店的Excel文件，系统会自动识别列映射关系。也可以手动调整后进入下一步。
-            </NAlert>
+            <p class="cc-note mb-12px">
+              每家门店的台账格式可能不同。上传该门店的 Excel 文件，系统会自动识别列映射关系，也可以手动调整后进入下一步。
+            </p>
             <NSpace class="mb-12px">
               <NButton type="primary" :loading="loading" @click="triggerTemplateDetect">上传Excel自动识别</NButton>
               <input
@@ -352,7 +352,7 @@ watch(
 
               <div class="mb-8px flex items-center justify-between">
                 <NText strong>喷漆项目列映射 ({{ templateConfig.items?.length || 0 }}项)</NText>
-                <NButton size="tiny" type="primary" secondary @click="addItem">+ 添加项目列</NButton>
+                <NButton size="small" type="primary" secondary @click="addItem">+ 添加项目列</NButton>
               </div>
               <NSpace vertical :size="6" class="excel-item-list mb-12px">
                 <div v-for="(item, idx) in templateConfig.items" :key="idx" class="excel-item-row">
@@ -361,11 +361,11 @@ watch(
                     <NInput v-model:value="item.categoryName" size="small" placeholder="项目名（系统部位名或别名）" />
                   </NInputGroup>
                   <NSpace :size="4" class="excel-item-actions">
-                    <NButton size="tiny" tertiary :disabled="idx === 0" title="上移" @click="moveItem(idx, -1)">
+                    <NButton size="small" tertiary :disabled="idx === 0" title="上移" @click="moveItem(idx, -1)">
                       ↑
                     </NButton>
                     <NButton
-                      size="tiny"
+                      size="small"
                       tertiary
                       :disabled="idx === templateConfig.items.length - 1"
                       title="下移"
@@ -373,7 +373,7 @@ watch(
                     >
                       ↓
                     </NButton>
-                    <NButton size="tiny" tertiary type="error" title="删除" @click="removeItem(idx)">删</NButton>
+                    <NButton size="small" tertiary type="error" title="删除" @click="removeItem(idx)">删</NButton>
                   </NSpace>
                 </div>
                 <NEmpty
@@ -391,9 +391,9 @@ watch(
 
           <template v-if="step === 2">
             <NSpace vertical :size="16">
-              <NAlert type="info" :bordered="false">
+              <p class="cc-note">
                 当门店导出模板中的部位名称与系统实际部位不一致时，可在此处建立映射关系。同系数的部位会标 ⭐ 提示。
-              </NAlert>
+              </p>
               <NAlert
                 v-if="!loading && shopCategoryStandards.length === 0"
                 type="warning"
@@ -417,7 +417,7 @@ watch(
                       !loading && shopCategoryStandards.length > 0 && getCategoryOptions(item.categoryName).length === 0
                     "
                     depth="3"
-                    style="font-size: 12px; color: #f0a020"
+                    style="font-size: 12px; color: var(--w-orange)"
                   >
                     所有系统部位已被其他列映射
                   </NText>

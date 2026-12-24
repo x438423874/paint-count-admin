@@ -2,6 +2,7 @@
 import { computed, ref, shallowRef, watch } from 'vue';
 import type { TreeOption } from 'naive-ui';
 import { fetchAssignRoutes, fetchGetMenuTree, fetchGetRoleMenuIds } from '@/service/api';
+import { canAssignRoutes } from '@/utils/permission';
 import { $t } from '@/locales';
 
 defineOptions({
@@ -92,6 +93,10 @@ function handleSubmit() {
 }
 
 async function doSave() {
+  if (!canAssignRoutes()) {
+    window.$message?.warning('无权限配置角色权限');
+    return;
+  }
   submitting.value = true;
   try {
     const routeIds = checkedKeys.value.filter((k): k is number => typeof k === 'number');
@@ -121,7 +126,7 @@ watch(visible, val => {
 
 <template>
   <NModal v-model:show="visible" :title="title" preset="card" class="w-560px">
-    <div class="mb-8px text-12px text-gray-400">
+    <div class="mb-8px text-12px text-[var(--w-ink4)]">
       与芋道一致：菜单与按钮权限同一棵树、同一份存储；勾选父节点自动包含子按钮。按钮叶子括号内为其权限标识
     </div>
     <NTree

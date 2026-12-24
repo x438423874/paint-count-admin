@@ -1,6 +1,6 @@
 const local: App.I18n.Schema = {
   system: {
-    title: '车漆管家',
+    title: '漆账本',
     updateTitle: '系统版本更新通知',
     updateContent: '检测到系统有新版本发布，是否立即刷新页面？',
     updateConfirm: '立即刷新',
@@ -162,7 +162,7 @@ const local: App.I18n.Schema = {
     404: '页面不存在',
     500: '服务器错误',
     'iframe-page': '外链页面',
-    home: '首页',
+    home: '工作台',
     manage: '系统管理',
     manage_user: '用户管理',
     'manage_user-detail': '用户详情',
@@ -183,8 +183,13 @@ const local: App.I18n.Schema = {
     'paint_scheduled-task': '定时任务',
     'paint_pending-image': '图片池',
     paint_seal: '封单管理',
-    'paint_ocr-alias': 'OCR 部位映射',
-    paint_adjustment: '幅数调整单'
+    'paint_ocr-alias': 'OCR 配置',
+    paint_adjustment: '幅数调整单',
+    group_work: '工作',
+    group_settle: '结算',
+    group_base: '基础资料',
+    group_system: '系统',
+    group_other: '其他'
   },
   page: {
     login: {
@@ -204,7 +209,7 @@ const local: App.I18n.Schema = {
       },
       pwdLogin: {
         title: '密码登录',
-        rememberMe: '记住我',
+        rememberMe: '记住账号',
         forgetPassword: '忘记密码？',
         register: '注册账号',
         otherAccountLogin: '其他账号登录',
@@ -254,7 +259,7 @@ const local: App.I18n.Schema = {
       projectNews: {
         title: '项目动态',
         moreNews: '更多动态',
-        desc1: '系统已上线，欢迎使用油漆幅数统计管理系统！',
+        desc1: '系统已上线，欢迎使用漆账本 PAINTLEDGER！',
         desc2: '新增工单OCR识别功能，支持车牌号自动识别。',
         desc3: '标准模板管理功能已优化，支持多部位选择。',
         desc4: '工单审核流程已完善，审核后不可修改删除。',
@@ -319,7 +324,7 @@ const local: App.I18n.Schema = {
         }
       },
       menu: {
-        home: '首页',
+        home: '工作台',
         title: '菜单列表',
         id: 'ID',
         parentId: '父级菜单ID',

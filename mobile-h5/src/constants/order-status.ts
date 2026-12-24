@@ -4,9 +4,25 @@
  * 原先 index / work-order(index) / work-order(detail) / vehicle-history
  * 各自维护一份 status -> 文案/颜色/图标 的映射表，改一处容易漏掉其余，
  * 且已出现「待审核 vs 待审」这类文案不一致。此处统一定义，全端共用。
+ *
+ * 状态色统一走 orderStatusTone()（清漆四种信号色 + 中性灰），
+ * 不再维护独立的十六进制色表（原 ORDER_STATUS_COLOR 已删除，F05）。
  */
 
-/** vant Tag 的 type */
+/** 清漆状态色 tone（与 docs/H5-UI-清漆设计方案.md 3.2 一一对应） */
+export type OrderStatusTone = 'orange' | 'blue' | 'green' | 'red' | 'gray'
+
+/** 状态 -> tone 映射 */
+export const ORDER_STATUS_TONE: Record<string, OrderStatusTone> = {
+  DRAFT: 'gray',
+  PENDING: 'orange',
+  AUDITED: 'blue',
+  SETTLED: 'green',
+  ABNORMAL: 'red',
+  VOID: 'gray',
+}
+
+/** vant Tag 的 type（仅作为 Vant 组件兜底；页面一律用 .pill.{tone} 自绘胶囊） */
 export const ORDER_STATUS_TAG_TYPE: Record<string, string> = {
   DRAFT: 'default',
   PENDING: 'warning',
@@ -56,20 +72,15 @@ export const ORDER_STATUS_ICON: Record<string, string> = {
   VOID: 'cross',
 }
 
-/** 文字态颜色（车辆历史卡片等用色值着色的场景） */
-export const ORDER_STATUS_COLOR: Record<string, string> = {
-  DRAFT: '#909399',
-  PENDING: '#e6a23c',
-  AUDITED: '#409eff',
-  SETTLED: '#67c23a',
-  ABNORMAL: '#f56c6c',
-  VOID: '#909399',
-}
-
 /** 状态文案；未知/空返回原值或 '-' */
 export function orderStatusLabel(status?: string, short = false): string {
   const map = short ? ORDER_STATUS_SHORT_LABEL : ORDER_STATUS_LABEL
   return map[status || ''] || status || '-'
+}
+
+/** 状态语义 tone：替代原 orderStatusColor()，页面用 .pill.{tone} / 左侧状态条 */
+export function orderStatusTone(status?: string): OrderStatusTone {
+  return ORDER_STATUS_TONE[status || ''] || 'gray'
 }
 
 /** vant Tag type */
@@ -85,9 +96,4 @@ export function orderStatusClass(status?: string): string {
 /** vant 图标名 */
 export function orderStatusIcon(status?: string): string {
   return ORDER_STATUS_ICON[status || ''] || 'clock-o'
-}
-
-/** 文字态色值 */
-export function orderStatusColor(status?: string): string {
-  return ORDER_STATUS_COLOR[status || ''] || '#909399'
 }

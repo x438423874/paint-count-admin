@@ -1,187 +1,160 @@
 <script setup lang="tsx">
 import { ref } from 'vue';
 import type { Ref } from 'vue';
-import { NButton, NPopconfirm, NTag } from 'naive-ui';
-import EmptyState from '@/components/common/EmptyState.vue';
+import { NButton } from 'naive-ui';
 import { useBoolean } from '@sa/hooks';
-import { yesOrNoRecord } from '@/constants/common';
 import { enableStatusRecord, menuTypeRecord } from '@/constants/business';
 import { deleteRoute, fetchGetMenuList } from '@/service/api';
-import { useAppStore } from '@/store/modules/app';
 import { useTable, useTableOperate } from '@/hooks/common/table';
+import { buttonIcon } from '@/utils/icon-slot';
 import { $t } from '@/locales';
+import EmptyState from '@/components/common/EmptyState.vue';
 import SvgIcon from '@/components/custom/svg-icon.vue';
+import DataTableCard from '@/components/paint/DataTableCard.vue';
+import PageHeader from '@/components/paint/PageHeader.vue';
+import RowActions from '@/components/paint/RowActions.vue';
+import StatusPill from '@/components/paint/StatusPill.vue';
+import TagMark from '@/components/paint/TagMark.vue';
 import MenuOperateModal, { type OperateType } from './modules/menu-operate-modal.vue';
-
-const appStore = useAppStore();
 
 const { bool: visible, setTrue: openModal } = useBoolean();
 
 const wrapperRef = ref<HTMLElement | null>(null);
 
-const { columns, columnChecks, data, loading, getData, getDataByPage } = useTable({
+const menuTone: Record<Api.SystemManage.MenuType, 'neutral' | 'blue' | 'orange'> = {
+  directory: 'neutral',
+  menu: 'blue',
+  button: 'orange'
+};
+
+const { columns, data, loading, getData, getDataByPage } = useTable({
   apiFn: fetchGetMenuList as unknown as NaiveUI.TableApiFn<Api.SystemManage.Menu>,
   columns: () => [
     {
-      type: 'selection',
-      align: 'center',
-      width: 48
-    },
-    {
-      key: 'id',
-      title: $t('page.manage.menu.id'),
-      align: 'center'
+      key: 'menuName',
+      title: '菜单名称',
+      minWidth: 200,
+      render: (row: any) => {
+        const { i18nKey, menuName, id, pid } = row;
+        const label = i18nKey ? $t(i18nKey) : menuName;
+        const tip = `#${id}${pid ? ` · 父级 #${pid}` : ''}`;
+        return (
+          <div class="mn-cell" title={`${label} ${tip}`}>
+            <span class="mn-strong">{label}</span>
+            <span class="mn-cell__sub">{tip}</span>
+          </div>
+        );
+      }
     },
     {
       key: 'menuType',
-      title: $t('page.manage.menu.menuType'),
-      align: 'center',
-      width: 80,
-      render: row => {
-        const tagMap: Record<Api.SystemManage.MenuType, NaiveUI.ThemeColor> = {
-          directory: 'default',
-          menu: 'primary',
-          button: 'warning'
-        };
-
-        const label = $t(menuTypeRecord[row.menuType]);
-
-        return <NTag type={tagMap[row.menuType]}>{label}</NTag>;
-      }
-    },
-    {
-      key: 'menuName',
-      title: $t('page.manage.menu.menuName'),
-      align: 'center',
-      minWidth: 120,
-      render: row => {
-        const { i18nKey, menuName } = row;
-
-        const label = i18nKey ? $t(i18nKey) : menuName;
-
-        return <span>{label}</span>;
-      }
+      title: '类型',
+      width: 90,
+      align: 'center' as const,
+      render: (row: any) => (
+        <TagMark
+          label={$t(menuTypeRecord[row.menuType as Api.SystemManage.MenuType])}
+          tone={menuTone[row.menuType as Api.SystemManage.MenuType]}
+        />
+      )
     },
     {
       key: 'icon',
-      title: $t('page.manage.menu.icon'),
-      align: 'center',
-      width: 60,
-      render: row => {
+      title: '图标',
+      width: 64,
+      align: 'center' as const,
+      render: (row: any) => {
         const icon = row.iconType === 1 ? row.icon : undefined;
-
         const localIcon = row.iconType === 2 ? row.icon : undefined;
-
         return (
-          <div class="flex-center">
-            <SvgIcon icon={icon} localIcon={localIcon} class="text-icon" />
+          <div class="mn-icon">
+            <SvgIcon icon={icon} localIcon={localIcon} class="text-16px" />
           </div>
         );
       }
     },
     {
       key: 'permission',
-      title: $t('page.manage.menu.permission'),
-      align: 'center',
-      minWidth: 180,
-      render: row => row.permission || '-'
+      title: '权限标识',
+      minWidth: 190,
+      render: (row: any) =>
+        row.permission ? <span class="mn-mono">{row.permission}</span> : <span class="mn-muted">—</span>
     },
     {
       key: 'routeName',
-      title: $t('page.manage.menu.routeName'),
-      align: 'center',
-      minWidth: 120,
-      render: row => row.routeName || '-'
+      title: '路由名称',
+      minWidth: 130,
+      render: (row: any) => row.routeName || <span class="mn-muted">—</span>
     },
     {
       key: 'routePath',
-      title: $t('page.manage.menu.routePath'),
-      align: 'center',
-      minWidth: 120,
-      render: row => row.routePath || '-'
+      title: '路由路径',
+      minWidth: 150,
+      ellipsis: { tooltip: true },
+      render: (row: any) =>
+        row.routePath ? <span class="mn-mono">{row.routePath}</span> : <span class="mn-muted">—</span>
     },
     {
       key: 'status',
-      title: $t('page.manage.menu.menuStatus'),
-      align: 'center',
-      width: 80,
-      render: row => {
-        if (row.status === null) {
-          return null;
-        }
-
-        const tagMap: Record<Api.Common.EnableStatus, NaiveUI.ThemeColor> = {
-          ENABLED: 'success',
-          DISABLED: 'warning'
-        };
-
-        const label = $t(enableStatusRecord[row.status]);
-
-        return <NTag type={tagMap[row.status]}>{label}</NTag>;
+      title: '状态',
+      width: 84,
+      align: 'center' as const,
+      render: (row: any) => {
+        if (row.status === null) return null;
+        return (
+          <StatusPill
+            label={$t(enableStatusRecord[row.status as Api.Common.EnableStatus])}
+            tone={row.status === 'ENABLED' ? 'green' : 'gray'}
+          />
+        );
       }
     },
     {
       key: 'hideInMenu',
-      title: $t('page.manage.menu.hideInMenu'),
-      align: 'center',
-      width: 80,
-      render: row => {
-        const hide: CommonType.YesOrNo = row.hideInMenu ? 'Y' : 'N';
-
-        const tagMap: Record<CommonType.YesOrNo, NaiveUI.ThemeColor> = {
-          Y: 'error',
-          N: 'default'
-        };
-
-        const label = $t(yesOrNoRecord[hide]);
-
-        return <NTag type={tagMap[hide]}>{label}</NTag>;
-      }
-    },
-    {
-      key: 'pid',
-      title: $t('page.manage.menu.parentId'),
-      width: 90,
-      align: 'center'
+      title: '菜单可见',
+      width: 96,
+      align: 'center' as const,
+      render: (row: any) => (
+        <TagMark label={row.hideInMenu ? '隐藏' : '显示'} tone={row.hideInMenu ? 'neutral' : 'green'} />
+      )
     },
     {
       key: 'order',
-      title: $t('page.manage.menu.order'),
-      align: 'center',
-      width: 60
+      title: '排序',
+      width: 70,
+      align: 'right' as const,
+      render: (row: any) => <span class="cc-num-right">{row.order ?? '—'}</span>
     },
     {
       key: 'operate',
-      title: $t('common.operate'),
-      align: 'center',
-      width: 230,
-      render: row => (
-        <div class="flex-center justify-end gap-8px">
+      title: '操作',
+      align: 'right' as const,
+      width: 240,
+      fixed: 'right' as const,
+      render: (row: any) => (
+        <div class="mn-actions">
           {(row.menuType === 'directory' || row.menuType === 'menu') && (
-            <NButton type="primary" ghost size="small" onClick={() => handleAddChildMenu(row)}>
-              {row.menuType === 'menu' ? '添加按钮' : $t('page.manage.menu.addChildMenu')}
+            <NButton size="small" quaternary class="cc-link-btn" onClick={() => handleAddChildMenu(row)}>
+              {{
+                icon: buttonIcon('mdi:plus'),
+                default: () => (row.menuType === 'menu' ? '添加按钮' : $t('page.manage.menu.addChildMenu'))
+              }}
             </NButton>
           )}
-          <NButton type="primary" ghost size="small" onClick={() => handleEdit(row)}>
-            {$t('common.edit')}
-          </NButton>
-          <NPopconfirm onPositiveClick={() => handleDelete(row.id)}>
+          <NButton size="small" quaternary class="cc-link-btn" onClick={() => handleEdit(row)}>
             {{
-              default: () => $t('common.confirmDelete'),
-              trigger: () => (
-                <NButton type="error" ghost size="small">
-                  {$t('common.delete')}
-                </NButton>
-              )
+              icon: buttonIcon('mdi:pencil'),
+              default: () => $t('common.edit')
             }}
-          </NPopconfirm>
+          </NButton>
+          <RowActions items={[{ key: 'delete', label: '删除菜单', danger: true }]} onSelect={() => handleDelete(row)} />
         </div>
       )
     }
   ]
 });
 
-const { checkedRowKeys, onBatchDeleted, onDeleted } = useTableOperate(data, getData);
+const { onDeleted } = useTableOperate(data as any, getData);
 
 const operateType = ref<OperateType>('add');
 
@@ -190,18 +163,19 @@ function handleAdd() {
   openModal();
 }
 
-async function handleBatchDelete() {
-  // request
-  console.log(checkedRowKeys.value);
-
-  onBatchDeleted();
-}
-
-async function handleDelete(id: number) {
-  // request
-  const { error } = await deleteRoute(id);
-  if (error) return;
-  await onDeleted();
+async function handleDelete(row: any) {
+  window.$dialog?.warning({
+    title: '删除菜单',
+    content: `确认删除菜单「${row.menuName}」？删除后其子菜单与对应权限点也会一并失效。`,
+    positiveText: '删除',
+    negativeText: '取消',
+    onPositiveClick: async () => {
+      const { error } = await deleteRoute(row.id);
+      if (error) return;
+      window.$message?.success('删除成功');
+      await onDeleted();
+    }
+  });
 }
 
 /** the edit menu data or the parent menu data when adding a child menu */
@@ -223,58 +197,111 @@ function handleAddChildMenu(item: Api.SystemManage.Menu) {
 }
 
 const allPages = ref<string[]>([]);
-
-// async function getAllPages() {
-//   const { data: pages } = await fetchGetAllPages();
-//   allPages.value = pages || [];
-// }
-
-// function init() {
-//   getAllPages();
-// }
-
-// init
-// init();
 </script>
 
 <template>
-  <div ref="wrapperRef" class="flex-col-stretch gap-16px overflow-hidden lt-sm:overflow-auto">
-    <NCard :title="$t('page.manage.menu.title')" :bordered="false" size="small" class="sm:flex-1-hidden card-wrapper">
-      <template #header-extra>
-        <TableHeaderOperation
-          v-model:columns="columnChecks"
-          :disabled-delete="checkedRowKeys.length === 0"
-          :loading="loading"
-          @add="handleAdd"
-          @delete="handleBatchDelete"
-          @refresh="getData"
-        />
+  <div ref="wrapperRef" class="mn-page">
+    <PageHeader icon="mdi:menu" title="菜单管理">
+      <template #sub>
+        共
+        <b>{{ data.length }}</b>
+        项 · 菜单 / 目录 / 按钮三级结构，改动会影响侧边菜单、路由与权限点，请谨慎操作
       </template>
+      <template #actions>
+        <NButton :loading="loading" @click="getData">
+          <template #icon><SvgIcon icon="mdi:refresh" /></template>
+          刷新
+        </NButton>
+        <NButton type="primary" @click="handleAdd">
+          <template #icon><SvgIcon icon="mdi:plus" /></template>
+          新增菜单
+        </NButton>
+      </template>
+    </PageHeader>
+
+    <DataTableCard>
       <NDataTable
-        v-model:checked-row-keys="checkedRowKeys"
         :columns="columns"
         :data="data"
-        size="small"
-        :flex-height="!appStore.isMobile"
-        :scroll-x="1260"
         :loading="loading"
-        :row-key="row => row.id"
-        remote
-        class="sm:h-full"
+        :bordered="false"
+        :single-line="false"
+        :row-key="(row: any) => row.id"
+        :scroll-x="1360"
+        class="mn-table"
       >
         <template #empty>
-          <EmptyState description="暂无菜单数据" />
+          <EmptyState
+            title="暂无菜单数据"
+            description="菜单数据由后台初始化脚本写入；若为空请检查后端菜单表或点击右上角「刷新」重试"
+            icon="mdi:menu"
+          />
         </template>
       </NDataTable>
-      <MenuOperateModal
-        v-model:visible="visible"
-        :operate-type="operateType"
-        :row-data="editingData"
-        :all-pages="allPages"
-        @submitted="getDataByPage"
-      />
-    </NCard>
+    </DataTableCard>
+
+    <MenuOperateModal
+      v-model:visible="visible"
+      :operate-type="operateType"
+      :row-data="editingData"
+      :all-pages="allPages"
+      @submitted="getDataByPage"
+    />
   </div>
 </template>
 
-<style scoped></style>
+<style scoped>
+.mn-page {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 500px;
+}
+
+.mn-table :deep(.mn-cell) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  line-height: 1.35;
+}
+
+.mn-table :deep(.mn-strong) {
+  overflow: hidden;
+  color: var(--w-ink);
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.mn-table :deep(.mn-cell__sub) {
+  flex-shrink: 0;
+  color: var(--w-ink4);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.mn-table :deep(.mn-mono) {
+  color: var(--w-ink2);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12.5px;
+}
+
+.mn-table :deep(.mn-muted) {
+  color: var(--w-ink3);
+}
+
+.mn-table :deep(.mn-icon) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--w-ink2);
+}
+
+.mn-table :deep(.mn-actions) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+}
+</style>

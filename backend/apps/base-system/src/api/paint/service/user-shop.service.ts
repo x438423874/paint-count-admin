@@ -1,14 +1,16 @@
 import { Injectable, ForbiddenException, BadRequestException } from '@nestjs/common';
-import { PrismaService } from '@lib/shared/prisma/prisma.service';
-import { PaintStatsCache } from './paint-stats-cache';
+
 import { CacheConstant } from '@lib/constants/cache.constant';
+import { PrismaService } from '@lib/shared/prisma/prisma.service';
 import { RedisUtility } from '@lib/shared/redis/redis.util';
+
 import {
   OrderAccessScope,
   OrderTenure,
   tenureCoversMonth,
   tenureCoversOrder,
 } from './paint-calculation';
+import { PaintStatsCache } from './paint-stats-cache';
 
 /**
  * 用户-门店绑定服务
@@ -28,7 +30,10 @@ import {
 @Injectable()
 export class UserShopService {
   /** 拥有全门店访问权限的角色代码 */
-  private static readonly BYPASS_ROLE_CODES = ['ROLE_SUPER', 'ROLE_FINANCE'];
+  private static readonly BYPASS_ROLE_CODES = ['ROLE_SUPER', 'R_SUPER', 'ROLE_FINANCE'];
+  /** 权限点集合进程内缓存（TTL 30s，与 AuthZGuard 口径一致，避免每个列表请求重复查 3 张表） */
+  private static readonly PERM_CACHE_TTL_MS = 30_000;
+  private static permCache = new Map<string, { perms: string[]; expires: number }>();
 
   constructor(private readonly prisma: PrismaService) {}
 
@@ -50,7 +55,7 @@ export class UserShopService {
    */
   async getBoundShopIds(userId: string): Promise<string[]> {
     const rows = await this.getBoundShopRows(userId);
-    return rows.map(r => r.shopId);
+    return [...new Set(rows.map(r => r.shopId))];
   }
 
   /**
@@ -86,6 +91,25 @@ export class UserShopService {
    * 标识格式 `${resource}:${action}`（如 paint:work-order:audit）
    */
   async getMyPerms(userId: string): Promise<string[]> {
+    const now = Date.now();
+    const cached = UserShopService.permCache.get(userId);
+    if (cached && cached.expires > now) {
+      return cached.perms;
+    }
+    const perms = await this.queryMyPerms(userId);
+    if (UserShopService.permCache.size >= 500) {
+      for (const [key, entry] of UserShopService.permCache) {
+        if (entry.expires <= now) UserShopService.permCache.delete(key);
+      }
+    }
+    UserShopService.permCache.set(userId, {
+      perms,
+      expires: now + UserShopService.PERM_CACHE_TTL_MS,
+    });
+    return perms;
+  }
+
+  private async queryMyPerms(userId: string): Promise<string[]> {
     // 芋道式：权限点 = 用户角色绑定的菜单行上的 permission 标识串（sys_menu）
     const roleIds = await this.prisma.sysUserRole
       .findMany({ where: { userId }, select: { roleId: true } })
@@ -198,7 +222,7 @@ export class UserShopService {
    */
   async isSuperAdmin(userId: string): Promise<boolean> {
     const roleCodes = await this.getUserRoleCodes(userId);
-    return roleCodes.includes('ROLE_SUPER');
+    return roleCodes.some(code => code === 'ROLE_SUPER' || code === 'R_SUPER');
   }
 
   /**
@@ -240,9 +264,10 @@ export class UserShopService {
 
   /**
    * 设置用户绑定的门店（全量覆盖，语义为"当前在岗门店集合"）
-   * - 移除的门店 → 离岗（保留行并设置 end_at，仍可只读查看任期内数据）
-   * - 保留的门店 → 若曾离岗则视为重新上岗（清除 end_at）
-   * - 新增的门店 → 在岗开始时间取 startAtMap（可回填历史日期），默认为今天
+   * 多段任期模型：同一门店可存在多段互不覆盖的任期记录
+   * - 移除的门店 → 将该门店当前未离岗（end_at IS NULL）的行置为离岗留痕
+   * - 曾绑定但已离岗的门店重新勾选 → 新增一段新任期行（保留旧行 startAt/endAt 不被覆盖）
+   * - 新增的门店 → 新增在岗记录（开始时间可指定）
    */
   async bindShops(
     userId: string,
@@ -252,46 +277,38 @@ export class UserShopService {
     await this.prisma.$transaction(async (tx: any) => {
       const existing = await tx.sysUserShop.findMany({
         where: { userId },
-        select: { shopId: true, endAt: true },
+        select: { id: true, shopId: true, endAt: true },
       });
-      const existingIds = existing.map((r: any) => r.shopId as string);
-      const existingEndAt = new Map(existing.map((r: any) => [r.shopId as string, r.endAt as Date | null]));
+      const openShopIds = new Set<string>(
+        existing.filter((r: any) => r.endAt == null).map((r: any) => r.shopId as string),
+      );
       const targetIds = [...new Set(shopIds)];
       const now = this.startOfDay(new Date());
+      const resolveStart = (shopId: string): Date => {
+        const custom = startAtMap?.[shopId];
+        return custom ? this.startOfDay(new Date(custom)) : now;
+      };
 
-      // 1. 移除的门店 → 离岗留痕
-      const removedIds = existingIds.filter((id: string) => !targetIds.includes(id));
+      // 1. 取消勾选的门店 → 关闭其当前在岗中的任期行
+      const removedIds = [...openShopIds].filter((id) => !targetIds.includes(id));
       if (removedIds.length > 0) {
         await tx.sysUserShop.updateMany({
-          where: { userId, shopId: { in: removedIds } },
+          where: { userId, shopId: { in: removedIds }, endAt: null },
           data: { endAt: now },
         });
       }
 
-      // 2. 保留的门店 → 曾离岗的重新上岗：新一轮在岗期从重新上岗时间（或指定时间）起算，
-      //    不能沿用旧 startAt，否则离岗期间的工单会被误纳入任期
-      const rehiredIds = existingIds.filter(
-        (id: string) => targetIds.includes(id) && existingEndAt.get(id) != null,
-      );
-      for (const shopId of rehiredIds) {
-        const custom = startAtMap?.[shopId];
-        const startAt = custom ? this.startOfDay(new Date(custom)) : now;
-        await tx.sysUserShop.update({
-          where: { userId_shopId: { userId, shopId } },
-          data: { endAt: null, startAt },
+      // 2. 重新上岗（曾有历史行但当前无在岗行）与首次新增 → 一律插入新任期行
+      const toCreateIds = targetIds.filter((id) => !openShopIds.has(id));
+      if (toCreateIds.length > 0) {
+        await tx.sysUserShop.createMany({
+          data: toCreateIds.map((shopId: string) => ({
+            userId,
+            shopId,
+            startAt: resolveStart(shopId),
+          })),
         });
       }
-
-      // 3. 新增的门店 → 建立在岗记录（开始时间可指定）
-      const addedIds = targetIds.filter((id) => !existingIds.includes(id));
-      if (addedIds.length === 0) return;
-      await tx.sysUserShop.createMany({
-        data: addedIds.map((shopId: string) => {
-          const custom = startAtMap?.[shopId];
-          const startAt = custom ? this.startOfDay(new Date(custom)) : now;
-          return { userId, shopId, startAt };
-        }),
-      });
     });
 
     // 用户可见门店范围变了，其统计缓存的口径也随之变化，需要全量失效
@@ -299,38 +316,57 @@ export class UserShopService {
   }
 
   /**
-   * 调整指定门店绑定的在岗期（超管用：回填历史开始时间 / 修正离岗时间）
+   * 调整指定门店某段任期的在岗期（超管用：回填历史开始时间 / 修正离岗时间）
+   * 优先按 tenureId 精确调整对应历史区间；未传 tenureId 时兼容旧调用，取该门店最近一段任期
    */
   async updateTenure(
     userId: string,
     shopId: string,
     startAt: Date,
     endAt: Date | null,
+    tenureId?: string,
   ): Promise<void> {
     // 在岗期仅日期精度，统一截断到当天 00:00
     const normalizedStart = this.startOfDay(new Date(startAt));
     const normalizedEnd = endAt ? this.startOfDay(new Date(endAt)) : null;
-    const row = await this.prisma.sysUserShop.findUnique({
-      where: { userId_shopId: { userId, shopId } },
-    });
-    if (!row) throw new BadRequestException('该用户未绑定该门店');
+    if (Number.isNaN(normalizedStart.getTime()) || (normalizedEnd && Number.isNaN(normalizedEnd.getTime()))) {
+      throw new BadRequestException('时间格式错误');
+    }
     if (normalizedEnd && normalizedEnd < normalizedStart) {
       throw new BadRequestException('离岗时间不能早于在岗开始时间');
     }
+    const row = await this.prisma.sysUserShop.findFirst({
+      where: tenureId ? { id: tenureId, userId, shopId } : { userId, shopId },
+      orderBy: { startAt: 'desc' },
+    });
+    if (!row) throw new BadRequestException('该用户未绑定该门店任期');
+
+    if (!normalizedEnd) {
+      const otherOpen = await this.prisma.sysUserShop.findFirst({
+        where: { userId, shopId, endAt: null, id: { not: row.id } },
+        select: { id: true },
+      });
+      if (otherOpen) {
+        throw new BadRequestException('该门店已存在一段在岗中的任期，请先将原任期设为离岗');
+      }
+    }
+
     await this.prisma.sysUserShop.update({
-      where: { userId_shopId: { userId, shopId } },
+      where: { id: row.id },
       data: { startAt: normalizedStart, endAt: normalizedEnd },
     });
     PaintStatsCache.invalidate().catch(() => undefined);
   }
 
   /**
-   * 获取用户绑定的门店列表（含门店详细信息与在岗期）
+   * 获取用户绑定的门店任期列表（含门店详细信息与多段任期）
+   * id 保持为 shopId（兼容现有前端勾选逻辑），tenureId 为任期行主键
    */
   async getBoundShops(userId: string) {
     const rows = await this.prisma.sysUserShop.findMany({
       where: { userId },
       select: {
+        id: true,
         startAt: true,
         endAt: true,
         shop: {
@@ -343,10 +379,11 @@ export class UserShopService {
           },
         },
       },
-      orderBy: { createdAt: 'asc' },
+      orderBy: [{ startAt: 'desc' }, { createdAt: 'desc' }],
     });
     return rows.map((r: any) => ({
       ...r.shop,
+      tenureId: r.id,
       startAt: r.startAt,
       endAt: r.endAt,
     }));

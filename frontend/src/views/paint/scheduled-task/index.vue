@@ -1,8 +1,11 @@
 <script setup lang="tsx">
 import { onMounted, ref } from 'vue';
-import { NButton, NSpace, NTag } from 'naive-ui';
+import { NButton, NTag } from 'naive-ui';
 import { fetchScheduledTasks, toggleScheduledTask } from '@/service/api';
+import { buttonIcon } from '@/utils/icon-slot';
 import EmptyState from '@/components/common/EmptyState.vue';
+import DataTableCard from '@/components/paint/DataTableCard.vue';
+import PageHeader from '@/components/paint/PageHeader.vue';
 
 interface TaskInfo {
   name: string;
@@ -46,24 +49,25 @@ const columns = [
   {
     key: 'name',
     title: '任务标识',
-    width: 180,
+    width: 150,
     ellipsis: { tooltip: true }
   },
   {
     key: 'description',
     title: '任务描述',
-    minWidth: 200
+    minWidth: 180,
+    ellipsis: { tooltip: true }
   },
   {
     key: 'cron',
     title: 'Cron 表达式',
-    width: 140,
+    width: 120,
     align: 'center' as const
   },
   {
     key: 'enabled',
     title: '状态',
-    width: 100,
+    width: 80,
     align: 'center' as const,
     render: (row: TaskInfo) => (
       <NTag type={row.enabled ? 'success' : 'default'}>{row.enabled ? '运行中' : '已停止'}</NTag>
@@ -72,7 +76,7 @@ const columns = [
   {
     key: 'running',
     title: '执行中',
-    width: 80,
+    width: 72,
     align: 'center' as const,
     render: (row: TaskInfo) => (
       <NTag type={row.running ? 'warning' : 'default'} size="small">
@@ -83,13 +87,13 @@ const columns = [
   {
     key: 'lastRunAt',
     title: '上次执行时间',
-    width: 180,
+    width: 160,
     render: (row: TaskInfo) => formatTime(row.lastRunAt)
   },
   {
     key: 'lastError',
     title: '最近错误',
-    minWidth: 160,
+    minWidth: 130,
     ellipsis: { tooltip: true },
     render: (row: TaskInfo) =>
       row.lastError ? (
@@ -97,17 +101,21 @@ const columns = [
           {row.lastError}
         </NTag>
       ) : (
-        <span style="color: #999">-</span>
+        <span class="pg-muted">-</span>
       )
   },
   {
     key: 'operate',
     title: '操作',
-    width: 120,
+    width: 96,
     align: 'center' as const,
+    fixed: 'right' as const,
     render: (row: TaskInfo) => (
       <NButton type={row.enabled ? 'warning' : 'success'} ghost size="small" onClick={() => handleToggle(row)}>
-        {row.enabled ? '停止' : '启动'}
+        {{
+          icon: buttonIcon(row.enabled ? 'mdi:stop' : 'mdi:play'),
+          default: () => (row.enabled ? '停止' : '启动')
+        }}
       </NButton>
     )
   }
@@ -119,34 +127,49 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="min-h-500px flex-col-stretch gap-16px overflow-hidden lt-sm:overflow-auto">
-    <NCard title="定时任务管理" :bordered="false" size="small" class="sm:flex-1-hidden card-wrapper">
-      <template #header-extra>
-        <NSpace>
-          <NButton size="small" :loading="loading" @click="loadTasks">刷新</NButton>
-        </NSpace>
+  <div class="pg-page">
+    <PageHeader icon="mdi:clock" title="定时任务">
+      <template #sub>统一管理系统中的定时任务，支持动态启停；修改后立即生效，无需重启服务</template>
+      <template #actions>
+        <NButton :loading="loading" @click="loadTasks">
+          <template #icon><SvgIcon icon="mdi:refresh" /></template>
+          刷新
+        </NButton>
       </template>
+    </PageHeader>
 
-      <NAlert type="info" class="mb-12px">
-        统一管理系统中所有定时任务，支持动态启停。修改后立即生效，无需重启服务。
-      </NAlert>
-
+    <DataTableCard>
       <NDataTable
         :columns="columns"
         :data="tasks"
-        size="small"
-        :flex-height="true"
-        :scroll-x="1100"
         :loading="loading"
+        :bordered="false"
+        :single-line="false"
+        :pagination="false"
+        :scroll-x="1000"
         :row-key="(row: TaskInfo) => row.name"
-        class="sm:h-full"
       >
         <template #empty>
-          <EmptyState description="暂无定时任务数据" />
+          <EmptyState
+            title="暂无定时任务"
+            description="系统未注册任何定时任务，或任务列表加载失败"
+            icon="mdi:clock-outline"
+          />
         </template>
       </NDataTable>
-    </NCard>
+    </DataTableCard>
   </div>
 </template>
 
-<style scoped></style>
+<style scoped>
+.pg-page {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 500px;
+}
+
+.pg-muted {
+  color: var(--w-ink4);
+}
+</style>

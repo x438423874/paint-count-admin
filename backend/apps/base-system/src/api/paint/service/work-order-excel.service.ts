@@ -1,8 +1,14 @@
 import { Injectable, BadRequestException } from '@nestjs/common';
-import { PrismaService } from '@lib/shared/prisma/prisma.service';
-import { MetricsService } from '@lib/shared/metrics/metrics.service';
-import * as XLSX from 'xlsx';
 import ExcelJS from 'exceljs';
+import * as XLSX from 'xlsx';
+
+import { MetricsService } from '@lib/shared/metrics/metrics.service';
+import { PrismaService } from '@lib/shared/prisma/prisma.service';
+
+
+import { SealService } from '../seal/seal.service';
+
+import { isValidMonthString } from './paint-calculation';
 import { WorkOrderService } from './work-order.service';
 
 /** 默认列映射（作为后备） */
@@ -102,6 +108,7 @@ export class WorkOrderExcelService {
     private prisma: PrismaService,
     private workOrderService: WorkOrderService,
     private metricsService: MetricsService,
+    private sealService: SealService,
   ) {}
 
   /** 获取门店的模板配置，无或不完整则返回与默认合并后的配置 */
@@ -373,6 +380,11 @@ export class WorkOrderExcelService {
    * 导入Excel台账数据
    */
   async importExcel(buffer: Buffer, shopId: string, settlementMonth?: string) {
+    if (settlementMonth && !isValidMonthString(settlementMonth)) {
+      throw new BadRequestException('结算月份格式应为合法的 yyyy-MM');
+    }
+    // 已封单月份在解析导入前直接拦截（create 内部也会逐行二次校验）
+    if (settlementMonth) await this.sealService.assertNotSealed(shopId, settlementMonth);
     const workbook = XLSX.read(buffer, { type: 'buffer' });
     const sheetName = workbook.SheetNames[0];
     const ws = workbook.Sheets[sheetName];

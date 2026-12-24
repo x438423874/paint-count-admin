@@ -1,0 +1,829 @@
+/* ==========================================================================
+   清漆 · 工位台 CLEARCOAT DESK —— 共享视觉原语
+   与 mobile-h5/src/styles/ui.less 同源（胶囊 / 标记 / 分段条 / 卡片 / 页头）
+   令牌定义见 global.css :root 与 html.dark
+   ========================================================================== */
+
+/* ---------- 内容区滚动 ----------
+   GlobalContent 给页面根节点注入 flex-grow，在内容超过一屏时会把根节点压到视口高度，
+   表格卡片 overflow:hidden 会直接裁掉超出行，导致页面和表格都滚不动。
+   这里改为自然高度（至少撑满视口），由布局的滚动容器 #__SCROLL_EL_ID__ 统一滚动。 */
+#__SCROLL_EL_ID__ > .flex-grow.bg-layout {
+  flex: 0 0 auto !important;
+  min-height: 100%;
+}
+
+/* ---------- 页头 ---------- */
+.cc-page {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 14px;
+}
+
+.cc-page__main {
+  min-width: 0;
+}
+
+.cc-page__heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.cc-page__icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: var(--w-blue-50);
+  color: var(--w-blue-d);
+  font-size: 19px;
+  line-height: 1;
+}
+
+.cc-page__title {
+  font-size: 20px;
+  font-weight: 800;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  color: var(--w-ink);
+}
+
+.cc-page__sub {
+  margin-top: 4px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--w-ink3);
+}
+
+.cc-page__sub b {
+  color: var(--w-ink);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.cc-page__sub .is-warn {
+  color: var(--w-orange-t);
+}
+
+.cc-page__sub .is-danger {
+  color: var(--w-red-t);
+}
+
+.cc-page__actions {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* ---------- 说明条（替代弹窗/表单内的 NAlert 信息提示） ---------- */
+.cc-note {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--w-blue-50);
+  color: var(--w-ink2);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.cc-note--warn {
+  background: var(--w-orange-50);
+  color: var(--w-orange-t);
+}
+
+.cc-note--ok {
+  background: var(--w-green-50);
+  color: var(--w-green-t);
+}
+
+/* ---------- 筛选栏 ---------- */
+.cc-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  background: var(--w-surf);
+  border: 1px solid var(--w-line);
+  border-radius: 14px;
+}
+
+.cc-filter__summary {
+  margin-left: auto;
+  font-size: 12.5px;
+  color: var(--w-ink3);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.cc-filter__summary b {
+  color: var(--w-ink);
+  font-weight: 700;
+}
+
+.cc-filter__more-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  margin-left: 4px;
+  border-radius: 999px;
+  background: var(--w-blue);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+/* ---------- 状态页签 ---------- */
+.cc-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 12px;
+}
+
+.cc-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--w-ink2);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    background-color 0.14s ease-out,
+    color 0.14s ease-out,
+    border-color 0.14s ease-out;
+}
+
+.cc-tab:hover {
+  background: var(--w-line);
+}
+
+.cc-tab.is-active {
+  background: var(--w-blue-50);
+  border-color: rgba(21, 94, 239, 0.22);
+  color: var(--w-blue);
+}
+
+.cc-tab:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(21, 94, 239, 0.12);
+  border-color: var(--w-blue);
+}
+
+.cc-tab__count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--w-tag-bg);
+  color: var(--w-tag-ink);
+  font-size: 11.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.cc-tab.is-active .cc-tab__count {
+  background: var(--w-blue);
+  color: #fff;
+}
+
+.cc-tab__count.is-zero {
+  opacity: 0.55;
+}
+
+/* ---------- 表格卡片 ---------- */
+.cc-table-card {
+  position: relative;
+  /* 纵向交给布局滚动容器；横向允许滚动，避免窄屏下列被裁切且无法查看 */
+  overflow-x: auto;
+  overflow-y: hidden;
+  background: var(--w-surf);
+  border: 1px solid var(--w-line);
+  border-radius: 14px;
+}
+
+/* Naive UI 的 scroll-x 会把内容层 min-width 撑到指定值，固定列场景靠内部滚动条即可；
+   无固定列时会连同整表撑开卡片，这里让内容层按卡片宽度收敛，超宽列由卡片横向滚动兜底。 */
+.cc-table-card .n-scrollbar-content {
+  min-width: 0;
+}
+
+.cc-table-card .n-data-table {
+  --n-merged-th-color: var(--w-table-head);
+  --n-merged-td-color: transparent;
+  --n-merged-border-color: var(--w-line);
+  background: transparent;
+  font-size: 13px;
+}
+
+.cc-table-card .n-data-table-wrapper,
+.cc-table-card .n-data-table-base-table-body {
+  background: transparent;
+}
+
+.cc-table-card .n-data-table-th {
+  height: 38px;
+  padding: 0 12px;
+  background: var(--w-table-head);
+  color: var(--w-ink3);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.cc-table-card .n-data-table-th__title {
+  white-space: nowrap;
+}
+
+.cc-table-card .n-data-table-td {
+  height: 56px;
+  padding: 8px 12px;
+  color: var(--w-ink2);
+  font-size: 13px;
+  vertical-align: middle;
+}
+
+.cc-table-card .n-data-table-tr:hover .n-data-table-td {
+  background: color-mix(in srgb, var(--w-blue) 5%, transparent);
+}
+
+.cc-table-card .n-data-table-td.n-data-table-td--last-col,
+.cc-table-card .n-data-table-th.n-data-table-th--last-col {
+  padding-right: 14px;
+}
+
+.cc-table-card .n-data-table-td .n-button {
+  font-size: 13px;
+}
+
+.cc-table-card .n-data-table-empty {
+  padding: 0;
+}
+
+.cc-table-card .n-data-table__pagination {
+  padding: 10px 14px;
+  border-top: 1px solid var(--w-line);
+}
+
+.cc-table-card .n-data-table__pagination .n-pagination {
+  font-size: 12.5px;
+  color: var(--w-ink3);
+}
+
+/* 行内主操作 / 文字按钮 / 图标按钮 */
+.cc-row-main.n-button {
+  --n-height: 30px;
+  --n-padding-left: 12px;
+  --n-padding-right: 12px;
+  --n-font-size: 12.5px;
+  --n-font-weight: 600;
+  font-weight: 600;
+}
+
+.cc-link-btn.n-button {
+  --n-height: 28px;
+  --n-padding-left: 8px;
+  --n-padding-right: 8px;
+  --n-font-size: 12.5px;
+  --n-text-color: var(--w-blue);
+  --n-text-color-hover: var(--w-blue-d);
+  --n-text-color-pressed: var(--w-blue-d);
+  --n-text-color-focus: var(--w-blue);
+}
+
+.cc-icon-btn.n-button {
+  --n-height: 28px;
+  --n-width: 28px;
+  --n-padding-left: 0;
+  --n-padding-right: 0;
+  --n-text-color: var(--w-ink3);
+  --n-text-color-hover: var(--w-ink);
+  --n-text-color-pressed: var(--w-ink);
+  --n-text-color-focus: var(--w-ink);
+}
+
+/* 按钮层级：浅蓝轻量按钮 / 危险描边按钮 */
+.cc-btn-soft.n-button {
+  --n-color: var(--w-blue-50);
+  --n-color-hover: color-mix(in srgb, var(--w-blue) 16%, transparent);
+  --n-color-pressed: color-mix(in srgb, var(--w-blue) 22%, transparent);
+  --n-color-focus: var(--w-blue-50);
+  --n-border: 1px solid transparent;
+  --n-border-hover: 1px solid transparent;
+  --n-border-pressed: 1px solid transparent;
+  --n-border-focus: 1px solid transparent;
+  --n-text-color: var(--w-blue-d);
+  --n-text-color-hover: var(--w-blue-d);
+  --n-text-color-pressed: var(--w-blue-d);
+  --n-text-color-focus: var(--w-blue-d);
+}
+
+.cc-btn-danger.n-button {
+  --n-color: var(--w-surf);
+  --n-color-hover: var(--w-red-50);
+  --n-color-pressed: var(--w-red-50);
+  --n-color-focus: var(--w-surf);
+  --n-border: 1px solid var(--w-red);
+  --n-border-hover: 1px solid var(--w-red);
+  --n-border-pressed: 1px solid var(--w-red);
+  --n-border-focus: 1px solid var(--w-red);
+  --n-text-color: var(--w-red);
+  --n-text-color-hover: var(--w-red-t);
+  --n-text-color-pressed: var(--w-red-t);
+  --n-text-color-focus: var(--w-red);
+}
+
+/* ---------- 批量条（浮于表头，不推挤表格） ---------- */
+.cc-batch {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  left: 6px;
+  z-index: 8;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 10px 0 12px;
+  border: 1px solid rgba(21, 94, 239, 0.22);
+  border-radius: 10px;
+  background: var(--w-blue-50);
+  color: var(--w-blue-d);
+  font-size: 12.5px;
+  font-weight: 600;
+  box-shadow: 0 4px 12px rgba(11, 21, 38, 0.08);
+}
+
+.cc-batch__count {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.cc-batch__count b {
+  font-variant-numeric: tabular-nums;
+}
+
+.cc-batch__actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.cc-batch .n-button {
+  --n-height: 28px;
+  --n-padding-left: 10px;
+  --n-padding-right: 10px;
+  --n-font-size: 12px;
+}
+
+/* ---------- 状态胶囊（高 24 / 圆角 999 / 12px 600 / 前置 6px 圆点） ---------- */
+.cc-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 10px 0 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.cc-pill::before {
+  content: '';
+  flex-shrink: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.cc-pill--gray {
+  background: var(--w-tag-bg);
+  color: var(--w-tag-ink);
+}
+
+.cc-pill--orange {
+  background: var(--w-orange-50);
+  color: var(--w-orange-t);
+}
+
+.cc-pill--blue {
+  background: var(--w-blue-50);
+  color: var(--w-blue-d);
+}
+
+.cc-pill--green {
+  background: var(--w-green-50);
+  color: var(--w-green-t);
+}
+
+.cc-pill--red {
+  background: var(--w-red-50);
+  color: var(--w-red-t);
+}
+
+/* ---------- 标记（高 22 / 圆角 6 / 11.5px 600 / 中性灰 #EEF2F7 #475569） ---------- */
+.cc-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 6px;
+  background: var(--w-tag-bg);
+  color: var(--w-tag-ink);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.cc-mark--blue {
+  background: var(--w-blue-50);
+  color: var(--w-blue-d);
+}
+
+.cc-mark--orange {
+  background: var(--w-orange-50);
+  color: var(--w-orange-t);
+}
+
+.cc-mark--red {
+  background: var(--w-red-50);
+  color: var(--w-red-t);
+}
+
+.cc-mark--green {
+  background: var(--w-green-50);
+  color: var(--w-green-t);
+}
+
+.cc-marks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+/* ---------- 分段条 ---------- */
+.cc-seg {
+  display: flex;
+  gap: 2px;
+  height: 12px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--w-line);
+}
+
+.cc-seg__part {
+  height: 100%;
+  min-width: 3px;
+  border-radius: 999px;
+  transition: width 0.3s ease-out;
+}
+
+.cc-seg-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin-top: 10px;
+}
+
+.cc-seg-legend__item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--w-ink3);
+  white-space: nowrap;
+}
+
+.cc-seg-legend__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+
+.cc-seg-legend__item b {
+  color: var(--w-ink);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- 面板 / 卡片 ---------- */
+.cc-panel {
+  background: var(--w-surf);
+  border: 1px solid var(--w-line);
+  border-radius: 14px;
+  padding: 14px 16px;
+}
+
+.cc-panel__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.cc-panel__title {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--w-ink);
+}
+
+.cc-panel__extra {
+  font-size: 12px;
+  color: var(--w-ink3);
+}
+
+.cc-subtle {
+  color: var(--w-ink3);
+  font-size: 12px;
+}
+
+.cc-muted {
+  color: var(--w-ink4);
+  font-size: 12px;
+}
+
+/* ---------- 数字 ---------- */
+.cc-num {
+  font-family: var(--w-font-num);
+  font-variant-numeric: tabular-nums;
+}
+
+.cc-plate {
+  font-family: var(--w-font-num);
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--w-ink);
+}
+
+/* ---------- 抽屉 / 弹窗 ---------- */
+.cc-drawer .n-drawer-header {
+  height: 60px;
+  padding: 0 20px;
+  border-bottom: 1px solid var(--w-line);
+}
+
+.cc-drawer .n-drawer-header__main {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--w-ink);
+}
+
+.cc-drawer .n-drawer-body-content-wrapper {
+  padding: 16px 20px;
+}
+
+.cc-drawer .n-drawer-footer {
+  padding: 12px 20px;
+  border-top: 1px solid var(--w-line);
+}
+
+.cc-drawer.n-drawer {
+  --n-body-padding: 0;
+  --n-header-padding: 0;
+  --n-footer-padding: 0;
+}
+
+.cc-modal.n-modal {
+  border-radius: 16px;
+}
+
+.cc-modal .n-card__content {
+  padding: 18px 20px;
+}
+
+/* 下拉菜单：最小宽 176 / 圆角 12 / 项高 32 */
+.cc-dropdown.n-dropdown-menu {
+  min-width: 176px;
+  padding: 6px;
+  border-radius: 12px;
+}
+
+.cc-dropdown .n-dropdown-option {
+  --n-option-height: 32px;
+  --n-option-padding: 0 10px;
+  border-radius: 7px;
+  font-size: 13px;
+}
+
+.cc-dropdown .n-dropdown-option-body__label {
+  white-space: nowrap;
+}
+
+.cc-dropdown .n-dropdown-option.is-danger .n-dropdown-option-body__label {
+  color: var(--w-red);
+}
+
+.cc-dropdown .n-dropdown-divider {
+  margin: 4px 0;
+}
+
+/* ---------- 焦点环 ---------- */
+.cc-focus:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(21, 94, 239, 0.12);
+  border-color: var(--w-blue) !important;
+}
+
+/* ---------- 动效偏好 ---------- */
+@media (prefers-reduced-motion: reduce) {
+  .cc-tab,
+  .cc-seg__part {
+    transition: none;
+  }
+}
+
+/* ---------- 侧栏菜单（四组 + 桌面密度） ---------- */
+.n-menu .n-menu-item-group-title {
+  height: auto !important;
+  padding: 14px 18px 6px !important;
+  color: var(--w-ink4) !important;
+  font-size: 11px !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.08em;
+}
+
+.n-menu .n-menu-item-content {
+  border-radius: 9px;
+}
+
+.n-menu .n-menu-item-content-header {
+  font-size: 13.5px;
+  font-weight: 500;
+}
+
+.n-menu .n-menu-item-content--selected .n-menu-item-content-header {
+  font-weight: 700;
+}
+
+/* ---------- 标签栏（38px） ---------- */
+.n-tabs-wrapper .n-tabs-tab {
+  font-size: 13px;
+}
+
+/* ---------- 表格内常用排版 ---------- */
+.cc-cell-main {
+  color: var(--w-ink);
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.cc-cell-sub {
+  margin-top: 2px;
+  color: var(--w-ink3);
+  font-size: 11.5px;
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cc-num-right {
+  display: block;
+  text-align: right;
+  font-family: var(--w-font-num);
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  color: var(--w-ink);
+}
+
+.cc-num-right.is-negative {
+  color: var(--w-red);
+}
+
+/* ---------- 工单表格单元格（render 函数内使用，放全局） ---------- */
+.wo-cell {
+  min-width: 0;
+}
+
+.wo-cell__top {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.wo-plate {
+  padding: 0;
+  border: none;
+  background: transparent;
+  font-family: var(--w-font-num);
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--w-ink);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.wo-plate:hover {
+  color: var(--w-blue);
+  text-decoration: underline;
+}
+
+.wo-plate--empty {
+  color: var(--w-ink4);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: default;
+  text-decoration: none;
+}
+
+.wo-order-no {
+  overflow: hidden;
+  color: var(--w-ink3);
+  font-size: 12px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.wo-cell__sub {
+  margin-top: 2px;
+  overflow: hidden;
+  color: var(--w-ink3);
+  font-size: 11.5px;
+  line-height: 1.4;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.wo-dash {
+  color: var(--w-ink4);
+}
+
+.wo-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+}
+
+.wo-mark-btn {
+  display: inline-flex;
+  cursor: pointer;
+}
+
+/* ---------- 编辑页项目表：幅数单元格（render 函数内使用，放全局） ---------- */
+.wo-paint-cell {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.wo-paint-auto {
+  min-width: 40px;
+  color: var(--w-ink);
+  font-family: var(--w-font-num);
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+
+.wo-paint-override {
+  color: var(--w-orange);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: help;
+}
+
+.wo-paint-btn.n-button {
+  --n-height: 24px;
+  --n-width: 24px;
+  --n-padding-left: 0;
+  --n-padding-right: 0;
+}

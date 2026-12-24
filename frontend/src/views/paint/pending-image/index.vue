@@ -1,29 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue';
-import {
-  NButton,
-  NCard,
-  NDescriptions,
-  NDescriptionsItem,
-  NEmpty,
-  NForm,
-  NFormItem,
-  NGrid,
-  NGridItem,
-  NImage,
-  NImageGroup,
-  NInput,
-  NModal,
-  NPagination,
-  NPopconfirm,
-  NSelect,
-  NSpace,
-  NSpin,
-  NStatistic,
-  NTag,
-  NUpload,
-  useMessage
-} from 'naive-ui';
+import { useRouter } from 'vue-router';
+import { NButton, NForm, NFormItem, NImage, NInput, NModal, NPagination, NSelect, NUpload, useMessage } from 'naive-ui';
+import { getPendingImageStatusLabel, getPendingImageStatusTone } from '@/constants/paint';
+import type { PaintPendingImage, PendingImageStatus, PendingImageStatusCounts } from '@/service/api';
+import type { PaintOrderStatus } from '@/service/api/paint';
 import {
   autoMatchPendingImage,
   correctPendingImageOcr,
@@ -37,15 +18,34 @@ import {
   retryOcrPendingImage,
   uploadPendingImage
 } from '@/service/api';
-import type { PaintPendingImage, PendingImageStatus, PendingImageStatusCounts } from '@/service/api';
 import { useShopOptions } from '@/hooks/business/use-shop-options';
 import { compressDualImage } from '@/utils/image-compress';
-import { canEdit as canEditRole } from '@/utils/permission';
+import { canBatchOcr, canPending } from '@/utils/permission';
 import { recentMonthOptions } from '@/utils/month-options';
 import { resolveUploadUrl } from '@/utils/upload-url';
+import EmptyState from '@/components/common/EmptyState.vue';
+import FilterBar from '@/components/paint/FilterBar.vue';
+import OrderStatusPill from '@/components/paint/OrderStatusPill.vue';
+import PageHeader from '@/components/paint/PageHeader.vue';
+import RowActions from '@/components/paint/RowActions.vue';
+import StatusPill from '@/components/paint/StatusPill.vue';
+import StatusTabs from '@/components/paint/StatusTabs.vue';
+import TagMark from '@/components/paint/TagMark.vue';
+import BatchOcrModal from '../work-order/modules/batch-ocr-modal.vue';
 
+const router = useRouter();
 const message = useMessage();
-const allowEdit = canEditRole();
+
+// 图片池各操作逐项对齐后端权限点 paint:pending-image:{upload|match|assign|create-order|correct|retry|delete}
+const allowUpload = computed(() => canPending('upload'));
+const allowMatch = computed(() => canPending('match'));
+const allowAssign = computed(() => canPending('assign'));
+const allowCreateOrder = computed(() => canPending('create-order'));
+const allowCorrect = computed(() => canPending('correct'));
+const allowRetry = computed(() => canPending('retry'));
+const allowDelete = computed(() => canPending('delete'));
+// 批量 OCR 入口：BatchOcrModal 内部再按 batch-ocr / batch-create 分别校验
+const allowBatchOcr = computed(() => canBatchOcr());
 
 // 图片URL拼接：通过Vite代理访问，避免跨域（与工单页保持一致）
 function getImageUrl(url: string) {
@@ -53,38 +53,25 @@ function getImageUrl(url: string) {
   return resolveUploadUrl(url);
 }
 
+function formatDateTime(value?: string | null) {
+  if (!value) return '';
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return '';
+  return `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
 // ==================== 筛选 ====================
-// 门店走 paint store 共享缓存，全应用只请求一次（原为每页各自 fetchPaintShopList）
-const { shopOptions, ensureShops } = useShopOptions();
+const { shops, shopOptions, ensureShops } = useShopOptions();
 const selectedShopId = ref<string | null>(null);
 const selectedMonth = ref<string | null>(null);
-const selectedStatus = ref<PendingImageStatus | null>(null);
 const keyword = ref('');
+const searchInput = ref('');
 
-// 月份选项统一走 utils/month-options（原先本页与 reconcile 各一份重复实现）
+const shopName = computed(() => shops.value.find(s => s.id === selectedShopId.value)?.name || '未选择门店');
 const monthOptions = computed(() => recentMonthOptions());
-const statusOptions: { label: string; value: PendingImageStatus }[] = [
-  { label: '待匹配', value: 'PENDING' },
-  { label: '已归类', value: 'MATCHED' },
-  { label: '待确认', value: 'NEEDS_REVIEW' },
-  { label: '人工', value: 'MANUAL' },
-  { label: '失败', value: 'FAILED' }
-];
 
-const statusTagType: Record<string, 'default' | 'success' | 'warning' | 'error' | 'info'> = {
-  PENDING: 'warning',
-  MATCHED: 'success',
-  NEEDS_REVIEW: 'info',
-  MANUAL: 'success',
-  FAILED: 'error'
-};
-const statusLabel: Record<string, string> = {
-  PENDING: '待匹配',
-  MATCHED: '已归类',
-  NEEDS_REVIEW: '待确认',
-  MANUAL: '人工',
-  FAILED: '失败'
-};
+type TabKey = 'ALL' | 'PENDING' | 'NEEDS_REVIEW' | 'MATCHED' | 'FAILED';
+const activeTab = ref<TabKey>('ALL');
 
 /** OCR 生命周期：PENDING/PROCESSING 表示识别中，用户可离开页面 */
 function ocrState(item: PaintPendingImage): 'processing' | 'done' | 'failed' {
@@ -117,7 +104,7 @@ function stopPolling() {
 // ==================== 列表 ====================
 const total = ref(0);
 const current = ref(1);
-const size = ref(24);
+const size = ref(15);
 const loading = ref(false);
 const counts = reactive<PendingImageStatusCounts>({
   PENDING: 0,
@@ -127,6 +114,16 @@ const counts = reactive<PendingImageStatusCounts>({
   FAILED: 0,
   total: 0
 });
+
+const tabItems = computed(() => [
+  { key: 'ALL', label: '全部', count: counts.total },
+  { key: 'PENDING', label: '待匹配', count: counts.PENDING },
+  { key: 'NEEDS_REVIEW', label: '待确认', count: counts.NEEDS_REVIEW },
+  { key: 'MATCHED', label: '已归类', count: counts.MATCHED + counts.MANUAL },
+  { key: 'FAILED', label: '失败', count: counts.FAILED }
+]);
+
+const activeTabLabel = computed(() => tabItems.value.find(t => t.key === activeTab.value)?.label || '全部');
 
 async function loadShops() {
   try {
@@ -164,7 +161,7 @@ async function loadList(reset = false) {
       size: size.value,
       shopId: selectedShopId.value || undefined,
       settlementMonth: selectedMonth.value || undefined,
-      status: selectedStatus.value || undefined,
+      status: activeTab.value === 'ALL' ? undefined : (activeTab.value as PendingImageStatus),
       keyword: keyword.value || undefined
     });
     records.value = data?.records || [];
@@ -182,6 +179,32 @@ function onFilterChange() {
   loadList(true);
 }
 
+function onTabChange(key: string) {
+  activeTab.value = key as TabKey;
+  loadList(true);
+}
+
+function applyKeyword() {
+  keyword.value = searchInput.value.trim();
+  loadList(true);
+}
+
+function resetFilters() {
+  searchInput.value = '';
+  keyword.value = '';
+  selectedMonth.value = null;
+  activeTab.value = 'ALL';
+  loadList(true);
+}
+
+const hasActiveFilter = computed(
+  () =>
+    Boolean(searchInput.value) ||
+    Boolean(selectedMonth.value) ||
+    activeTab.value !== 'ALL' ||
+    Boolean(selectedShopId.value)
+);
+
 // ==================== 上传 ====================
 const uploading = ref(false);
 const uploadProgress = reactive({ done: 0, total: 0 });
@@ -189,6 +212,11 @@ const uploadProgress = reactive({ done: 0, total: 0 });
 const uploadSource = ref<'POOL' | 'CREATE'>('POOL');
 
 async function handleUploadFile({ file, onFinish, onError }: any) {
+  if (!allowUpload.value) {
+    message.warning('无权限上传图片');
+    onError();
+    return;
+  }
   const ori = file.file as File;
   if (!selectedShopId.value) {
     message.warning('请先选择门店');
@@ -204,7 +232,7 @@ async function handleUploadFile({ file, onFinish, onError }: any) {
     if (selectedMonth.value) fd.append('settlementMonth', selectedMonth.value);
     await uploadPendingImage(fd, uploadSource.value);
     onFinish();
-    uploadProgress.done++;
+    uploadProgress.done += 1;
     if (uploadProgress.done >= uploadProgress.total) {
       uploading.value = false;
       message.success(`上传完成 ${uploadProgress.done} 张，正在后台识别…`);
@@ -224,8 +252,27 @@ function onUploadChange({ fileList }: any) {
   }
 }
 
+// ==================== 批量 OCR ====================
+const batchOcrVisible = ref(false);
+
+function openBatchOcr() {
+  if (!allowBatchOcr.value) {
+    message.warning('无权限使用批量 OCR');
+    return;
+  }
+  if (!selectedShopId.value) {
+    message.warning('请先选择门店');
+    return;
+  }
+  batchOcrVisible.value = true;
+}
+
 // ==================== 操作 ====================
 async function onAutoMatch(item: PaintPendingImage) {
+  if (!allowMatch.value) {
+    message.warning('无权限匹配工单');
+    return;
+  }
   try {
     const { data: res }: any = await autoMatchPendingImage(item.id);
     if (res?.status === 'MATCHED' || res?.status === 'MANUAL') {
@@ -242,6 +289,10 @@ async function onAutoMatch(item: PaintPendingImage) {
 }
 
 async function onRetryOcr(item: PaintPendingImage) {
+  if (!allowRetry.value) {
+    message.warning('无权限重新识别');
+    return;
+  }
   try {
     await retryOcrPendingImage(item.id);
     message.success('已提交重试，正在后台识别…');
@@ -252,6 +303,10 @@ async function onRetryOcr(item: PaintPendingImage) {
 }
 
 async function onCreateOrder(item: PaintPendingImage) {
+  if (!allowCreateOrder.value) {
+    message.warning('无权限补建工单');
+    return;
+  }
   try {
     await createOrderFromPending(item.id, selectedMonth.value || undefined);
     message.success('已补建工单并归类');
@@ -262,6 +317,10 @@ async function onCreateOrder(item: PaintPendingImage) {
 }
 
 async function onDelete(item: PaintPendingImage) {
+  if (!allowDelete.value) {
+    message.warning('无权限删除图片');
+    return;
+  }
   try {
     await deletePendingImage(item.id);
     message.success('已删除');
@@ -269,6 +328,95 @@ async function onDelete(item: PaintPendingImage) {
   } catch (e: any) {
     message.error(e?.message || '操作失败');
   }
+}
+
+function goOrder(item: PaintPendingImage) {
+  if (item.matchedOrderId) {
+    router.push({ name: 'paint_work-order', query: { id: item.matchedOrderId } });
+    return;
+  }
+  if (item.order?.orderNo) {
+    router.push({ name: 'paint_work-order', query: { orderNo: item.order.orderNo } });
+    return;
+  }
+  message.info('该图片尚未关联工单');
+}
+
+function hasRecognized(item: PaintPendingImage) {
+  return Boolean(item.ocrOrderNo || item.ocrPlateNumber);
+}
+
+/** 卡片主操作：随状态变化（待匹配→匹配工单 / 手动匹配；待确认→确认归类；已归类→查看工单；失败→重试识别） */
+const MAIN_ACTION_ICONS: Record<string, string> = {
+  auto: 'mdi:link-variant',
+  assign: 'mdi:link-variant',
+  view: 'mdi:eye',
+  retry: 'mdi:refresh'
+};
+
+function mainAction(item: PaintPendingImage): { key: string; label: string } | null {
+  if (ocrState(item) === 'processing') return null;
+  const isMatched = item.status === 'MATCHED' || item.status === 'MANUAL';
+  if (isMatched) return { key: 'view', label: '查看工单' };
+  if (item.status === 'PENDING') {
+    if (hasRecognized(item)) {
+      return allowMatch.value ? { key: 'auto', label: '匹配工单' } : null;
+    }
+    return allowAssign.value ? { key: 'assign', label: '手动匹配' } : null;
+  }
+  if (item.status === 'NEEDS_REVIEW') return allowAssign.value ? { key: 'assign', label: '确认归类' } : null;
+  if (item.status === 'FAILED') return allowRetry.value ? { key: 'retry', label: '重试识别' } : null;
+  return null;
+}
+
+function runMainAction(item: PaintPendingImage) {
+  const action = mainAction(item);
+  if (!action) return;
+  if (action.key === 'auto') onAutoMatch(item);
+  else if (action.key === 'assign') openMatchModal(item);
+  else if (action.key === 'view') goOrder(item);
+  else if (action.key === 'retry') onRetryOcr(item);
+}
+
+function cardActionItems(item: PaintPendingImage) {
+  const items: { key: string; label: string; danger?: boolean; dividerBefore?: boolean }[] = [];
+  if (canCorrect(item)) items.push({ key: 'correct', label: '修正 OCR' });
+  if (allowRetry.value && ocrState(item) !== 'processing') items.push({ key: 'retry', label: '重新识别' });
+  if (ocrState(item) !== 'processing' && item.status !== 'MATCHED' && item.status !== 'MANUAL') {
+    if (allowAssign.value) items.push({ key: 'assign', label: '手动指派工单' });
+    if (allowCreateOrder.value) items.push({ key: 'create', label: '补建工单' });
+  }
+  if (allowDelete.value) {
+    items.push({ key: 'delete', label: '删除图片', danger: true, dividerBefore: items.length > 0 });
+  }
+  return items;
+}
+
+function handleCardAction(item: PaintPendingImage, key: string) {
+  if (key === 'correct') openCorrectModal(item);
+  else if (key === 'retry') onRetryOcr(item);
+  else if (key === 'assign') openMatchModal(item);
+  else if (key === 'create') onCreateOrder(item);
+  else if (key === 'delete') {
+    if (!window.$dialog) {
+      onDelete(item);
+      return;
+    }
+    window.$dialog.warning({
+      title: '删除这张图片？',
+      content: '未归类的图片会同时删除原文件，删除后无法恢复。',
+      positiveText: '删除',
+      negativeText: '取消',
+      onPositiveClick: () => onDelete(item)
+    });
+  }
+}
+
+// 看原图
+const preview = reactive({ show: false, url: '' });
+function openPreview(item: PaintPendingImage) {
+  preview.url = getImageUrl(item.url);
+  preview.show = true;
 }
 
 // ==================== 人工指派弹窗 ====================
@@ -282,6 +430,10 @@ const matchModal = reactive({
 const searchResults = ref<any[]>([]);
 
 function openMatchModal(item: PaintPendingImage) {
+  if (!allowAssign.value) {
+    message.warning('无权限指派工单');
+    return;
+  }
   matchModal.pendingId = item.id;
   matchModal.searchKeyword = '';
   searchResults.value = [];
@@ -334,6 +486,10 @@ async function searchOrders() {
 }
 
 async function confirmMatch(orderId: string) {
+  if (!allowAssign.value) {
+    message.warning('无权限指派工单');
+    return;
+  }
   try {
     await manualMatchPendingImage(matchModal.pendingId, orderId);
     message.success('已归类');
@@ -347,7 +503,7 @@ async function confirmMatch(orderId: string) {
 // ==================== 修正识别结果 ====================
 // 待匹配(PENDING)/待确认(NEEDS_REVIEW)/失败(FAILED) 均可修正后重新匹配
 function canCorrect(item: PaintPendingImage) {
-  return allowEdit && ocrState(item) !== 'processing' && item.status !== 'MATCHED' && item.status !== 'MANUAL';
+  return allowCorrect.value && ocrState(item) !== 'processing' && item.status !== 'MATCHED' && item.status !== 'MANUAL';
 }
 
 const correctModal = reactive({
@@ -380,6 +536,10 @@ const correctFields: { key: string; label: string; placeholder: string }[] = [
 ];
 
 function openCorrectModal(item: PaintPendingImage) {
+  if (!allowCorrect.value) {
+    message.warning('无权限修正识别结果');
+    return;
+  }
   correctModal.pendingId = item.id;
   correctModal.previewUrl = getImageUrl(item.url);
   correctForm.orderNo = item.ocrOrderNo || '';
@@ -395,6 +555,10 @@ function openCorrectModal(item: PaintPendingImage) {
 }
 
 async function submitCorrect(rematch: boolean) {
+  if (!allowCorrect.value) {
+    message.warning('无权限修正识别结果');
+    return;
+  }
   if (!correctModal.pendingId) return;
   correctModal.submitting = true;
   try {
@@ -432,7 +596,7 @@ async function submitCorrect(rematch: boolean) {
   }
 }
 
-// ==================== 图片预览 ====================
+// ==================== 生命周期 ====================
 onMounted(async () => {
   await loadShops();
   if (selectedShopId.value) loadList(true);
@@ -442,54 +606,29 @@ onUnmounted(() => stopPolling());
 </script>
 
 <template>
-  <div class="p-3">
-    <!-- 筛选栏 -->
-    <NCard size="small" class="mb-3">
-      <NSpace align="center" :wrap="true">
-        <span>门店</span>
+  <div class="pi-page">
+    <PageHeader icon="mdi:image-multiple" title="图片池">
+      <template #sub>
+        {{ shopName }} · {{ selectedMonth || '全部月份' }} · 共
+        <b class="pi-strong">{{ counts.total }}</b>
+        张 · 待匹配 {{ counts.PENDING }} / 待确认 {{ counts.NEEDS_REVIEW }} / 失败 {{ counts.FAILED }}
+      </template>
+      <template #actions>
+        <NButton :disabled="!allowBatchOcr || !selectedShopId" @click="openBatchOcr">
+          <template #icon><SvgIcon icon="mdi:text-recognition" /></template>
+          批量 OCR
+        </NButton>
         <NSelect
-          v-model:value="selectedShopId"
-          :options="shopOptions"
-          placeholder="选择门店"
-          style="width: 200px"
-          @update:value="onFilterChange"
-        />
-        <span>月份</span>
-        <NSelect
-          v-model:value="selectedMonth"
-          :options="monthOptions"
-          placeholder="选择月份"
-          clearable
-          style="width: 140px"
-          @update:value="onFilterChange"
-        />
-        <span>状态</span>
-        <NSelect
-          v-model:value="selectedStatus"
-          :options="statusOptions"
-          placeholder="全部状态"
-          clearable
-          style="width: 140px"
-          @update:value="onFilterChange"
-        />
-        <NInput
-          v-model:value="keyword"
-          placeholder="工单号/车牌"
-          clearable
-          style="width: 180px"
-          @update:value="onFilterChange"
-        />
-        <NSelect
-          v-if="allowEdit"
+          v-if="allowUpload"
           v-model:value="uploadSource"
           :options="[
-            { label: '匹配', value: 'POOL' },
-            { label: '新建', value: 'CREATE' }
+            { label: '匹配建池', value: 'POOL' },
+            { label: '新建工单', value: 'CREATE' }
           ]"
-          style="width: 110px"
+          class="pi-source"
         />
         <NUpload
-          v-if="allowEdit"
+          v-if="allowUpload"
           :show-file-list="false"
           multiple
           accept="image/jpeg,image/png,image/gif,image/webp"
@@ -497,266 +636,650 @@ onUnmounted(() => stopPolling());
           @change="onUploadChange"
         >
           <NButton type="primary" :loading="uploading">
-            {{ uploading ? `上传中 ${uploadProgress.done}/${uploadProgress.total}` : '上传图片到池' }}
+            <template #icon><SvgIcon icon="mdi:image-plus-outline" /></template>
+            {{ uploading ? `上传中 ${uploadProgress.done}/${uploadProgress.total}` : '上传图片' }}
           </NButton>
         </NUpload>
-      </NSpace>
-    </NCard>
+      </template>
+    </PageHeader>
 
-    <!-- 状态统计 -->
-    <NCard size="small" class="mb-3">
-      <NSpace :wrap="true">
-        <NStatistic label="总数" :value="counts.total" />
-        <NStatistic label="待匹配" :value="counts.PENDING" />
-        <NStatistic label="待确认" :value="counts.NEEDS_REVIEW" />
-        <NStatistic label="已归类" :value="counts.MATCHED + counts.MANUAL" />
-        <NStatistic label="失败" :value="counts.FAILED" />
-      </NSpace>
-    </NCard>
+    <!-- 筛选栏 -->
+    <FilterBar>
+      <NInput
+        v-model:value="searchInput"
+        placeholder="搜索工单号 / 车牌"
+        clearable
+        class="pi-search"
+        @keyup.enter="applyKeyword"
+        @clear="applyKeyword"
+      >
+        <template #prefix><SvgIcon icon="mdi:magnify" class="text-16px" /></template>
+      </NInput>
+      <NSelect
+        v-model:value="selectedShopId"
+        :options="shopOptions"
+        placeholder="选择门店"
+        class="pi-shop"
+        @update:value="onFilterChange"
+      />
+      <NSelect
+        v-model:value="selectedMonth"
+        :options="monthOptions"
+        placeholder="全部月份"
+        clearable
+        class="pi-month"
+        @update:value="onFilterChange"
+      />
+      <NButton v-if="hasActiveFilter" quaternary class="pi-reset" @click="resetFilters">
+        <template #icon><SvgIcon icon="mdi:filter-remove-outline" /></template>
+        重置
+      </NButton>
+      <template #summary>
+        共
+        <b class="pi-strong">{{ total }}</b>
+        张 · 当前：{{ activeTabLabel }}
+      </template>
+    </FilterBar>
 
-    <!-- 列表 -->
-    <NCard size="small">
-      <NSpin :show="loading">
-        <NEmpty v-if="records.length === 0" description="暂无图片" />
-        <NImageGroup v-else>
-          <NGrid :x-gap="12" :y-gap="12" cols="2 s:3 m:4 l:5 xl:6" responsive="screen">
-            <NGridItem v-for="item in records" :key="item.id">
-              <NCard size="small" :bordered="true" hoverable>
-                <template #cover>
-                  <div class="img-cover">
-                    <NImage
-                      :src="getImageUrl(item.thumbnailUrl || item.url)"
-                      :preview-src="getImageUrl(item.url)"
-                      object-fit="cover"
-                      height="160"
-                      width="100%"
-                    />
-                  </div>
-                </template>
-                <div class="mt-2">
-                  <NSpace justify="space-between" align="center">
-                    <NSpace size="small">
-                      <NTag v-if="ocrState(item) === 'processing'" type="info" size="small" :bordered="false">
-                        识别中
-                      </NTag>
-                      <NTag v-else :type="statusTagType[item.status]" size="small">{{ statusLabel[item.status] }}</NTag>
-                      <NTag
-                        v-if="item.source"
-                        :type="item.source === 'CREATE' ? 'success' : 'default'"
-                        size="small"
-                        :bordered="false"
-                      >
-                        {{ item.source === 'CREATE' ? '新建' : '匹配' }}
-                      </NTag>
-                    </NSpace>
-                    <span class="text-xs text-gray-400">{{ item.settlementMonth || '未指定月份' }}</span>
-                  </NSpace>
-                  <NDescriptions :column="1" size="small" label-placement="left" class="mt-1 desc-wrap">
-                    <NDescriptionsItem label="工单号">{{ item.ocrOrderNo || '-' }}</NDescriptionsItem>
-                    <NDescriptionsItem label="车牌">{{ item.ocrPlateNumber || '-' }}</NDescriptionsItem>
-                    <NDescriptionsItem v-if="item.ocrVin" label="VIN">{{ item.ocrVin }}</NDescriptionsItem>
-                    <NDescriptionsItem label="车型">{{ item.ocrCarModel || '-' }}</NDescriptionsItem>
-                  </NDescriptions>
-                  <div v-if="item.matchRemark" class="mt-1 text-xs text-gray-500" :title="item.matchRemark">
-                    {{ item.matchRemark }}
-                  </div>
-                  <div v-if="item.matchedOrderId && item.order" class="mt-1 text-xs text-blue-500">
-                    已归类: {{ item.order.orderNo || item.order.plateNumber || item.order.id }}
-                  </div>
-                </div>
-                <template #action>
-                  <NSpace size="small" :wrap="true" class="card-action">
-                    <NButton v-if="canCorrect(item)" size="tiny" @click="openCorrectModal(item)">修正</NButton>
-                    <NButton v-if="allowEdit && ocrState(item) !== 'processing'" size="tiny" @click="onAutoMatch(item)">
-                      匹配
-                    </NButton>
-                    <NButton
-                      v-if="
-                        allowEdit &&
-                        ocrState(item) !== 'processing' &&
-                        (item.status === 'NEEDS_REVIEW' || item.status === 'PENDING')
-                      "
-                      size="tiny"
-                      type="primary"
-                      @click="openMatchModal(item)"
-                    >
-                      指派
-                    </NButton>
-                    <NButton
-                      v-if="
-                        allowEdit &&
-                        ocrState(item) !== 'processing' &&
-                        item.status !== 'MATCHED' &&
-                        item.status !== 'MANUAL'
-                      "
-                      size="tiny"
-                      @click="onCreateOrder(item)"
-                    >
-                      补建
-                    </NButton>
-                    <NButton v-if="allowEdit && item.status === 'FAILED'" size="tiny" @click="onRetryOcr(item)">
-                      重试
-                    </NButton>
-                    <span v-if="ocrState(item) === 'processing'" class="text-xs text-blue-500">识别中，请稍候…</span>
-                    <NPopconfirm v-if="allowEdit" @positive-click="onDelete(item)">
-                      <template #trigger>
-                        <NButton size="tiny" type="error" ghost>删除</NButton>
-                      </template>
-                      确定删除该图片？
-                    </NPopconfirm>
-                  </NSpace>
-                </template>
-              </NCard>
-            </NGridItem>
-          </NGrid>
-        </NImageGroup>
-      </NSpin>
+    <!-- 状态页签 -->
+    <StatusTabs :model-value="activeTab" :items="tabItems" @update:model-value="onTabChange" />
 
-      <div class="mt-3 flex justify-end">
-        <NPagination
-          v-model:page="current"
-          :item-count="total"
-          :page-size="size"
-          show-quick-jumper
-          @update:page="loadList()"
-        />
+    <!-- 卡片列表 -->
+    <div v-if="!loading && records.length === 0" class="pi-empty">
+      <EmptyState
+        :title="!selectedShopId ? '请先选择门店' : '暂无图片'"
+        :description="
+          !selectedShopId
+            ? '选择门店后查看该门店图片池中的工单图片'
+            : hasActiveFilter
+              ? '切换上方状态页签或调整筛选条件后重试'
+              : '上传现场照片到图片池，系统会自动识别并匹配工单'
+        "
+        icon="mdi:image-multiple-outline"
+      />
+    </div>
+    <div v-else class="pi-grid" :class="{ 'is-loading': loading }">
+      <article v-for="item in records" :key="item.id" class="pi-card">
+        <!-- 封面 -->
+        <div class="pi-cover">
+          <NImage
+            :src="getImageUrl(item.thumbnailUrl || item.url)"
+            :preview-src="getImageUrl(item.url)"
+            object-fit="cover"
+            class="pi-cover__img"
+            show-toolbar
+          />
+          <div class="pi-cover__status">
+            <StatusPill v-if="ocrState(item) === 'processing'" label="识别中" tone="blue" />
+            <StatusPill
+              v-else
+              :label="getPendingImageStatusLabel(item.status)"
+              :tone="getPendingImageStatusTone(item.status)"
+            />
+          </div>
+          <div v-if="item.source" class="pi-cover__source">
+            <TagMark :label="item.source === 'CREATE' ? '新建' : '匹配'" tone="neutral" />
+          </div>
+        </div>
+
+        <!-- 信息 -->
+        <div class="pi-card__body">
+          <div class="pi-card__plate-row">
+            <span class="pi-plate" :class="{ 'is-empty': !item.ocrPlateNumber }">
+              {{ item.ocrPlateNumber || '未识别到车牌' }}
+            </span>
+            <span class="pi-card__month">{{ item.settlementMonth || '未指定月份' }}</span>
+          </div>
+          <div class="pi-meta">
+            <span class="pi-meta__item">
+              工单号
+              <b>{{ item.ocrOrderNo || '—' }}</b>
+            </span>
+            <span class="pi-meta__item">{{ item.ocrCarModel || '未识别车型' }}</span>
+          </div>
+          <div class="pi-meta">
+            <span class="pi-meta__item">{{ formatDateTime(item.createdAt) || '—' }}</span>
+            <span class="pi-meta__item">{{ item.source === 'CREATE' ? '新建工单' : '匹配建池' }}</span>
+          </div>
+          <div v-if="item.matchRemark" class="pi-remark" :title="item.matchRemark">
+            {{ item.matchRemark }}
+          </div>
+          <div v-if="item.matchedOrderId && item.order" class="pi-matched">
+            <SvgIcon icon="mdi:link-variant" class="text-13px" />
+            <span class="pi-matched__text">
+              已归类：{{ item.order.orderNo || item.order.plateNumber || item.order.id }}
+            </span>
+          </div>
+        </div>
+
+        <!-- 操作 -->
+        <div class="pi-card__foot">
+          <template v-if="ocrState(item) === 'processing'">
+            <span class="pi-processing">
+              <SvgIcon icon="mdi:loading" class="pi-spin text-14px" />
+              识别中，请稍候…
+            </span>
+          </template>
+          <NButton
+            v-else-if="mainAction(item)"
+            size="small"
+            type="primary"
+            class="cc-row-main"
+            @click="runMainAction(item)"
+          >
+            <template #icon>
+              <SvgIcon :icon="MAIN_ACTION_ICONS[mainAction(item)?.key || ''] || 'mdi:chevron-right'" />
+            </template>
+            {{ mainAction(item)?.label }}
+          </NButton>
+          <span v-else class="pi-processing">暂无可用操作</span>
+          <div class="pi-card__tools">
+            <NButton
+              size="small"
+              quaternary
+              class="cc-icon-btn"
+              aria-label="看原图"
+              title="看原图"
+              @click="openPreview(item)"
+            >
+              <SvgIcon icon="mdi:image-outline" class="text-16px" />
+            </NButton>
+            <RowActions :items="cardActionItems(item)" @select="key => handleCardAction(item, key)" />
+          </div>
+        </div>
+      </article>
+
+      <div v-if="loading" class="pi-loading">
+        <SvgIcon icon="mdi:loading" class="pi-spin text-22px" />
+        <span>加载中…</span>
       </div>
-    </NCard>
+    </div>
+
+    <!-- 分页 -->
+    <div v-if="records.length > 0" class="pi-pager">
+      <NPagination
+        v-model:page="current"
+        :item-count="total"
+        :page-size="size"
+        show-quick-jumper
+        @update:page="loadList()"
+      />
+    </div>
+
+    <!-- 原图预览 -->
+    <NModal
+      v-model:show="preview.show"
+      :mask-style="{ background: 'rgba(11,21,38,.78)' }"
+      :card-style="{ background: 'transparent', boxShadow: 'none', padding: 0, width: 'auto' }"
+      :show-icon="false"
+      :bordered="false"
+      preset="card"
+      style="max-width: 88vw"
+    >
+      <img :src="preview.url" class="pi-lightbox__img" alt="原图预览" />
+    </NModal>
 
     <!-- 修正识别结果弹窗 -->
-    <NModal v-model:show="correctModal.show" preset="card" title="修正识别结果" style="width: 780px; max-width: 95vw">
-      <NGrid :x-gap="16" cols="1 m:2" responsive="screen">
-        <NGridItem>
-          <NImage :src="correctModal.previewUrl" object-fit="contain" height="260" width="100%" />
-          <div class="mt-2 text-xs text-gray-500">结算月份用于限定匹配范围，留空则在该门店全部月份中匹配。</div>
-          <NSelect
-            v-model:value="correctMonth"
-            :options="monthOptions"
-            placeholder="结算月份（不限）"
-            clearable
-            class="mt-1"
-          />
-        </NGridItem>
-        <NGridItem>
-          <NForm label-placement="top" size="small">
-            <NGrid :x-gap="12" cols="1 s:2" responsive="screen">
-              <NGridItem v-for="f in correctFields" :key="f.key">
-                <NFormItem :label="f.label">
-                  <NInput v-model:value="correctForm[f.key]" :placeholder="f.placeholder" clearable />
-                </NFormItem>
-              </NGridItem>
-            </NGrid>
+    <NModal
+      v-model:show="correctModal.show"
+      preset="card"
+      title="修正识别结果"
+      class="cc-modal"
+      style="width: 780px; max-width: 95vw"
+    >
+      <div class="pi-correct">
+        <div class="pi-correct__left">
+          <NImage :src="correctModal.previewUrl" object-fit="contain" height="240" width="100%" />
+          <div class="pi-correct__hint">结算月份用于限定匹配范围，留空则在该门店全部月份中匹配。</div>
+          <NSelect v-model:value="correctMonth" :options="monthOptions" placeholder="结算月份（不限）" clearable />
+        </div>
+        <div class="pi-correct__right">
+          <NForm label-placement="top" size="small" :show-require-mark="false">
+            <div class="pi-correct__fields">
+              <NFormItem v-for="f in correctFields" :key="f.key" :label="f.label">
+                <NInput v-model:value="correctForm[f.key]" :placeholder="f.placeholder" clearable />
+              </NFormItem>
+            </div>
           </NForm>
-        </NGridItem>
-      </NGrid>
+        </div>
+      </div>
       <template #footer>
-        <NSpace justify="end">
+        <div class="pi-modal__foot">
           <NButton @click="correctModal.show = false">取消</NButton>
           <NButton :loading="correctModal.submitting" @click="submitCorrect(false)">仅保存</NButton>
           <NButton type="primary" :loading="correctModal.submitting" @click="submitCorrect(true)">
             保存并重新匹配
           </NButton>
-        </NSpace>
+        </div>
       </template>
     </NModal>
 
     <!-- 人工指派弹窗 -->
-    <NModal v-model:show="matchModal.show" preset="card" title="人工指派到工单" style="width: 720px; max-width: 95vw">
-      <NSpace vertical>
-        <div class="text-sm text-gray-500">候选工单（按 OCR 识别的工单号/车牌匹配）</div>
-        <NCard v-if="matchModal.candidates.length" size="small" :bordered="true">
-          <NSpace vertical size="small">
-            <div
-              v-for="o in matchModal.candidates"
-              :key="o.id"
-              class="flex items-center justify-between rounded p-2 hover:bg-gray-50"
-            >
-              <div>
-                <NTag
-                  size="small"
-                  :type="o.status === 'SETTLED' ? 'info' : o.status === 'AUDITED' ? 'success' : 'warning'"
-                >
-                  {{ o.status }}
-                </NTag>
-                <span class="ml-2 font-medium">{{ o.orderNo || '(无工单号)' }}</span>
-                <span class="ml-2 text-gray-500">{{ o.plateNumber || '-' }}</span>
-                <span class="ml-2 text-xs text-gray-400">{{ o.carModel || '' }} {{ o.settlementMonth || '' }}</span>
-              </div>
-              <NButton size="small" type="primary" @click="confirmMatch(o.id)">归类到此</NButton>
+    <NModal
+      v-model:show="matchModal.show"
+      preset="card"
+      title="人工指派到工单"
+      class="cc-modal"
+      style="width: 720px; max-width: 95vw"
+    >
+      <div class="pi-match">
+        <div class="pi-match__label">候选工单（按 OCR 识别的工单号 / 车牌匹配）</div>
+        <div v-if="matchModal.candidates.length" class="pi-match__list">
+          <div v-for="o in matchModal.candidates" :key="o.id" class="pi-match__row">
+            <div class="pi-match__info">
+              <OrderStatusPill :status="o.status as PaintOrderStatus" />
+              <span class="pi-match__order">{{ o.orderNo || '（无工单号）' }}</span>
+              <span class="pi-match__plate">{{ o.plateNumber || '—' }}</span>
+              <span class="pi-match__sub">{{ o.carModel || '' }} {{ o.settlementMonth || '' }}</span>
             </div>
-          </NSpace>
-        </NCard>
-        <NEmpty v-else description="无候选工单" />
+            <NButton size="small" type="primary" class="cc-row-main" @click="confirmMatch(o.id)">归类到此</NButton>
+          </div>
+        </div>
+        <EmptyState v-else title="无候选工单" description="可在下方手动搜索工单后指派" icon="mdi:file-search-outline" />
 
-        <div class="mt-2 text-sm text-gray-500">手动搜索工单</div>
-        <NSpace>
+        <div class="pi-match__label">手动搜索工单</div>
+        <div class="pi-match__search">
           <NInput
             v-model:value="matchModal.searchKeyword"
-            placeholder="工单号/车牌/客户名"
-            style="width: 260px"
+            placeholder="工单号 / 车牌 / 客户名"
+            class="pi-match__input"
             @keyup.enter="searchOrders"
-          />
-          <NButton :loading="matchModal.searching" @click="searchOrders">搜索</NButton>
-        </NSpace>
-        <NCard v-if="searchResults.length" size="small" :bordered="true">
-          <NSpace vertical size="small">
-            <div
-              v-for="o in searchResults"
-              :key="o.id"
-              class="flex items-center justify-between rounded p-2 hover:bg-gray-50"
-            >
-              <div>
-                <span class="font-medium">{{ o.orderNo || '(无工单号)' }}</span>
-                <span class="ml-2 text-gray-500">{{ o.plateNumber || '-' }}</span>
-                <span class="ml-2 text-xs text-gray-400">{{ o.carModel || '' }} {{ o.settlementMonth || '' }}</span>
-              </div>
-              <NButton size="small" type="primary" @click="confirmMatch(o.id)">归类到此</NButton>
+          >
+            <template #prefix><SvgIcon icon="mdi:magnify" class="text-16px" /></template>
+          </NInput>
+          <NButton :loading="matchModal.searching" @click="searchOrders">
+            <template #icon><SvgIcon icon="mdi:magnify" /></template>
+            搜索
+          </NButton>
+        </div>
+        <div v-if="searchResults.length" class="pi-match__list">
+          <div v-for="o in searchResults" :key="o.id" class="pi-match__row">
+            <div class="pi-match__info">
+              <OrderStatusPill :status="o.status as PaintOrderStatus" />
+              <span class="pi-match__order">{{ o.orderNo || '（无工单号）' }}</span>
+              <span class="pi-match__plate">{{ o.plateNumber || '—' }}</span>
+              <span class="pi-match__sub">{{ o.carModel || '' }} {{ o.settlementMonth || '' }}</span>
             </div>
-          </NSpace>
-        </NCard>
-      </NSpace>
+            <NButton size="small" type="primary" class="cc-row-main" @click="confirmMatch(o.id)">归类到此</NButton>
+          </div>
+        </div>
+      </div>
     </NModal>
+
+    <BatchOcrModal
+      v-model:show="batchOcrVisible"
+      :shop-id="selectedShopId || ''"
+      :shop-name="shops.find(s => s.id === selectedShopId)?.name"
+      @success="loadList()"
+    />
   </div>
 </template>
 
 <style scoped>
-.text-gray-400 {
-  color: #9ca3af;
-}
-.text-gray-500 {
-  color: #6b7280;
-}
-.text-blue-500 {
-  color: #3b82f6;
-}
-.hover\:bg-gray-50:hover {
-  background: #f9fafb;
+.pi-page {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 500px;
 }
 
-/* 封面图裁剪，防止溢出卡片 */
-.img-cover {
-  height: 160px;
+.pi-strong {
+  color: var(--w-ink);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.pi-source {
+  width: 108px;
+}
+
+.pi-search {
+  width: 240px;
+}
+
+.pi-shop {
+  width: 160px;
+}
+
+.pi-month {
+  width: 132px;
+}
+
+.pi-reset {
+  color: var(--w-ink3);
+}
+
+/* 卡片网格：桌面 5 列 */
+.pi-grid {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.pi-grid.is-loading {
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+.pi-card {
+  display: flex;
+  flex-direction: column;
   overflow: hidden;
-  background: #f5f5f5;
+  border: 1px solid var(--w-line);
+  border-radius: 14px;
+  background: var(--w-surf);
+  transition: border-color 0.14s ease-out;
 }
-.img-cover :deep(.n-image),
-.img-cover :deep(.n-image img) {
-  width: 100%;
-  height: 100%;
+
+.pi-card:hover {
+  border-color: var(--w-line2);
+}
+
+.pi-cover {
+  position: relative;
+  overflow: hidden;
+  background: var(--w-table-head);
+}
+
+.pi-cover__img {
   display: block;
+  width: 100%;
 }
 
-/* 操作按钮区允许换行，避免窄卡片下超出父级 */
-.card-action {
+.pi-cover__img :deep(img) {
+  display: block;
+  width: 100%;
+  height: 148px;
+  object-fit: cover;
+}
+
+.pi-cover__status {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+}
+
+.pi-cover__source {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+}
+
+.pi-card__body {
+  flex: 1;
+  padding: 10px 12px 8px;
+}
+
+.pi-card__plate-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pi-plate {
+  overflow: hidden;
+  color: var(--w-ink);
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: 0.2px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.pi-plate.is-empty {
+  color: var(--w-ink4);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.pi-card__month {
+  flex-shrink: 0;
+  color: var(--w-ink4);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.pi-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 4px;
+  color: var(--w-ink3);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.pi-meta__item {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.pi-meta__item b {
+  color: var(--w-ink2);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.pi-remark {
+  overflow: hidden;
+  margin-top: 5px;
+  color: var(--w-ink4);
+  font-size: 11.5px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.pi-matched {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 5px;
+  color: var(--w-blue-d);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.pi-matched__text {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.pi-card__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 44px;
+  padding: 8px 10px 8px 12px;
+  border-top: 1px solid var(--w-line);
+}
+
+.pi-card__tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.pi-processing {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--w-ink4);
+  font-size: 12px;
+}
+
+.pi-spin {
+  animation: pi-spin 1s linear infinite;
+}
+
+@keyframes pi-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.pi-loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--w-ink3);
+  font-size: 12.5px;
+}
+
+.pi-empty {
+  padding: 40px 16px;
+  border: 1px dashed var(--w-line2);
+  border-radius: 14px;
+  background: var(--w-surf);
+}
+
+.pi-pager {
+  display: flex;
+  justify-content: flex-end;
+  padding: 4px 0 8px;
+}
+
+/* 原图预览 */
+.pi-lightbox__img {
+  display: block;
+  max-width: 84vw;
+  max-height: 82vh;
+  margin: 0 auto;
+  border-radius: 10px;
+  object-fit: contain;
+}
+
+/* 修正弹窗 */
+.pi-correct {
+  display: grid;
+  grid-template-columns: 280px minmax(0, 1fr);
+  gap: 16px;
+}
+
+.pi-correct__hint {
+  margin: 8px 0 6px;
+  color: var(--w-ink4);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.pi-correct__fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 12px;
+}
+
+.pi-modal__foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* 指派弹窗 */
+.pi-match {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pi-match__label {
+  color: var(--w-ink3);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.pi-match__list {
+  max-height: 240px;
+  overflow: auto;
+  border: 1px solid var(--w-line);
+  border-radius: 10px;
+}
+
+.pi-match__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--w-line);
+}
+
+.pi-match__row:last-child {
+  border-bottom: none;
+}
+
+.pi-match__row:hover {
+  background: var(--w-table-head);
+}
+
+.pi-match__info {
+  display: flex;
   flex-wrap: wrap;
-  row-gap: 6px;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
 }
 
-/* 描述长文本（VIN/工单号）自动换行，避免溢出 */
-.desc-wrap :deep(.n-descriptions-table-content__content),
-.desc-wrap :deep(.n-descriptions-table-content),
-.desc-wrap :deep(.n-descriptions-table) {
-  word-break: break-all;
-  overflow-wrap: anywhere;
+.pi-match__order {
+  color: var(--w-ink);
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.pi-match__plate {
+  color: var(--w-ink2);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.pi-match__sub {
+  color: var(--w-ink4);
+  font-size: 11.5px;
+}
+
+.pi-match__search {
+  display: flex;
+  gap: 8px;
+}
+
+.pi-match__input {
+  flex: 1;
+}
+
+@media (max-width: 1440px) {
+  .pi-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 1180px) {
+  .pi-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 900px) {
+  .pi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .pi-correct {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pi-spin {
+    animation: none;
+  }
 }
 </style>

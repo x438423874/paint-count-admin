@@ -144,3 +144,8 @@ dist
 .trae/
 .vite/
 .zcode/
+
+# WorkBuddy / 工具本地状态
+.workbuddy-ai/
+.workbuddy/
+.trae-html-share-packages/

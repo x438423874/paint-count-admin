@@ -2,15 +2,15 @@
 import { useRouteCacheStore } from '@/stores'
 
 useHead({
-  title: '喷漆幅数管理',
+  title: '漆账本',
   meta: [
     {
       name: 'description',
-      content: '喷漆幅数管理系统 - 移动端工作台',
+      content: '漆账本 PAINTLEDGER - 移动端工作台',
     },
     {
       name: 'theme-color',
-      content: () => isDark.value ? '#0B0A0A' : '#ffffff',
+      content: '#FFFFFF',
     },
   ],
 })
@@ -20,14 +20,11 @@ const routeCacheStore = useRouteCacheStore()
 const keepAliveRouteNames = computed(() => {
   return routeCacheStore.routeCaches
 })
-
-const mode = computed(() => {
-  return isDark.value ? 'dark' : 'light'
-})
 </script>
 
 <template>
-  <van-config-provider :theme="mode">
+  <!-- H5 本期只做浅色：固定 light，不跟随系统深色（F12） -->
+  <van-config-provider theme="light">
     <nav-bar />
     <router-view v-slot="{ Component }">
       <section class="app-wrapper">

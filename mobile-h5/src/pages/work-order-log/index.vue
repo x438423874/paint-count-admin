@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { fetchWorkOrderLogPage, type WorkOrderLogRow } from '@/api/paint'
+import { fetchWorkOrderLogPage } from '@/api/paint'
+import type { WorkOrderLogRow } from '@/api/paint'
 import { useShopOptions } from '@/composables/useShopOptions'
 
 const router = useRouter()
@@ -46,6 +47,18 @@ const ACTION_LABEL: Record<string, string> = {
 }
 
 const ACTION_DANGER = new Set(['DELETE', 'VOID'])
+
+function actionTone(action: string) {
+  if (ACTION_DANGER.has(action))
+    return 'red'
+  if (action === 'AUDIT' || action === 'UNAUDIT' || action === 'SETTLE' || action === 'UNSETTLE')
+    return 'blue'
+  if (action === 'CREATE' || action === 'IMPORT')
+    return 'green'
+  if (action === 'ABNORMAL' || action === 'UNABNORMAL' || action === 'REWORK')
+    return 'orange'
+  return 'gray'
+}
 
 function formatTime(createdAt: string) {
   const d = new Date(createdAt)
@@ -119,18 +132,29 @@ function goOrder(orderId: string) {
   <div class="log-page">
     <!-- 门店筛选 -->
     <div class="filter-bar">
-      <div class="shop-pill" @click="showShopPicker = true">
-        <van-icon name="shop-o" size="13" />
+      <button type="button" class="cc-chip shop-pill" @click="showShopPicker = true">
+        <van-icon name="shop-o" size="14" />
         <span>{{ selectedShopId ? shops.find(s => s.id === selectedShopId)?.name || '该门店' : '全部门店' }}</span>
-        <van-icon name="arrow-down" size="10" />
-      </div>
+        <van-icon name="arrow-down" size="11" />
+      </button>
       <span class="filter-total">共 {{ total }} 条</span>
     </div>
 
-    <!-- 动作类型标签 -->
-    <van-tabs v-model:active="selectedAction" swipeable @change="onActionTab">
-      <van-tab v-for="tab in ACTION_TABS" :key="tab.value" :title="tab.label" :name="tab.value" />
-    </van-tabs>
+    <!-- 动作类型页签 -->
+    <div class="tabs-wrap">
+      <div class="cc-tabs">
+        <button
+          v-for="tab in ACTION_TABS"
+          :key="tab.value"
+          type="button"
+          class="cc-tab"
+          :class="{ on: selectedAction === tab.value }"
+          @click="onActionTab(tab.value)"
+        >
+          {{ tab.label }}
+        </button>
+      </div>
+    </div>
 
     <!-- 列表 -->
     <van-list
@@ -141,24 +165,22 @@ function goOrder(orderId: string) {
       error-text="加载失败，点击重试"
       @load="onLoad"
     >
-      <div v-for="row in records" :key="row.id" class="log-row">
-        <span
-          class="action-dot"
-          :class="{ danger: ACTION_DANGER.has(row.action) }"
-        />
-        <div class="log-main">
+      <div v-if="records.length > 0" class="cc-list-card log-list">
+        <div v-for="row in records" :key="row.id" class="log-row">
           <div class="log-line1">
-            <span class="action-tag" :class="{ danger: ACTION_DANGER.has(row.action) }">
+            <span class="pill" :class="actionTone(row.action)">
               {{ ACTION_LABEL[row.action] || row.action }}
             </span>
-            <span
+            <button
+              v-if="row.action !== 'DELETE'"
+              type="button"
               class="order-no"
-              :class="{ disabled: row.action === 'DELETE' }"
-              @click="row.action !== 'DELETE' && goOrder(row.orderId)"
+              @click="goOrder(row.orderId)"
             >
               {{ row.orderNo }}
-            </span>
-            <span v-if="row.action === 'DELETE'" class="deleted-tag">已删除</span>
+            </button>
+            <span v-else class="order-no disabled">{{ row.orderNo }}</span>
+            <span v-if="row.action === 'DELETE'" class="cc-tag deleted-tag">已删除</span>
           </div>
           <div v-if="row.detail" class="log-detail">
             {{ row.detail }}
@@ -184,107 +206,104 @@ function goOrder(orderId: string) {
 <style lang="less" scoped>
 .log-page {
   min-height: 100vh;
-  background: var(--color-bg, #f7f8fa);
-  padding-bottom: 24px;
+  background: var(--color-bg);
+  padding: 0 14px 24px;
 }
 
 .filter-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 10px 14px;
+  gap: 8px;
+  padding: 4px 0 10px;
 
   .shop-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    padding: 5px 10px;
-    border-radius: 14px;
-    background: #fff;
-    font-size: 13px;
-    color: var(--text-regular, #333);
-  }
+    max-width: 70%;
+    height: 36px;
 
-  .filter-total {
-    font-size: 12px;
-    color: var(--text-secondary, #999);
-  }
-}
-
-.log-row {
-  display: flex;
-  gap: 10px;
-  padding: 10px 14px;
-  background: #fff;
-  border-bottom: 1px solid var(--color-border-light, #f0f0f0);
-
-  .action-dot {
-    width: 8px;
-    height: 8px;
-    margin-top: 7px;
-    border-radius: 50%;
-    background: var(--color-success, #34c77b);
-    flex-shrink: 0;
-
-    &.danger {
-      background: var(--color-danger, #ee4d4d);
-    }
-  }
-
-  .log-main {
-    flex: 1;
-    min-width: 0;
-  }
-
-  .log-line1 {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-
-    .action-tag {
-      font-size: 13px;
-      font-weight: 600;
-      color: var(--text-regular, #333);
-
-      &.danger {
-        color: var(--color-danger, #ee4d4d);
-      }
-    }
-
-    .order-no {
-      font-size: 13px;
-      color: var(--color-primary, #1989fa);
+    span {
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
-
-      &.disabled {
-        color: var(--text-secondary, #999);
-        text-decoration: line-through;
-      }
-    }
-
-    .deleted-tag {
-      font-size: 10px;
-      padding: 1px 6px;
-      border-radius: 4px;
-      background: #f0f0f0;
-      color: #999;
-      flex-shrink: 0;
     }
   }
 
-  .log-detail {
+  .filter-total {
+    flex: none;
     font-size: 12px;
-    color: var(--text-regular, #666);
-    margin-top: 3px;
-    word-break: break-all;
+    color: var(--text-secondary);
   }
+}
 
-  .log-meta {
-    font-size: 11px;
-    color: var(--text-secondary, #999);
-    margin-top: 3px;
+.tabs-wrap {
+  position: sticky;
+  top: 44px;
+  z-index: 5;
+  margin: 0 -14px;
+  padding: 0 6px;
+  background: var(--color-bg);
+}
+
+.log-list {
+  margin-top: 10px;
+}
+
+.log-row {
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--neutral-100);
+
+  &:last-child {
+    border-bottom: 0;
   }
+}
+
+.log-line1 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.order-no {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  min-height: 44px;
+  margin: -12px 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-family: 'SF Mono', 'Roboto Mono', ui-monospace, Menlo, Consolas, monospace;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--signal-action);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+
+  &.disabled {
+    color: var(--text-tertiary);
+    text-decoration: line-through;
+    cursor: default;
+  }
+}
+
+.deleted-tag {
+  flex: none;
+}
+
+.log-detail {
+  margin-top: 5px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-regular);
+  word-break: break-all;
+}
+
+.log-meta {
+  margin-top: 5px;
+  font-size: 12px;
+  color: var(--text-tertiary);
 }
 </style>

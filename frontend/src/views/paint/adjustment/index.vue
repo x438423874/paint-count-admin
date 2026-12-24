@@ -1,8 +1,7 @@
 <script setup lang="tsx">
-import { h, onMounted, reactive, ref } from 'vue';
+import { computed, h, onMounted, reactive, ref } from 'vue';
 import {
   NButton,
-  NCard,
   NDataTable,
   NDatePicker,
   NForm,
@@ -12,7 +11,6 @@ import {
   NModal,
   NPopconfirm,
   NSelect,
-  NSpace,
   NTag,
   useMessage
 } from 'naive-ui';
@@ -27,8 +25,17 @@ import {
   fetchWorkOrderPage
 } from '@/service/api/paint';
 import { useShopOptions } from '@/hooks/business/use-shop-options';
+import { canCreateWorkOrder, canDelete } from '@/utils/permission';
+import EmptyState from '@/components/common/EmptyState.vue';
+import DataTableCard from '@/components/paint/DataTableCard.vue';
+import FilterBar from '@/components/paint/FilterBar.vue';
+import PageHeader from '@/components/paint/PageHeader.vue';
 
 const message = useMessage();
+
+// 调整单本质是工单：新建走 paint:work-order:create，删除走 paint:work-order:delete
+const allowCreate = computed(() => canCreateWorkOrder());
+const allowDelete = computed(() => canDelete());
 
 // 门店走 paint store 共享缓存，全应用只请求一次（原为每页各自 fetchPaintShopList）
 const { shopOptions, ensureShops } = useShopOptions();
@@ -113,6 +120,10 @@ const form = reactive<{
 });
 
 function openCreate() {
+  if (!allowCreate.value) {
+    message.warning('无权限新建调整工单');
+    return;
+  }
   form.shopId = filters.shopId;
   form.settlementMonth = currentMonthTs();
   form.categoryId = null;
@@ -123,6 +134,10 @@ function openCreate() {
 }
 
 async function submitCreate() {
+  if (!allowCreate.value) {
+    message.warning('无权限新建调整工单');
+    return;
+  }
   if (!form.shopId) return message.error('请选择门店');
   if (!form.settlementMonth) return message.error('请选择调整月份');
   if (form.paintCount === null || form.paintCount === 0) {
@@ -165,6 +180,10 @@ async function submitCreate() {
 }
 
 async function doDelete(row: PaintWorkOrder) {
+  if (!allowDelete.value) {
+    message.warning('无权限删除调整工单');
+    return;
+  }
   try {
     await deleteWorkOrder(row.id);
     message.success('已删除调整工单（撤销本次纠偏）');
@@ -227,15 +246,17 @@ const columns: DataTableColumns<PaintWorkOrder> = [
     key: 'actions',
     width: 90,
     fixed: 'right',
-    render: row =>
-      h(
+    render: row => {
+      if (!allowDelete.value) return h('span', { style: 'color: var(--w-ink4)' }, '—');
+      return h(
         NPopconfirm,
         { onPositiveClick: () => doDelete(row) },
         {
           default: () => '确定删除该调整工单（撤销本次纠偏）？',
           trigger: () => h(NButton, { size: 'small', type: 'error' }, { default: () => '删除' })
         }
-      )
+      );
+    }
   }
 ];
 
@@ -247,59 +268,81 @@ onMounted(() => {
 </script>
 
 <template>
-  <div>
-    <NCard title="幅数调整（调整工单）" :bordered="false">
-      <template #header-extra>
-        <NTag type="warning">负幅数工单，用于直接抵消/订正月报</NTag>
+  <div class="adj-page">
+    <PageHeader icon="mdi:file-document-edit-outline" title="幅数调整单">
+      <template #sub>
+        负幅数工单，用于直接抵消 / 订正某月幅数；调整单只计总幅数，不计工单数与车辆数，返工与作废单不计
       </template>
-      <NSpace vertical :size="16">
-        <NForm inline :model="filters" @submit.prevent="handleSearch">
-          <NFormItem label="门店">
-            <NSelect
-              v-model:value="filters.shopId"
-              :options="shopOptions"
-              placeholder="全部门店"
-              clearable
-              style="width: 200px"
-            />
-          </NFormItem>
-          <NFormItem label="调整月份">
-            <NDatePicker
-              v-model:value="filters.settlementMonth"
-              type="month"
-              placeholder="全部"
-              clearable
-              style="width: 160px"
-            />
-          </NFormItem>
-          <NFormItem>
-            <NSpace>
-              <NButton type="primary" @click="handleSearch">查询</NButton>
-              <NButton @click="handleReset">重置</NButton>
-              <NButton type="primary" dashed @click="openCreate">新建调整工单</NButton>
-            </NSpace>
-          </NFormItem>
-        </NForm>
+      <template #actions>
+        <NButton v-if="allowCreate" type="primary" @click="openCreate">
+          <template #icon><SvgIcon icon="mdi:plus" /></template>
+          新建调整工单
+        </NButton>
+      </template>
+    </PageHeader>
 
-        <NDataTable
-          :columns="columns"
-          :data="data"
-          :loading="loading"
-          :bordered="true"
-          :single-line="false"
-          :scroll-x="1200"
-        />
-      </NSpace>
-    </NCard>
+    <FilterBar>
+      <NSelect
+        v-model:value="filters.shopId"
+        :options="shopOptions"
+        placeholder="全部门店"
+        clearable
+        class="adj-shop"
+        @update:value="handleSearch"
+      />
+      <NDatePicker
+        v-model:value="filters.settlementMonth"
+        type="month"
+        placeholder="全部月份"
+        clearable
+        class="adj-month"
+        @update:value="handleSearch"
+      />
+      <NButton class="cc-btn-soft" @click="handleSearch">
+        <template #icon><SvgIcon icon="mdi:magnify" /></template>
+        查询
+      </NButton>
+      <NButton quaternary class="adj-reset" @click="handleReset">
+        <template #icon><SvgIcon icon="mdi:restore" /></template>
+        重置
+      </NButton>
+      <template #summary>
+        共
+        <b class="adj-strong">{{ data.length }}</b>
+        条调整工单
+      </template>
+    </FilterBar>
+
+    <DataTableCard>
+      <NDataTable
+        :columns="columns"
+        :data="data"
+        :loading="loading"
+        :bordered="false"
+        :single-line="false"
+        :scroll-x="1200"
+        :pagination="false"
+        class="adj-table"
+      >
+        <template #empty>
+          <EmptyState
+            title="暂无调整工单"
+            description="需要抵消或订正某月幅数时，点击右上角「新建调整工单」创建负幅数工单"
+            icon="mdi:scale-balance"
+          />
+        </template>
+      </NDataTable>
+    </DataTableCard>
 
     <NModal
       v-model:show="showCreate"
       title="新建幅数调整工单"
       preset="card"
-      style="width: 560px"
+      class="cc-modal"
+      style="width: 560px; max-width: 94vw"
       :mask-closable="false"
     >
-      <NForm :model="form" label-placement="left" :label-width="100">
+      <NForm :model="form" label-placement="top" :show-require-mark="false">
         <NFormItem label="门店" required>
           <NSelect v-model:value="form.shopId" :options="shopOptions" placeholder="请选择门店" style="width: 100%" />
         </NFormItem>
@@ -307,7 +350,7 @@ onMounted(() => {
           <NDatePicker
             v-model:value="form.settlementMonth"
             type="month"
-            placeholder="出错/需纠偏的那个月（如 2026-07）"
+            placeholder="出错 / 需纠偏的那个月（如 2026-07）"
             style="width: 100%"
           />
         </NFormItem>
@@ -315,7 +358,7 @@ onMounted(() => {
           <NSelect
             v-model:value="form.categoryId"
             :options="categoryOptions"
-            placeholder="不填=整体幅数调整"
+            placeholder="不填 = 整体幅数调整"
             clearable
             style="width: 100%"
           />
@@ -336,11 +379,44 @@ onMounted(() => {
         </NFormItem>
       </NForm>
       <template #footer>
-        <NSpace justify="end">
+        <div class="adj-modal__foot">
           <NButton @click="showCreate = false">取消</NButton>
           <NButton type="primary" :loading="creating" @click="submitCreate">确认创建</NButton>
-        </NSpace>
+        </div>
       </template>
     </NModal>
   </div>
 </template>
+
+<style scoped>
+.adj-page {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 500px;
+}
+
+.adj-strong {
+  color: var(--w-ink);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.adj-shop {
+  width: 180px;
+}
+
+.adj-month {
+  width: 150px;
+}
+
+.adj-reset {
+  color: var(--w-ink3);
+}
+
+.adj-modal__foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+</style>

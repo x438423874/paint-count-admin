@@ -1,3 +1,4 @@
+@import './clearcoat.css';
 @import './reset.css';
 @import './nprogress.css';
 @import './transition.css';
@@ -24,20 +25,49 @@ html {
   --brand-spacing-large: 24px;
 
   /* ===== 语义色令牌（单一真相源：theme/settings.ts 的 themeColor / otherColor） ===== */
-  --color-primary: #2563eb;
-  --color-info: #2080f0;
-  --color-success: #52c41a;
-  --color-warning: #faad14;
-  --color-error: #f5222d;
+  --color-primary: #155eef;
+  --color-primary-hover: #0f4ad0;
+  --color-info: #155eef;
+  --color-success: #0e9f6e;
+  --color-warning: #ea580c;
+  --color-error: #dc2626;
 
   /* 语义色浅底（状态高亮背景 / 边框，浅色模式） */
-  --color-success-bg: #f6ffed;
-  --color-success-bg-strong: #e8f5e9;
-  --color-success-border: #c8e6c9;
-  --color-success-deep: #2e7d32;
-  --color-warning-bg: #fffbe6;
-  --color-error-bg: #fff1f0;
-  --color-info-bg: #e6f4ff;
+  --color-success-bg: #e7f7f0;
+  --color-success-bg-strong: #d3f0e4;
+  --color-success-border: #b5e3d0;
+  --color-success-deep: #0a7a54;
+  --color-warning-bg: #fff4ea;
+  --color-error-bg: #fdeded;
+  --color-info-bg: #ebf2ff;
+
+  /* ===== 清漆 · 工位台令牌（Web 桌面，与 H5 清漆同源） ===== */
+  --w-blue: #155eef;
+  --w-blue-d: #0f4ad0;
+  --w-blue-50: #ebf2ff;
+  --w-on-blue: #ffffff;
+  --w-orange: #ea580c;
+  --w-orange-t: #c2410c;
+  --w-orange-50: #fff4ea;
+  --w-green: #0e9f6e;
+  --w-green-t: #0a7a54;
+  --w-green-50: #e7f7f0;
+  --w-red: #dc2626;
+  --w-red-t: #b42318;
+  --w-red-50: #fdeded;
+  --w-ink: #0b1526;
+  --w-ink2: #334155;
+  --w-ink3: #5b6b82;
+  --w-ink4: #8a98ad;
+  --w-bg: #f2f5f9;
+  --w-surf: #ffffff;
+  --w-line: #e4eaf2;
+  --w-line2: #cbd5e1;
+  --w-mask: rgba(11, 21, 38, 0.42);
+  --w-tag-bg: #eef2f7;
+  --w-tag-ink: #475569;
+  --w-table-head: #f7f9fc;
+  --w-font-num: 'DIN Alternate', 'DIN Condensed', 'Bahnschrift', 'DIN', ui-sans-serif, system-ui, sans-serif;
 
   /* ===== 中性灰阶令牌（背景 / 边框 / 次要文字） ===== */
   --neutral-50: #fafafa;
@@ -62,13 +92,31 @@ html.dark {
   --brand-shadow-3: 0 8px 24px rgba(0, 0, 0, 0.56);
 
   /* 语义色浅底（暗色模式改用半透明叠加） */
-  --color-success-bg: rgba(82, 196, 26, 0.16);
-  --color-success-bg-strong: rgba(82, 196, 26, 0.24);
-  --color-success-border: rgba(82, 196, 26, 0.4);
-  --color-success-deep: #4caf50;
-  --color-warning-bg: rgba(250, 173, 20, 0.16);
-  --color-error-bg: rgba(245, 34, 45, 0.16);
-  --color-info-bg: rgba(32, 128, 240, 0.16);
+  --color-success-bg: rgba(14, 159, 110, 0.16);
+  --color-success-bg-strong: rgba(14, 159, 110, 0.24);
+  --color-success-border: rgba(14, 159, 110, 0.4);
+  --color-success-deep: #3ddba8;
+  --color-warning-bg: rgba(234, 88, 12, 0.18);
+  --color-error-bg: rgba(220, 38, 38, 0.18);
+  --color-info-bg: rgba(21, 94, 239, 0.2);
+
+  /* 清漆令牌（暗色：底色 #0B1526 / 卡片 #111C2E / 描边 #1E2C42 / 主文字 #E6EDF7 / 辅助 #93A3B8） */
+  --w-blue-50: rgba(21, 94, 239, 0.2);
+  --w-orange-50: rgba(234, 88, 12, 0.2);
+  --w-green-50: rgba(14, 159, 110, 0.2);
+  --w-red-50: rgba(220, 38, 38, 0.2);
+  --w-ink: #e6edf7;
+  --w-ink2: #c7d2e0;
+  --w-ink3: #93a3b8;
+  --w-ink4: #6b7c93;
+  --w-bg: #0b1526;
+  --w-surf: #111c2e;
+  --w-line: #1e2c42;
+  --w-line2: #2a3b55;
+  --w-mask: rgba(3, 8, 18, 0.62);
+  --w-tag-bg: #1e2c42;
+  --w-tag-ink: #b6c2d4;
+  --w-table-head: #16233a;
 
   /* 中性灰阶（暗色模式反向映射） */
   --neutral-50: #1f1f23;

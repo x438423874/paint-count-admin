@@ -211,6 +211,8 @@ declare namespace App {
       icon?: () => VNode;
       /** The menu children */
       children?: Menu[];
+      /** 侧栏分组节点（仅用于展示分组，不对应路由） */
+      type?: 'group';
     };
 
     type Breadcrumb = Omit<Menu, 'children'> & {
@@ -285,7 +287,13 @@ declare namespace App {
       key: LangType;
     };
 
-    type I18nRouteKey = Exclude<RouteKey, 'root' | 'not-found'>;
+    type I18nRouteKey =
+      | Exclude<RouteKey, 'root' | 'not-found'>
+      | 'group_work'
+      | 'group_settle'
+      | 'group_base'
+      | 'group_system'
+      | 'group_other';
 
     type FormMsg = {
       required: string;

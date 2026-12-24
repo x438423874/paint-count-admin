@@ -96,7 +96,7 @@ function getStatusLabel(status: string) {
           <NStatistic label="返工次数" :value="summary.reworkCount || 0" />
           <NStatistic label="异常工单" :value="summary.abnormalCount || 0" />
         </NSpace>
-        <div v-if="summary.firstOrderAt" class="mt-8px text-12px text-gray-500">
+        <div v-if="summary.firstOrderAt" class="mt-8px text-12px text-[var(--w-ink3)]">
           首次进店：{{ formatDate(summary.firstOrderAt) }} · 最近进店：{{ formatDate(summary.lastOrderAt) }}
         </div>
       </NCard>
@@ -129,7 +129,7 @@ function getStatusLabel(status: string) {
               </NSpace>
               <span class="text-14px text-primary font-bold">{{ Number(order.totalPaintCount).toFixed(1) }} 幅</span>
             </div>
-            <div class="text-12px text-gray-500">
+            <div class="text-12px text-[var(--w-ink3)]">
               {{ formatDate(order.orderDate?.toString()) }} · {{ order.shop?.name || '-' }} · 部位数
               {{ order.items?.length || 0 }}
             </div>

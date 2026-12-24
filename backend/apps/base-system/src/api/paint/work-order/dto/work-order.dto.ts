@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsNotEmpty, IsOptional, IsString, IsInt, IsDateString, IsIn, ValidateNested, IsArray, IsBoolean, MaxLength, IsNumber } from 'class-validator';
 import { Type, Transform } from 'class-transformer';
+import { IsNotEmpty, IsOptional, IsString, IsInt, IsDateString, IsIn, ValidateNested, IsArray, IsBoolean, MaxLength, IsNumber, Min, Max, Matches } from 'class-validator';
 
 export class WorkOrderItemDto {
   @ApiProperty({ description: '项目类别ID' })
@@ -11,12 +11,16 @@ export class WorkOrderItemDto {
   @ApiProperty({ description: '数量', default: 1 })
   @Type(() => Number)
   @IsInt()
+  @Min(1, { message: '部位数量必须大于 0' })
+  @Max(99, { message: '单个部位数量不能超过 99' })
   quantity?: number = 1;
 
   @ApiPropertyOptional({ description: '新件数量', default: 0 })
   @IsOptional()
   @Type(() => Number)
   @IsInt()
+  @Min(0, { message: '新件数量不能为负数' })
+  @Max(99, { message: '新件数量不能超过 99' })
   newPartQuantity?: number = 0;
 
   @ApiPropertyOptional({ description: '特殊车漆ID' })
@@ -28,6 +32,8 @@ export class WorkOrderItemDto {
   @IsOptional()
   @Type(() => Number)
   @IsNumber()
+  @Min(-9999.99, { message: '覆盖幅数超出允许范围' })
+  @Max(9999.99, { message: '覆盖幅数超出允许范围' })
   overridePaintCount?: number;
 }
 
@@ -49,7 +55,7 @@ export class CreateWorkOrderDto {
 
   @ApiPropertyOptional({ description: '结算月份，格式yyyy-MM' })
   @IsOptional()
-  @IsString()
+  @Matches(/^(\d{4})-(0[1-9]|1[0-2])$/, { message: '结算月份格式应为合法的 yyyy-MM' })
   settlementMonth?: string;
 
   @ApiPropertyOptional({ description: '车型' })
@@ -130,6 +136,7 @@ export class UpdateWorkOrderDto {
   @ApiPropertyOptional({ description: '工单号' })
   @IsOptional()
   @IsString()
+  @MaxLength(50)
   orderNo?: string;
 
   @ApiPropertyOptional({ description: '工单日期' })
@@ -180,7 +187,7 @@ export class UpdateWorkOrderDto {
 
   @ApiPropertyOptional({ description: '结算月份，格式yyyy-MM' })
   @IsOptional()
-  @IsString()
+  @Matches(/^(\d{4})-(0[1-9]|1[0-2])$/, { message: '结算月份格式应为合法的 yyyy-MM' })
   settlementMonth?: string;
 
   @ApiPropertyOptional({ description: '喷漆项目列表，传入则整体替换' })
@@ -230,11 +237,14 @@ export class PageWorkOrderDto {
   @ApiPropertyOptional({ description: '当前页' })
   @Type(() => Number)
   @IsOptional()
+  @Min(1)
   current?: number = 1;
 
   @ApiPropertyOptional({ description: '每页数量' })
   @Type(() => Number)
   @IsOptional()
+  @Min(1)
+  @Max(200)
   size?: number = 10;
 
   @ApiPropertyOptional({ description: '门店ID' })
@@ -264,10 +274,10 @@ export class PageWorkOrderDto {
 
   @ApiPropertyOptional({ description: '结算月份，格式yyyy-MM' })
   @IsOptional()
-  @IsString()
+  @Matches(/^(\d{4})-(0[1-9]|1[0-2])$/, { message: '结算月份格式应为合法的 yyyy-MM' })
   settlementMonth?: string;
 
-  @ApiPropertyOptional({ description: '状态：DRAFT=草稿,PENDING=待审核,AUDITED=已审核,SETTLED=已结算,ABNORMAL=异常,VOID=作废' })
+  @ApiPropertyOptional({ description: '状态：PENDING=待审核(新建默认),DRAFT=草稿(仅历史遗留数据),AUDITED=已审核,SETTLED=已结算,ABNORMAL=异常,VOID=作废' })
   @IsOptional()
   @IsIn(['DRAFT', 'PENDING', 'AUDITED', 'SETTLED', 'ABNORMAL', 'VOID'])
   status?: string;
@@ -297,4 +307,18 @@ export class PageWorkOrderDto {
   @Transform(({ value }) => (value === undefined || value === null ? value : value === true || value === 'true' || value === '1'))
   @IsBoolean()
   isAdjustment?: boolean;
+
+  @ApiPropertyOptional({ description: '精简列表模式：不返回工单项明细（H5 列表加速）' })
+  @IsOptional()
+  @Type(() => String)
+  @Transform(({ value }) => (value === undefined || value === null ? value : value === true || value === 'true' || value === '1'))
+  @IsBoolean()
+  lite?: boolean;
+
+  @ApiPropertyOptional({ description: '是否在分页结果中一并返回状态计数（减少一次请求）' })
+  @IsOptional()
+  @Type(() => String)
+  @Transform(({ value }) => (value === undefined || value === null ? value : value === true || value === 'true' || value === '1'))
+  @IsBoolean()
+  withCounts?: boolean;
 }

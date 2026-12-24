@@ -1,30 +1,25 @@
 <script setup lang="tsx">
 import { computed, ref } from 'vue';
 import {
-  NAlert,
   NButton,
   NDataTable,
   NEmpty,
-  NFormItem,
   NImage,
   NInput,
   NModal,
-  NRadioButton,
-  NRadioGroup,
-  NSelect,
   NSpace,
   NSpin,
   NTag,
-  NText,
   NUpload
 } from 'naive-ui';
 import {
   type BatchCreateItem,
   type BatchOcrPreviewItem,
-  type OcrMode,
   batchCreateWorkOrder,
   batchOcrPreview
 } from '@/service/api';
+import { canBatchCreate, canBatchOcr } from '@/utils/permission';
+import EmptyState from '@/components/common/EmptyState.vue';
 
 function generateId() {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -47,11 +42,12 @@ const fileMap = new Map<string, File>();
 const loading = ref(false);
 const creating = ref(false);
 const step = ref<1 | 2>(1);
-// OCR 识别模式：basic 仅基础资料（省 token）/ items 仅部位 / all 全部
-const ocrMode = ref<OcrMode>('basic');
 
 const hasInvalid = computed(() => previewItems.value.some(i => !i.valid));
 const validCount = computed(() => previewItems.value.filter(i => i.valid).length);
+// 批量识别（batch-ocr-preview）与批量建单（batch-create）为两个独立权限点
+const allowPreview = computed(() => canBatchOcr());
+const allowCreateOrder = computed(() => canBatchCreate());
 
 function handleFileChange(data: { fileList: any[] }) {
   fileList.value = data.fileList;
@@ -66,6 +62,10 @@ function handleFileChange(data: { fileList: any[] }) {
 }
 
 async function handlePreview() {
+  if (!allowPreview.value) {
+    window.$message?.warning('无权限使用批量 OCR');
+    return;
+  }
   if (!props.shopId) {
     window.$message?.warning('请先选择门店');
     return;
@@ -79,7 +79,6 @@ async function handlePreview() {
   loading.value = true;
   const formData = new FormData();
   formData.append('shopId', props.shopId);
-  formData.append('ocrMode', ocrMode.value);
   validFiles.forEach(({ id, file }) => {
     formData.append(id, file);
   });
@@ -97,6 +96,10 @@ function handleBack() {
 }
 
 async function handleCreate() {
+  if (!allowCreateOrder.value) {
+    window.$message?.warning('无权限批量创建工单');
+    return;
+  }
   if (previewItems.value.length === 0) return;
   const month = `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`;
   const items: BatchCreateItem[] = previewItems.value.map(i => ({
@@ -109,10 +112,7 @@ async function handleCreate() {
     vin: i.result.vin || undefined,
     brand: i.result.brand || undefined,
     orderDate: i.result.date || undefined,
-    settlementMonth: month,
-    items: (i.result.items || [])
-      .filter(it => it.matched && it.categoryId)
-      .map(it => ({ categoryId: it.categoryId as string, quantity: it.quantity, newPartQuantity: it.newPartQuantity }))
+    settlementMonth: month
   }));
 
   const files = new Map<string, File>();
@@ -143,7 +143,6 @@ function handleClose() {
   previewItems.value = [];
   fileMap.clear();
   step.value = 1;
-  ocrMode.value = 'basic';
   emit('update:show', false);
 }
 
@@ -201,51 +200,18 @@ const columns = [
     )
   },
   {
-    key: 'items',
-    title: '部位',
-    width: 220,
-    render: (row: BatchOcrPreviewItem) => {
-      const items = row.result.items || [];
-      if (items.length === 0) {
-        return (
-          <NText depth="3" style="font-size:12px">
-            无
-          </NText>
-        );
-      }
-      return (
-        <NSpace vertical size={2} style="padding:2px 0">
-          {items.map((it, idx) => {
-            const label = `${it.matchedName}×${it.quantity}${it.newPartQuantity > 0 ? `(+新${it.newPartQuantity})` : ''}`;
-            return (
-              <span key={idx} title={it.matched ? it.matchedName : `未匹配：${it.rawText}`}>
-                <NTag
-                  size="tiny"
-                  type={it.matched ? 'success' : 'warning'}
-                  style={it.matched ? '' : 'color: var(--color-error)'}
-                >
-                  {it.matched ? label : `${it.rawText}→${label}`}
-                </NTag>
-              </span>
-            );
-          })}
-        </NSpace>
-      );
-    }
-  },
-  {
     key: 'warnings',
     title: '校验',
     width: 200,
     render: (row: BatchOcrPreviewItem) => (
       <NSpace vertical size={2}>
         {row.warnings.map(w => (
-          <NTag type={row.valid ? 'warning' : 'error'} size="tiny">
+          <NTag type={row.valid ? 'warning' : 'error'} size="small">
             {w}
           </NTag>
         ))}
         {row.warnings.length === 0 && (
-          <NTag type="success" size="tiny">
+          <NTag type="success" size="small">
             通过
           </NTag>
         )}
@@ -260,14 +226,15 @@ const columns = [
     :show="show"
     preset="card"
     :title="`${shopName || '批量'} · OCR录入`"
+    class="cc-modal"
     style="width: 1100px; max-height: 90vh"
     :mask-closable="false"
     @update:show="handleClose"
   >
     <NSpace vertical :size="16">
-      <NAlert v-if="step === 1" type="info" :bordered="false">
+      <p v-if="step === 1" class="cc-note">
         选择多张工单图片，系统自动识别工单号、车牌、车型等信息。识别完成后，有问题的行会标红提醒，确认无误后一键导入。
-      </NAlert>
+      </p>
 
       <template v-if="step === 1">
         <NUpload
@@ -281,40 +248,42 @@ const columns = [
           <NButton>选择图片</NButton>
         </NUpload>
 
-        <NFormItem label="识别模式">
-          <NRadioGroup v-model:value="ocrMode">
-            <NSpace>
-              <NRadioButton value="basic">仅基础资料</NRadioButton>
-              <NRadioButton value="items">仅部位</NRadioButton>
-              <NRadioButton value="all">全部识别</NRadioButton>
-            </NSpace>
-          </NRadioGroup>
-          <NText depth="3" style="margin-left: 12px; font-size: 12px">
-            推荐"仅基础资料"快速填充核心信息；选"仅部位"只识别喷漆项目；选"全部"识别所有内容
-          </NText>
-        </NFormItem>
-
         <NSpace justify="end">
           <NButton @click="handleClose">取消</NButton>
-          <NButton type="primary" :loading="loading" :disabled="fileList.length === 0" @click="handlePreview">
+          <NButton
+            type="primary"
+            :loading="loading"
+            :disabled="fileList.length === 0 || !allowPreview"
+            @click="handlePreview"
+          >
             开始识别（{{ fileList.length }}张）
           </NButton>
         </NSpace>
       </template>
 
       <template v-if="step === 2">
-        <NAlert :type="hasInvalid ? 'warning' : 'success'" :bordered="false">
+        <p class="cc-note" :class="hasInvalid ? 'cc-note--warn' : 'cc-note--ok'">
           共识别 {{ previewItems.length }} 条，{{ validCount }} 条通过校验，{{ previewItems.length - validCount }}
           条需要复核。
-        </NAlert>
+        </p>
 
         <NSpin :show="loading">
-          <NDataTable :columns="columns" :data="previewItems" :max-height="500" size="small" bordered />
+          <NDataTable :columns="columns" :data="previewItems" :max-height="500" size="small" bordered>
+            <template #empty>
+              <EmptyState
+                title="没有可预览的识别结果"
+                description="返回上一步重新选择图片，或确认图片清晰、为完整工单照片后重试"
+                icon="mdi:text-recognition"
+              />
+            </template>
+          </NDataTable>
         </NSpin>
 
         <NSpace justify="end">
           <NButton @click="handleBack">返回重选</NButton>
-          <NButton type="primary" :loading="creating" @click="handleCreate">确认导入</NButton>
+          <NButton type="primary" :loading="creating" :disabled="!allowCreateOrder" @click="handleCreate">
+            确认导入
+          </NButton>
         </NSpace>
       </template>
     </NSpace>

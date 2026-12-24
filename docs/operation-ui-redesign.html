@@ -1,0 +1,851 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>H5 操作 UI 重设计方案 · 喷漆幅数管理</title>
+<style>
+:root{
+  /* 颜色：中性为底，品牌蓝只用于「可操作 / 当前」 */
+  --bg:#F4F6F9; --surface:#FFFFFF; --surface-2:#F8FAFC;
+  --border:#E3E8EF; --border-strong:#CBD5E1;
+  --text-1:#0F172A; --text-2:#475569; --text-3:#94A3B8;
+  --primary:#2563EB; --primary-ink:#FFFFFF; --primary-bg:#EFF6FF; --primary-border:#BFDBFE;
+  --success:#16A34A; --success-bg:#F0FDF4; --success-border:#BBF7D0;
+  --warning:#D97706; --warning-bg:#FFFBEB; --warning-border:#FDE68A;
+  --danger:#DC2626;  --danger-bg:#FEF2F2;  --danger-border:#FECACA;
+  /* 字号阶梯：移动端 */
+  --fs-11:11px; --fs-12:12px; --fs-13:13px; --fs-15:15px; --fs-17:17px; --fs-20:20px; --fs-28:28px;
+  /* 间距 4 基数 */
+  --sp-1:4px; --sp-2:8px; --sp-3:12px; --sp-4:16px; --sp-5:20px; --sp-6:24px; --sp-8:32px;
+  /* 圆角三档 */
+  --r-sm:8px; --r-md:12px; --r-lg:16px;
+  /* 阴影两级 */
+  --sh-1:0 1px 2px rgba(15,23,42,.06);
+  --sh-2:0 6px 16px rgba(15,23,42,.10);
+  --tap:48px;
+}
+[data-theme="dark"]{
+  --bg:#0B1220; --surface:#111827; --surface-2:#1B2433;
+  --border:#243044; --border-strong:#334155;
+  --text-1:#F1F5F9; --text-2:#94A3B8; --text-3:#64748B;
+  --primary:#3B82F6; --primary-ink:#FFFFFF; --primary-bg:#172554; --primary-border:#1E3A8A;
+  --success:#4ADE80; --success-bg:#052E16; --success-border:#14532D;
+  --warning:#FBBF24; --warning-bg:#451A03; --warning-border:#78350F;
+  --danger:#F87171;  --danger-bg:#450A0A;  --danger-border:#7F1D1D;
+  --sh-1:0 1px 2px rgba(0,0,0,.4);
+  --sh-2:0 6px 16px rgba(0,0,0,.5);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{
+  background:var(--bg);color:var(--text-1);
+  font:15px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+  -webkit-font-smoothing:antialiased;
+}
+.num{font-variant-numeric:tabular-nums;font-feature-settings:"tnum"}
+.page{max-width:1240px;margin:0 auto;padding:var(--sp-8) var(--sp-5) 96px}
+
+/* ---------- 页头 ---------- */
+.head{display:flex;justify-content:space-between;align-items:flex-start;gap:var(--sp-5);margin-bottom:var(--sp-8)}
+.head h1{font-size:26px;letter-spacing:-.01em}
+.head p{color:var(--text-2);margin-top:var(--sp-2);max-width:640px}
+.toggle{
+  height:40px;padding:0 var(--sp-4);border:1px solid var(--border-strong);border-radius:999px;
+  background:var(--surface);color:var(--text-1);font-size:var(--fs-13);cursor:pointer;white-space:nowrap
+}
+.toggle:hover{border-color:var(--primary)}
+
+/* ---------- 通用区块 ---------- */
+section{margin-bottom:var(--sp-8)}
+h2{font-size:var(--fs-17);margin-bottom:var(--sp-2)}
+.lead{color:var(--text-2);font-size:var(--fs-13);margin-bottom:var(--sp-5)}
+h3{font-size:var(--fs-15);margin-bottom:var(--sp-1)}
+
+/* 诊断卡 */
+.diag{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:var(--sp-4)}
+.diag-card{background:var(--surface);border:1px solid var(--border);border-radius:var(--r-md);padding:var(--sp-4);box-shadow:var(--sh-1)}
+.diag-card .tag{display:inline-block;font-size:var(--fs-11);color:var(--danger);background:var(--danger-bg);border:1px solid var(--danger-border);border-radius:999px;padding:1px 8px;margin-bottom:var(--sp-2)}
+.diag-card p{font-size:var(--fs-13);color:var(--text-2);margin-top:var(--sp-1)}
+
+/* 令牌展示 */
+.tok{background:var(--surface);border:1px solid var(--border);border-radius:var(--r-md);padding:var(--sp-5);box-shadow:var(--sh-1)}
+.tok-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:var(--sp-6)}
+.swatches{display:flex;flex-wrap:wrap;gap:var(--sp-2);margin-top:var(--sp-3)}
+.sw{display:flex;align-items:center;gap:var(--sp-2);border:1px solid var(--border);border-radius:var(--r-sm);padding:4px 8px 4px 4px;font-size:var(--fs-11);color:var(--text-2);background:var(--surface-2)}
+.sw i{width:22px;height:22px;border-radius:6px;display:block;border:1px solid var(--border)}
+.scale{margin-top:var(--sp-3);display:flex;flex-direction:column;gap:var(--sp-2)}
+.scale-row{display:flex;align-items:baseline;gap:var(--sp-3);border-bottom:1px dashed var(--border);padding-bottom:var(--sp-2)}
+.scale-row b{font-weight:600}
+.scale-row span{font-size:var(--fs-11);color:var(--text-3);min-width:74px}
+.pill-row{display:flex;flex-wrap:wrap;gap:var(--sp-2);margin-top:var(--sp-3)}
+.pill{font-size:var(--fs-11);border:1px solid var(--border);border-radius:var(--r-sm);padding:4px 8px;color:var(--text-2);background:var(--surface-2)}
+
+/* ---------- 屏幕稿 ---------- */
+.shot{display:flex;gap:var(--sp-6);align-items:flex-start;margin-bottom:var(--sp-8);flex-wrap:wrap}
+.shot-notes{flex:1;min-width:300px;max-width:440px;position:sticky;top:24px}
+.shot-notes .idx{font-size:var(--fs-11);color:var(--text-3);letter-spacing:.08em;text-transform:uppercase}
+.shot-notes h3{margin:var(--sp-1) 0 var(--sp-3)}
+.why{list-style:none;display:flex;flex-direction:column;gap:var(--sp-3)}
+.why li{font-size:var(--fs-13);color:var(--text-2);padding-left:var(--sp-4);position:relative}
+.why li::before{content:"";position:absolute;left:0;top:7px;width:6px;height:6px;border-radius:50%;background:var(--primary)}
+.why li b{color:var(--text-1);font-weight:600}
+.chip-row{display:flex;flex-wrap:wrap;gap:var(--sp-2);margin-top:var(--sp-4)}
+.chip{font-size:var(--fs-11);background:var(--primary-bg);color:var(--primary);border:1px solid var(--primary-border);border-radius:999px;padding:3px 10px}
+
+/* 手机外壳 */
+.phone{
+  width:375px;height:812px;flex:0 0 auto;border-radius:44px;padding:10px;
+  background:#0F172A;box-shadow:var(--sh-2);position:relative
+}
+.phone-inner{width:100%;height:100%;border-radius:34px;overflow:hidden;background:var(--bg);display:flex;flex-direction:column}
+.statusbar{height:44px;flex:0 0 auto;display:flex;align-items:flex-end;justify-content:space-between;padding:0 22px 6px;font-size:var(--fs-12);font-weight:600;color:var(--text-1)}
+.screen{flex:1;overflow-y:auto;overflow-x:hidden}
+.screen::-webkit-scrollbar{width:0}
+.pad{padding:var(--sp-4)}
+.row{display:flex;align-items:center;gap:var(--sp-2)}
+.between{display:flex;align-items:center;justify-content:space-between;gap:var(--sp-2)}
+
+/* 顶栏 */
+.topbar{padding:var(--sp-3) var(--sp-4) var(--sp-2);background:var(--surface);border-bottom:1px solid var(--border)}
+.topbar .brand{font-size:var(--fs-12);color:var(--text-3)}
+.topbar .shop{font-size:var(--fs-17);font-weight:700;margin-top:2px}
+.capsule{height:32px;padding:0 var(--sp-3);border:1px solid var(--border-strong);border-radius:999px;font-size:var(--fs-12);color:var(--text-2);display:inline-flex;align-items:center;gap:6px;background:var(--surface);white-space:nowrap}
+
+/* 卡片 */
+.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--r-md);box-shadow:var(--sh-1)}
+.card-p{padding:var(--sp-4)}
+.sec-title{font-size:var(--fs-13);font-weight:600;color:var(--text-2);margin:var(--sp-5) 0 var(--sp-2);display:flex;justify-content:space-between;align-items:center}
+.sec-title a{font-size:var(--fs-12);color:var(--primary);text-decoration:none;font-weight:500}
+
+/* 待办 */
+.todo{border-left:4px solid var(--border-strong)}
+.todo.danger{border-left-color:var(--danger)}
+.todo-row{display:flex;align-items:center;gap:var(--sp-3);padding:var(--sp-3) 0;border-bottom:1px solid var(--border)}
+.todo-row:last-child{border-bottom:0;padding-bottom:0}
+.todo-row:first-of-type{padding-top:var(--sp-2)}
+.todo-num{font-size:var(--fs-28);font-weight:700;line-height:1;min-width:44px}
+.todo-txt{flex:1}
+.todo-txt b{display:block;font-size:var(--fs-15);font-weight:600}
+.todo-txt span{font-size:var(--fs-12);color:var(--text-3)}
+.todo-go{font-size:var(--fs-12);color:var(--primary);font-weight:500;white-space:nowrap}
+.badge{font-size:var(--fs-11);border-radius:999px;padding:2px 8px;border:1px solid;white-space:nowrap;font-weight:500}
+.b-danger{color:var(--danger);background:var(--danger-bg);border-color:var(--danger-border)}
+.b-warning{color:var(--warning);background:var(--warning-bg);border-color:var(--warning-border)}
+.b-success{color:var(--success);background:var(--success-bg);border-color:var(--success-border)}
+.b-info{color:var(--primary);background:var(--primary-bg);border-color:var(--primary-border)}
+.b-muted{color:var(--text-2);background:var(--surface-2);border-color:var(--border)}
+
+/* 主 CTA */
+.cta{
+  height:56px;border-radius:var(--r-md);background:var(--primary);color:var(--primary-ink);
+  display:flex;align-items:center;justify-content:center;gap:var(--sp-2);
+  font-size:var(--fs-17);font-weight:600;border:0;width:100%;cursor:pointer;box-shadow:var(--sh-1)
+}
+.cta svg{width:22px;height:22px}
+.ghost{height:var(--tap);border-radius:var(--r-md);border:1px solid var(--border-strong);background:var(--surface);color:var(--text-1);font-size:var(--fs-15);font-weight:500;cursor:pointer;padding:0 var(--sp-4)}
+
+/* 快捷入口 */
+.quick{display:grid;grid-template-columns:repeat(3,1fr);gap:var(--sp-3)}
+.q{background:var(--surface);border:1px solid var(--border);border-radius:var(--r-md);padding:var(--sp-3);display:flex;flex-direction:column;gap:var(--sp-2);min-height:76px;box-shadow:var(--sh-1)}
+.q i{width:32px;height:32px;border-radius:var(--r-sm);background:var(--primary-bg);color:var(--primary);display:flex;align-items:center;justify-content:center}
+.q i svg{width:18px;height:18px}
+.q span{font-size:var(--fs-13);font-weight:500}
+.q em{font-style:normal;font-size:var(--fs-11);color:var(--text-3)}
+
+/* KPI 单行 */
+.kpi{display:flex;background:var(--surface);border:1px solid var(--border);border-radius:var(--r-md);padding:var(--sp-3) var(--sp-2);box-shadow:var(--sh-1)}
+.kpi div{flex:1;text-align:center;border-right:1px solid var(--border)}
+.kpi div:last-child{border-right:0}
+.kpi b{display:block;font-size:var(--fs-20);font-weight:700}
+.kpi span{font-size:var(--fs-11);color:var(--text-3)}
+
+/* 列表项 */
+.item{display:flex;align-items:center;gap:var(--sp-3);padding:var(--sp-3);border-bottom:1px solid var(--border);background:var(--surface)}
+.item:last-child{border-bottom:0}
+.item.flag{box-shadow:inset 3px 0 0 var(--danger)}
+.item-main{flex:1;min-width:0}
+.item-main b{display:block;font-size:var(--fs-15);font-weight:600}
+.item-main span{font-size:var(--fs-12);color:var(--text-3);display:block;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.item-right{text-align:right;flex:0 0 auto}
+.item-right b{display:block;font-size:var(--fs-20);font-weight:700;line-height:1.1}
+.item-right em{font-style:normal;font-size:var(--fs-11);color:var(--text-3);margin-left:2px}
+
+/* 搜索与筛选 */
+.search{height:40px;border:1px solid var(--border);border-radius:var(--r-md);background:var(--surface-2);display:flex;align-items:center;gap:var(--sp-2);padding:0 var(--sp-3);color:var(--text-3);font-size:var(--fs-13)}
+.search svg{width:16px;height:16px}
+.icon-btn{width:var(--tap);height:40px;border:1px solid var(--border);border-radius:var(--r-md);background:var(--surface);display:flex;align-items:center;justify-content:center;color:var(--text-2);flex:0 0 auto}
+.icon-btn svg{width:18px;height:18px}
+.filters{display:flex;gap:var(--sp-2);overflow-x:auto;padding:var(--sp-3) 0 var(--sp-2)}
+.filters::-webkit-scrollbar{height:0}
+.tabs{display:flex;gap:var(--sp-5);border-bottom:1px solid var(--border);padding:0 var(--sp-4);background:var(--surface);overflow-x:auto}
+.tabs::-webkit-scrollbar{height:0}
+.tab{padding:var(--sp-3) 0;font-size:var(--fs-13);color:var(--text-2);white-space:nowrap;border-bottom:2px solid transparent;display:flex;align-items:baseline;gap:5px}
+.tab.on{color:var(--primary);font-weight:600;border-bottom-color:var(--primary)}
+.tab em{font-style:normal;font-size:var(--fs-11);color:var(--text-3)}
+.tab.on em{color:var(--primary)}
+
+/* 图片占位（模拟工单照片） */
+.photo{
+  background:
+    repeating-linear-gradient(0deg,transparent 0 22px,rgba(148,163,184,.28) 22px 23px),
+    linear-gradient(135deg,#E2E8F0,#CBD5E1);
+  border-radius:var(--r-sm);position:relative;overflow:hidden;color:#475569
+}
+[data-theme="dark"] .photo{
+  background:
+    repeating-linear-gradient(0deg,transparent 0 22px,rgba(148,163,184,.18) 22px 23px),
+    linear-gradient(135deg,#1E293B,#334155);color:#94A3B8
+}
+.photo span{position:absolute;left:8px;top:8px;font-size:var(--fs-11);background:rgba(15,23,42,.72);color:#fff;border-radius:4px;padding:2px 6px}
+.photo em{position:absolute;left:8px;bottom:8px;font-style:normal;font-size:var(--fs-11);background:rgba(15,23,42,.72);color:#fff;border-radius:4px;padding:2px 6px}
+.thumbs{display:flex;gap:var(--sp-2);overflow-x:auto}
+.thumbs::-webkit-scrollbar{height:0}
+.thumbs .photo{width:72px;height:96px;flex:0 0 auto}
+.thumbs .photo.on{outline:2px solid var(--primary);outline-offset:2px}
+
+/* 部位行 */
+.part{display:flex;align-items:center;gap:var(--sp-3);padding:var(--sp-3);border-bottom:1px solid var(--border);background:var(--surface)}
+.part:last-child{border-bottom:0}
+.part .n{width:22px;height:22px;border-radius:50%;background:var(--surface-2);border:1px solid var(--border);font-size:var(--fs-11);display:flex;align-items:center;justify-content:center;color:var(--text-3);flex:0 0 auto}
+.part .nm{flex:1;min-width:0}
+.part .nm b{display:block;font-size:var(--fs-15);font-weight:600}
+.part .nm span{font-size:var(--fs-11);color:var(--text-3)}
+.part .q{text-align:right;flex:0 0 auto}
+.part .q b{font-size:var(--fs-17);font-weight:700}
+.part .q span{display:block;font-size:var(--fs-11);color:var(--text-3)}
+.new{font-size:var(--fs-11);color:var(--success);background:var(--success-bg);border:1px solid var(--success-border);border-radius:4px;padding:1px 5px;margin-left:6px;font-weight:500}
+
+/* 底部固定操作 */
+.bottom{flex:0 0 auto;padding:var(--sp-3) var(--sp-4) var(--sp-5);background:var(--surface);border-top:1px solid var(--border);display:flex;gap:var(--sp-3)}
+.bottom .cta{height:52px}
+.tabbar{flex:0 0 auto;height:60px;background:var(--surface);border-top:1px solid var(--border);display:grid;grid-template-columns:repeat(4,1fr)}
+.tb{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:var(--fs-11);color:var(--text-3)}
+.tb svg{width:20px;height:20px}
+.tb.on{color:var(--primary);font-weight:600}
+
+/* 选部位工作台 */
+.zoom{height:300px;position:relative}
+.zoom .photo{width:100%;height:100%;border-radius:0}
+.zoom-bar{position:absolute;right:8px;bottom:8px;display:flex;gap:6px}
+.zoom-bar b{background:rgba(15,23,42,.72);color:#fff;border-radius:6px;padding:3px 8px;font-size:var(--fs-11);font-weight:500}
+.progress{display:flex;align-items:center;gap:var(--sp-2);padding:var(--sp-3) var(--sp-4) 0}
+.progress .bar{flex:1;height:4px;background:var(--border);border-radius:99px;overflow:hidden}
+.progress .bar i{display:block;height:100%;width:50%;background:var(--primary)}
+.progress span{font-size:var(--fs-11);color:var(--text-3)}
+.match{display:flex;align-items:center;gap:var(--sp-3);padding:var(--sp-3) var(--sp-4);border-bottom:1px solid var(--border)}
+.match .k{font-size:var(--fs-11);color:var(--text-3);width:52px;flex:0 0 auto}
+.match .v{font-size:var(--fs-15);font-weight:600;flex:1}
+.match .v.miss{color:var(--warning)}
+.sug{padding:var(--sp-3) var(--sp-4)}
+.sug-h{font-size:var(--fs-12);color:var(--text-2);margin-bottom:var(--sp-2)}
+.sug-h b{color:var(--text-1)}
+.sug-item{display:flex;align-items:center;gap:var(--sp-2);width:100%;text-align:left;background:var(--surface);border:1px solid var(--border);border-radius:var(--r-sm);padding:var(--sp-3);margin-bottom:var(--sp-2);cursor:pointer;font:inherit;color:inherit}
+.sug-item.on{border-color:var(--primary);background:var(--primary-bg)}
+.sug-item b{font-size:var(--fs-15);font-weight:600;flex:1}
+.sug-item span{font-size:var(--fs-11);color:var(--text-3)}
+.tag-first{font-size:var(--fs-11);background:var(--primary);color:#fff;border-radius:4px;padding:1px 6px}
+
+/* 图片池 */
+.pool{display:grid;grid-template-columns:repeat(3,1fr);gap:var(--sp-2);padding:var(--sp-4)}
+.pool .photo{aspect-ratio:3/4}
+.pool .photo i{position:absolute;right:6px;top:6px;width:8px;height:8px;border-radius:50%;background:var(--warning);display:block}
+.pool .photo.ok i{background:var(--success)}
+.pool .photo.bad i{background:var(--danger)}
+.seg{display:flex;background:var(--surface-2);border:1px solid var(--border);border-radius:var(--r-sm);padding:3px;margin:var(--sp-3) var(--sp-4) 0}
+.seg span{flex:1;text-align:center;font-size:var(--fs-13);padding:6px 0;border-radius:6px;color:var(--text-2)}
+.seg span.on{background:var(--surface);color:var(--text-1);font-weight:600;box-shadow:var(--sh-1)}
+
+/* 对照表 */
+.cmp{width:100%;border-collapse:collapse;background:var(--surface);border:1px solid var(--border);border-radius:var(--r-md);overflow:hidden;font-size:var(--fs-13)}
+.cmp th,.cmp td{text-align:left;padding:var(--sp-3) var(--sp-4);border-bottom:1px solid var(--border);vertical-align:top}
+.cmp th{background:var(--surface-2);font-weight:600;color:var(--text-2)}
+.cmp tr:last-child td{border-bottom:0}
+.cmp td:first-child{font-weight:600;white-space:nowrap}
+.cmp .old{color:var(--text-3)}
+
+/* 落地清单 */
+.plan{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:var(--sp-4)}
+.plan-card{background:var(--surface);border:1px solid var(--border);border-radius:var(--r-md);padding:var(--sp-4);box-shadow:var(--sh-1)}
+.plan-card .lvl{font-size:var(--fs-11);font-weight:600;color:var(--primary);background:var(--primary-bg);border:1px solid var(--primary-border);border-radius:999px;padding:2px 10px}
+.plan-card ul{list-style:none;margin-top:var(--sp-3);display:flex;flex-direction:column;gap:var(--sp-2)}
+.plan-card li{font-size:var(--fs-13);color:var(--text-2);padding-left:var(--sp-4);position:relative}
+.plan-card li::before{content:"";position:absolute;left:0;top:7px;width:5px;height:5px;border-radius:50%;background:var(--text-3)}
+.plan-card code{font-size:var(--fs-11);background:var(--surface-2);border:1px solid var(--border);border-radius:4px;padding:1px 5px;color:var(--text-2)}
+
+.foot{color:var(--text-3);font-size:var(--fs-12);border-top:1px solid var(--border);padding-top:var(--sp-5);margin-top:var(--sp-8)}
+@media (max-width:820px){
+  .head{flex-direction:column}
+  .shot-notes{position:static;max-width:none}
+  .phone{margin:0 auto}
+}
+</style>
+</head>
+<body>
+<div class="page">
+
+  <header class="head">
+    <div>
+      <h1>H5 操作 UI 重设计方案</h1>
+      <p>范围仅限移动端（<code>mobile-h5</code>）。把「数据仪表盘」改成「车间工作台」：首屏只回答「现在要做什么」，视觉从多彩渐变收敛为高对比中性底 + 单一强调色。保留现有品牌蓝 <code>#2563EB</code>，不推翻已有资产。</p>
+    </div>
+    <button class="toggle" id="themeBtn" type="button">切换深色</button>
+  </header>
+
+  <!-- 1. 诊断 -->
+  <section id="diagnosis">
+    <h2>一、现状诊断</h2>
+    <p class="lead">以下问题都来自现有代码，不是主观感受。改造优先级按「影响每天操作次数」排序。</p>
+    <div class="diag">
+      <div class="diag-card">
+        <span class="tag">P0 · 信息架构</span>
+        <h3>首页重复展示同一指标</h3>
+        <p>「待审核」在 hero 横幅、待办横幅、本月概览三处重复；而拍照建单、审核、对账这些每天要做的动作埋在 5 列宫格里，没有优先级。</p>
+      </div>
+      <div class="diag-card">
+        <span class="tag">P0 · 视觉噪音</span>
+        <h3>装饰色与状态色混用</h3>
+        <p>除品牌蓝外还有青 <code>#13c2c2</code>、紫 <code>#722ed1</code>、绿 <code>#52c41a</code>、红 <code>#d03050</code> 四套渐变。车间光线差、戴手套时，颜色越多越难快速扫读。</p>
+      </div>
+      <div class="diag-card">
+        <span class="tag">P1 · 操作分组</span>
+        <h3>高频与低频操作同级</h3>
+        <p>工单列表把「筛选」和「导出 / 批量 OCR」并排一行。导出是低频高风险操作，不该和筛选占同样位置。</p>
+      </div>
+      <div class="diag-card">
+        <span class="tag">P1 · 层级</span>
+        <h3>数字没有主次</h3>
+        <p>18–28px 的粗体数字到处出现，结果是「处处强调 = 处处不强调」。真正重要的总幅数反而被淹没。</p>
+      </div>
+      <div class="diag-card">
+        <span class="tag">P2 · 一致性</span>
+        <h3>仍有硬编码色值</h3>
+        <p>首页与列表页存在 <code>#d03050</code>、<code>#52c41a</code>、<code>#ccc</code> 等散色，与 <code>DESIGN_TOKENS.md</code> 第 8 节的禁令冲突，暗色模式下会发灰。</p>
+      </div>
+      <div class="diag-card">
+        <span class="tag">P2 · 触控</span>
+        <h3>热区不足 48px</h3>
+        <p>列表页操作按钮高 40px、宫格图标 48px 但文字标签点击区仅 12px，戴手套时误触率高。</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2. 设计基础 -->
+  <section id="tokens">
+    <h2>二、设计基础</h2>
+    <p class="lead">在现有令牌体系上做收敛，而不是重建。核心规则：<b>中性色承载信息，品牌蓝只表示「可操作 / 当前」，语义色只表示状态</b>。</p>
+    <div class="tok">
+      <div class="tok-grid">
+        <div>
+          <h3>颜色</h3>
+          <div class="swatches">
+            <span class="sw"><i style="background:var(--bg)"></i>背景 #F4F6F9</span>
+            <span class="sw"><i style="background:var(--surface)"></i>表面 #FFFFFF</span>
+            <span class="sw"><i style="background:var(--border)"></i>边框 #E3E8EF</span>
+            <span class="sw"><i style="background:var(--text-1)"></i>主文字 #0F172A</span>
+            <span class="sw"><i style="background:var(--text-2)"></i>次文字 #475569</span>
+            <span class="sw"><i style="background:var(--text-3)"></i>辅助 #94A3B8</span>
+          </div>
+          <div class="swatches">
+            <span class="sw"><i style="background:var(--primary)"></i>主色 #2563EB</span>
+            <span class="sw"><i style="background:var(--success)"></i>成功 #16A34A</span>
+            <span class="sw"><i style="background:var(--warning)"></i>警告 #D97706</span>
+            <span class="sw"><i style="background:var(--danger)"></i>异常 #DC2626</span>
+          </div>
+          <div class="pill-row">
+            <span class="pill">语义色对比度 ≥ 4.5:1（正文）</span>
+            <span class="pill">状态 = 颜色 + 文字 + 位置三重编码</span>
+            <span class="pill">装饰渐变全部移除</span>
+          </div>
+        </div>
+        <div>
+          <h3>字号阶梯</h3>
+          <div class="scale">
+            <div class="scale-row"><span>28 / 大数字</span><b style="font-size:28px" class="num">1,284.5</b></div>
+            <div class="scale-row"><span>20 / 关键数字</span><b style="font-size:20px" class="num">86</b></div>
+            <div class="scale-row"><span>17 / 标题</span><b style="font-size:17px">喷漆幅数管理</b></div>
+            <div class="scale-row"><span>15 / 正文</span><b style="font-size:15px;font-weight:400">粤E·D061WRO</b></div>
+            <div class="scale-row"><span>13 / 次要</span><b style="font-size:13px;font-weight:400">佛山瑞华比亚迪(讯锐)</b></div>
+            <div class="scale-row"><span>11 / 标签</span><b style="font-size:11px;font-weight:400">待审核 · 异常</b></div>
+          </div>
+          <div class="pill-row">
+            <span class="pill">数字统一 tabular-nums 对齐</span>
+            <span class="pill">一行只允许一个 28px</span>
+          </div>
+        </div>
+        <div>
+          <h3>间距 · 圆角 · 触控</h3>
+          <div class="pill-row" style="margin-top:0">
+            <span class="pill">间距 4 / 8 / 12 / 16 / 20 / 24 / 32</span>
+            <span class="pill">圆角 8 控件 / 12 卡片 / 16 弹层</span>
+            <span class="pill">阴影仅两级</span>
+          </div>
+          <div class="scale" style="margin-top:16px">
+            <div class="scale-row"><span>触控下限</span><b>48 × 48 px</b></div>
+            <div class="scale-row"><span>主操作</span><b>52 – 56 px 高</b></div>
+            <div class="scale-row"><span>列表行高</span><b>≥ 56 px</b></div>
+            <div class="scale-row"><span>正文字号</span><b>≥ 13 px</b></div>
+          </div>
+          <div class="pill-row">
+            <span class="pill">戴手套可点</span>
+            <span class="pill">单手拇指可达区放主操作</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3. 屏幕稿 -->
+  <section id="screens">
+    <h2>三、关键屏重设计</h2>
+    <p class="lead">以下为 375×812 实际尺寸稿，数据取自真实工单与门店。右侧说明每处改动的理由。</p>
+
+    <!-- 屏 1 -->
+    <div class="shot">
+      <div class="phone"><div class="phone-inner">
+        <div class="statusbar"><span>9:41</span><span>5G · 86%</span></div>
+        <div class="screen">
+          <div class="topbar">
+            <div class="between">
+              <div>
+                <div class="brand">喷漆幅数管理</div>
+                <div class="shop">佛山瑞华比亚迪(讯锐)</div>
+              </div>
+              <span class="capsule">2026-12 ▾</span>
+            </div>
+          </div>
+          <div class="pad">
+            <!-- 待办 -->
+            <div class="card todo danger card-p">
+              <div class="between" style="margin-bottom:4px">
+                <h3 style="margin:0">今日待办</h3>
+                <span class="badge b-danger">2 项需处理</span>
+              </div>
+              <div class="todo-row">
+                <div class="todo-num num" style="color:var(--danger)">2</div>
+                <div class="todo-txt"><b>异常工单</b><span>幅数与系统对不上，需核对</span></div>
+                <div class="todo-go">去处理 ›</div>
+              </div>
+              <div class="todo-row">
+                <div class="todo-num num" style="color:var(--warning)">7</div>
+                <div class="todo-txt"><b>待审核</b><span>已录入，等待确认幅数</span></div>
+                <div class="todo-go">去审核 ›</div>
+              </div>
+              <div class="todo-row">
+                <div class="todo-num num" style="color:var(--text-2)">5</div>
+                <div class="todo-txt"><b>图片待识别</b><span>拍照已上传，未匹配部位</span></div>
+                <div class="todo-go">去识别 ›</div>
+              </div>
+            </div>
+
+            <div style="height:16px"></div>
+            <button class="cta" type="button">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>
+              拍照建单
+            </button>
+
+            <div class="sec-title">常用</div>
+            <div class="quick">
+              <div class="q"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 4h14v16H5z"/><path d="M9 9h6M9 13h6M9 17h4"/></svg></i><span>工单</span><em>86 单</em></div>
+              <div class="q"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 5h16v14H4z"/><path d="M4 10h16M9 15h6"/></svg></i><span>对账</span><em>2 处差异</em></div>
+              <div class="q"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 16l2-6h14l2 6"/><circle cx="7.5" cy="17.5" r="1.5"/><circle cx="16.5" cy="17.5" r="1.5"/><path d="M5 10l1.5-4h11L19 10"/></svg></i><span>车辆</span><em>1,204 辆</em></div>
+            </div>
+
+            <div class="sec-title">本月 <a href="#screens">统计 ›</a></div>
+            <div class="kpi">
+              <div><b class="num">1,284.5</b><span>总幅数</span></div>
+              <div><b class="num">86</b><span>工单数</span></div>
+              <div><b class="num">76%</b><span>结算率</span></div>
+            </div>
+
+            <div class="sec-title">最近工单 <a href="#screens">全部 ›</a></div>
+            <div class="card" style="overflow:hidden">
+              <div class="item">
+                <div class="item-main"><b>粤E·D061WRO</b><span>BYDEGD061WRO261110030 · 秦PLUS · 12-03</span></div>
+                <div class="item-right"><span class="badge b-warning">待审核</span><b class="num" style="margin-top:4px">6.5<em>幅</em></b></div>
+              </div>
+              <div class="item flag">
+                <div class="item-main"><b>粤E·D061WRO</b><span>BYDEGD061WRO261102015 · 宋PRO · 12-02</span></div>
+                <div class="item-right"><span class="badge b-danger">异常</span><b class="num" style="margin-top:4px">4.2<em>幅</em></b></div>
+              </div>
+              <div class="item">
+                <div class="item-main"><b>粤E·D061WRO</b><span>BYDEGD061WRO261110029 · 汉EV · 12-02</span></div>
+                <div class="item-right"><span class="badge b-success">已审核</span><b class="num" style="margin-top:4px">3.4<em>幅</em></b></div>
+              </div>
+            </div>
+            <div style="height:16px"></div>
+          </div>
+        </div>
+        <div class="tabbar">
+          <div class="tb on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 11l8-7 8 7v9H4z"/></svg>工作台</div>
+          <div class="tb"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 4h14v16H5z"/><path d="M9 9h6M9 13h6"/></svg>工单</div>
+          <div class="tb"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19h16M7 16V9M12 16V5M17 16v-4"/></svg>统计</div>
+          <div class="tb"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c1-4 4-6 7-6s6 2 7 6"/></svg>我的</div>
+        </div>
+      </div></div>
+      <div class="shot-notes">
+        <div class="idx">屏 01</div>
+        <h3>工作台首页</h3>
+        <ul class="why">
+          <li><b>首屏只回答「现在要做什么」。</b>待办卡把异常、待审核、图片待识别三件事按紧急度纵向排列，每行都有明确的动作入口，不再需要用户自己判断该点哪里。</li>
+          <li><b>去掉重复指标。</b>「待审核」从三处收敛到一处；hero 横幅、待办横幅、本月概览三块合并为「待办 + 本月 KPI」两层。</li>
+          <li><b>拍照建单升级为主操作。</b>56px 整行按钮、固定在首屏中部，拇指可达，取代原来 5 列宫格里的第一个图标。</li>
+          <li><b>KPI 降级为一行三格。</b>总幅数仍最大（20px），工单数、结算率用同一字号但不做强调，需要深入分析时点「统计」。</li>
+          <li><b>移除所有装饰渐变。</b>紫色数据卡、四色宫格图标、毛玻璃全部去掉，页面只剩「中性底 + 品牌蓝 + 状态色」。</li>
+        </ul>
+        <div class="chip-row"><span class="chip">改动最大</span><span class="chip">收益最高</span><span class="chip">可分阶段落地</span></div>
+      </div>
+    </div>
+
+    <!-- 屏 2 -->
+    <div class="shot">
+      <div class="phone"><div class="phone-inner">
+        <div class="statusbar"><span>9:41</span><span>5G · 86%</span></div>
+        <div class="screen">
+          <div class="topbar">
+            <div class="row">
+              <div class="search" style="flex:1">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4-4"/></svg>
+                搜索车牌 / 工单号
+              </div>
+              <div class="icon-btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="5" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="12" cy="19" r="1.5"/></svg></div>
+            </div>
+            <div class="filters">
+              <span class="capsule">讯锐 ▾</span>
+              <span class="capsule">2026-12 ▾</span>
+              <span class="capsule">按日期 ▾</span>
+              <span class="capsule">有异常</span>
+            </div>
+          </div>
+          <div class="tabs">
+            <div class="tab on">全部 <em class="num">86</em></div>
+            <div class="tab">待审核 <em class="num">7</em></div>
+            <div class="tab">异常 <em class="num">2</em></div>
+            <div class="tab">已审核 <em class="num">61</em></div>
+            <div class="tab">已结算 <em class="num">16</em></div>
+          </div>
+          <div class="pad" style="padding-top:12px">
+            <div class="card" style="overflow:hidden">
+              <div class="item flag">
+                <div class="item-main"><b>粤E·D061WRO</b><span>BYDEGD061WRO261102015 · 宋PRO · 12-02</span></div>
+                <div class="item-right"><span class="badge b-danger">异常</span><b class="num" style="margin-top:4px">4.2<em>幅</em></b></div>
+              </div>
+              <div class="item">
+                <div class="item-main"><b>粤E·D061WRO</b><span>BYDEGD061WRO261110030 · 秦PLUS · 12-03</span></div>
+                <div class="item-right"><span class="badge b-warning">待审核</span><b class="num" style="margin-top:4px">6.5<em>幅</em></b></div>
+              </div>
+              <div class="item">
+                <div class="item-main"><b>粤E·D061WRO</b><span>BYDEGD061WRO261110029 · 汉EV · 12-02</span></div>
+                <div class="item-right"><span class="badge b-success">已审核</span><b class="num" style="margin-top:4px">3.4<em>幅</em></b></div>
+              </div>
+              <div class="item">
+                <div class="item-main"><b>粤E·D061WRO</b><span>BYDEGD061WRO261111020 · 秦L · 12-01</span></div>
+                <div class="item-right"><span class="badge b-success">已审核</span><b class="num" style="margin-top:4px">5.8<em>幅</em></b></div>
+              </div>
+              <div class="item">
+                <div class="item-main"><b>粤E·D061WRO</b><span>BYDEGD061WRO261111018 · 海鸥 · 12-01</span></div>
+                <div class="item-right"><span class="badge b-muted">已结算</span><b class="num" style="margin-top:4px">2.1<em>幅</em></b></div>
+              </div>
+            </div>
+            <div style="height:16px"></div>
+          </div>
+        </div>
+        <div class="tabbar">
+          <div class="tb"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 11l8-7 8 7v9H4z"/></svg>工作台</div>
+          <div class="tb on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 4h14v16H5z"/><path d="M9 9h6M9 13h6"/></svg>工单</div>
+          <div class="tb"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19h16M7 16V9M12 16V5M17 16v-4"/></svg>统计</div>
+          <div class="tb"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c1-4 4-6 7-6s6 2 7 6"/></svg>我的</div>
+        </div>
+      </div></div>
+      <div class="shot-notes">
+        <div class="idx">屏 02</div>
+        <h3>工单列表</h3>
+        <ul class="why">
+          <li><b>低频操作收进「···」菜单。</b>导出、批量 OCR 移入右上角菜单，主行只留搜索。原来的五个文字按钮会让用户误以为都是高频操作。</li>
+          <li><b>筛选改为胶囊行。</b>门店、月份、排序横向排列，可滑动，比原来隐藏在弹层里的筛选更快触达，也更容易看出当前口径。</li>
+          <li><b>异常用左侧色条 + 标签双重标记。</b>不只靠颜色（色弱用户看得出），而且异常卡排在最前，避免被淹没在 86 条里。</li>
+          <li><b>卡片信息三层。</b>车牌（15px 粗）是识别主体，幅数（20px）是决策依据，工单号车型日期（12px 灰）是核对信息。原来三者的视觉权重几乎一样。</li>
+          <li><b>状态标签统一高度与描边。</b>取消圆角混用（原来 round 和默认混着），全部使用 999px + 1px 描边，暗色下不发灰。</li>
+        </ul>
+        <div class="chip-row"><span class="chip">纯结构改动</span><span class="chip">不改接口</span></div>
+      </div>
+    </div>
+
+    <!-- 屏 3 -->
+    <div class="shot">
+      <div class="phone"><div class="phone-inner">
+        <div class="statusbar"><span>9:41</span><span>5G · 86%</span></div>
+        <div class="screen">
+          <div class="topbar">
+            <div class="between">
+              <div class="row">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 5l-7 7 7 7"/></svg>
+                <div>
+                  <div class="shop" style="font-size:15px">粤E·D061WRO</div>
+                  <div class="brand">BYDEGD061WRO261110030</div>
+                </div>
+              </div>
+              <span class="badge b-warning">待审核</span>
+            </div>
+          </div>
+          <div class="pad">
+            <div class="card card-p">
+              <div class="kpi" style="border:0;padding:0;background:transparent">
+                <div><b class="num" style="font-size:28px">6.5</b><span>总幅数</span></div>
+                <div><b class="num">4</b><span>部位数</span></div>
+                <div><b class="num">1</b><span>新件</span></div>
+              </div>
+            </div>
+
+            <div class="sec-title">工单图片 <a href="#screens">3 张</a></div>
+            <div class="thumbs">
+              <div class="photo on"><span>1</span></div>
+              <div class="photo"><span>2</span></div>
+              <div class="photo"><span>3</span></div>
+            </div>
+
+            <div class="sec-title">部位清单 <a href="#screens">+ 添加</a></div>
+            <div class="card" style="overflow:hidden">
+              <div class="part">
+                <div class="n num">1</div>
+                <div class="nm"><b>后盖</b><span>rear_lid · 系数 1.0</span></div>
+                <div class="q"><b class="num">3.4</b><span>幅</span></div>
+              </div>
+              <div class="part">
+                <div class="n num">2</div>
+                <div class="nm"><b>前后杠</b><span>bumper · 系数 1.5</span></div>
+                <div class="q"><b class="num">1.5</b><span>幅</span></div>
+              </div>
+              <div class="part">
+                <div class="n num">3</div>
+                <div class="nm"><b>保险杠下段</b><span>原文「后内杠」· 按本店历史</span></div>
+                <div class="q"><b class="num">1.3</b><span>幅</span></div>
+              </div>
+              <div class="part">
+                <div class="n num">4</div>
+                <div class="nm"><b>后围板<span class="new">新件 +0.1</span></b><span>rear_panel · 系数 0.3</span></div>
+                <div class="q"><b class="num">0.3</b><span>幅</span></div>
+              </div>
+            </div>
+            <div style="height:16px"></div>
+          </div>
+        </div>
+        <div class="bottom">
+          <button class="ghost" type="button" style="flex:0 0 96px">退回</button>
+          <button class="cta" type="button">审核通过</button>
+        </div>
+      </div></div>
+      <div class="shot-notes">
+        <div class="idx">屏 03</div>
+        <h3>工单详情 · 审核</h3>
+        <ul class="why">
+          <li><b>审核动作固定在底部。</b>「退回 / 审核通过」常驻，不用滚到底再找。这是详情页最高频的决策动作，必须一直可见。</li>
+          <li><b>汇总数字集中在一处。</b>总幅数用全页唯一的 28px，部位数、新件数同排但更小，一眼就能判断「这条单子对不对」。</li>
+          <li><b>部位行显示「为什么是它」。</b>「保险杠下段」下方标注原文「后内杠」+ 按本店历史，让审核人知道匹配依据，而不是面对一个凭空冒出来的部位名。</li>
+          <li><b>新件加成显式标出。</b>「新件 +0.1」用绿色小徽标直接挂在部位名上，避免审核时才发现幅数被加过。</li>
+          <li><b>图片与清单上下分区。</b>顶部缩略图可横向滑动并高亮当前，部位清单独立成卡，和现有「上图下选」的心智一致。</li>
+        </ul>
+        <div class="chip-row"><span class="chip">审核场景</span><span class="chip">可解释性优先</span></div>
+      </div>
+    </div>
+
+    <!-- 屏 4 -->
+    <div class="shot">
+      <div class="phone"><div class="phone-inner">
+        <div class="statusbar"><span>9:41</span><span>5G · 86%</span></div>
+        <div class="screen">
+          <div class="zoom">
+            <div class="photo" style="border-radius:0"><span>图 1</span><em>双击放大 · 双指缩放</em></div>
+            <div class="zoom-bar"><b>100%</b><b>复位</b></div>
+          </div>
+          <div class="progress">
+            <span>核对 3 / 4</span>
+            <div class="bar"><i style="width:75%"></i></div>
+          </div>
+          <div class="card" style="margin:12px 16px;border-radius:12px;overflow:hidden">
+            <div class="match"><span class="k">图上原文</span><span class="v">后内杠</span></div>
+            <div class="match"><span class="k">系统部位</span><span class="v miss">未匹配</span></div>
+            <div class="match" style="border-bottom:0"><span class="k">幅数</span><span class="v num">1</span></div>
+          </div>
+          <div class="sug">
+            <div class="sug-h"><b>推测的参考部位</b> · 点一个即选用，本店会记住这个写法</div>
+            <button class="sug-item on" type="button"><span class="tag-first">首选</span><b>保险杠下段</b><span>业务习惯</span></button>
+            <button class="sug-item" type="button"><b>前后杠</b><span>本店常用 558 次</span></button>
+            <button class="sug-item" type="button"><b>杠饰条</b><span>字面相近</span></button>
+          </div>
+          <div style="height:8px"></div>
+        </div>
+        <div class="bottom">
+          <button class="ghost" type="button" style="flex:0 0 72px">跳过</button>
+          <button class="ghost" type="button" style="flex:0 0 88px">换部位</button>
+          <button class="cta" type="button">选用</button>
+        </div>
+      </div></div>
+      <div class="shot-notes">
+        <div class="idx">屏 04</div>
+        <h3>选部位工作台</h3>
+        <ul class="why">
+          <li><b>把现有功能按「一次一个决策」重新编排。</b>当前屏同时出现进度、原文、匹配状态、推荐列表、三个按钮，信息密度偏高；改为「进度条 → 三行核对 → 推荐 → 一个主按钮」的线性结构。</li>
+          <li><b>推荐项给出理由，不只给分数。</b>「首选 · 业务习惯」「本店常用 558 次」「字面相近」，让用户判断哪个对，而不是猜分数高低。</li>
+          <li><b>未匹配用文字而非只靠颜色。</b>「未匹配」三个字 + 橙色，即使色弱或强光下也读得出来。</li>
+          <li><b>底部按钮重排优先级。</b>「选用」是主操作（实心），「换部位」「跳过」降为描边按钮，避免三个同权按钮互相干扰。</li>
+          <li><b>图片区压缩到 300px。</b>给下方决策区留出空间，保证推荐列表在首屏内完整可见，不需要滚动。</li>
+        </ul>
+        <div class="chip-row"><span class="chip">已有功能重排</span><span class="chip">不改后端</span></div>
+      </div>
+    </div>
+
+    <!-- 屏 5 -->
+    <div class="shot">
+      <div class="phone"><div class="phone-inner">
+        <div class="statusbar"><span>9:41</span><span>5G · 86%</span></div>
+        <div class="screen">
+          <div class="topbar">
+            <div class="between">
+              <div><div class="shop">图片池</div><div class="brand">拍照后未匹配到工单的图片</div></div>
+              <span class="capsule">讯锐 ▾</span>
+            </div>
+          </div>
+          <div class="seg">
+            <span class="on">待识别 5</span>
+            <span>已匹配 12</span>
+            <span>失败 1</span>
+          </div>
+          <div class="pool">
+            <div class="photo"><i></i><span>12-05</span></div>
+            <div class="photo"><i></i><span>12-05</span></div>
+            <div class="photo bad"><i></i><span>12-04</span></div>
+            <div class="photo"><i></i><span>12-04</span></div>
+            <div class="photo ok"><i></i><span>12-03</span></div>
+            <div class="photo ok"><i></i><span>12-03</span></div>
+            <div class="photo"><i></i><span>12-03</span></div>
+            <div class="photo ok"><i></i><span>12-02</span></div>
+            <div class="photo ok"><i></i><span>12-02</span></div>
+          </div>
+        </div>
+        <div class="bottom">
+          <button class="ghost" type="button" style="flex:0 0 96px">全选</button>
+          <button class="cta" type="button">识别选中 5 张</button>
+        </div>
+      </div></div>
+      <div class="shot-notes">
+        <div class="idx">屏 05</div>
+        <h3>图片池 · 批量识别</h3>
+        <ul class="why">
+          <li><b>状态用色点 + 文字分段双重表达。</b>右上角小圆点表示状态，分段控件同时给出数量，不依赖单一颜色。</li>
+          <li><b>批量操作做成主按钮。</b>「识别选中 N 张」直接写出数量，用户知道会发生什么，不用先点进二级菜单。</li>
+          <li><b>每张图标日期。</b>排序依据可见，找「昨天那几张」不用逐张点开。</li>
+          <li><b>失败单列一类。</b>识别失败需要人工介入，和「待识别」混在一起容易被忽略。</li>
+        </ul>
+        <div class="chip-row"><span class="chip">批量场景</span><span class="chip">减少点开次数</span></div>
+      </div>
+    </div>
+
+  </section>
+
+  <!-- 4. 对照 -->
+  <section id="compare">
+    <h2>四、现状 vs 改后</h2>
+    <p class="lead">按「改造成本 / 收益」排列，前四行是本次方案的主张。</p>
+    <table class="cmp">
+      <thead><tr><th style="width:120px">维度</th><th>现状</th><th>改后</th></tr></thead>
+      <tbody>
+        <tr><td>首页定位</td><td class="old">数据仪表盘：3 组横幅 + 5 列宫格 + 5 张概览卡，同一指标重复出现</td><td>任务工作台：待办卡（3 类待办带动作）→ 拍照建单 → 常用 3 入口 → 本月 KPI 一行</td></tr>
+        <tr><td>颜色</td><td class="old">品牌蓝 + 青 / 紫 / 绿 / 红四套渐变 + 毛玻璃</td><td>中性底 + 品牌蓝（仅可操作 / 当前）+ 语义色（仅状态）</td></tr>
+        <tr><td>数字层级</td><td class="old">18–28px 粗体混用，处处强调</td><td>一屏一个 28px；关键数字 20px；其余 15/13/12px 分层</td></tr>
+        <tr><td>主操作</td><td class="old">埋在宫格第一个图标，热区 48px 但标签仅 12px</td><td>56px 整行实心按钮，首屏中部，拇指可达</td></tr>
+        <tr><td>列表操作栏</td><td class="old">筛选 / 车辆 / 图片池 / 导出 / 选择 五个同级按钮</td><td>搜索 + 「···」菜单；筛选改胶囊行；导出与批量 OCR 收进菜单</td></tr>
+        <tr><td>状态表达</td><td class="old">主要靠颜色与圆角标签</td><td>颜色 + 文字 + 位置三重编码，异常额外加左侧色条</td></tr>
+        <tr><td>匹配可解释性</td><td class="old">显示系统部位名，看不出依据</td><td>部位行标注原文与依据（「后内杠」· 按本店历史）</td></tr>
+        <tr><td>触控</td><td class="old">按钮高 40px，文字标签点击区不足</td><td>统一 48px 下限，主操作 52–56px，列表行 ≥ 56px</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- 5. 落地 -->
+  <section id="handoff">
+    <h2>五、落地建议</h2>
+    <p class="lead">建议按下面三步走，每一步都可独立上线、不依赖下一步。</p>
+    <div class="plan">
+      <div class="plan-card">
+        <span class="lvl">P0 · 令牌与收敛</span>
+        <ul>
+          <li>在 <code>var.less</code> 增补收敛后的语义色与灰阶（成功 <code>#16A34A</code>、警告 <code>#D97706</code>、异常 <code>#DC2626</code>）</li>
+          <li>清理首页与列表页的硬编码散色（<code>#d03050</code> / <code>#52c41a</code> / <code>#722ed1</code> / <code>#13c2c2</code> / <code>#ccc</code>）</li>
+          <li>移除渐变装饰与毛玻璃，阴影收敛为两级</li>
+          <li>统一触控下限 48px 与按钮高度</li>
+        </ul>
+      </div>
+      <div class="plan-card">
+        <span class="lvl">P1 · 首页与列表</span>
+        <ul>
+          <li>首页重构为「待办卡 + 主 CTA + 常用入口 + KPI 一行 + 最近工单」</li>
+          <li>列表页操作栏改造：搜索 + 菜单 + 筛选胶囊</li>
+          <li>异常卡左侧色条与排序前置</li>
+          <li>状态标签统一规格（描边 + 999px）</li>
+        </ul>
+      </div>
+      <div class="plan-card">
+        <span class="lvl">P2 · 详情与工作台</span>
+        <ul>
+          <li>详情页底部固定审核操作条</li>
+          <li>部位行补「原文 + 匹配依据」与新件徽标</li>
+          <li>选部位工作台按线性决策流重排，推荐项显示理由</li>
+          <li>图片池分段 + 色点 + 批量主按钮</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <div class="foot">
+    UI Designer · 2026-12-06 · 范围：仅 <code>mobile-h5</code>，后台管理端不在本次改造内。方案稿基于现有 <code>docs/DESIGN_TOKENS.md</code> 第 8 节扩展，保留品牌蓝 <code>#2563EB</code>；深色模式已适配，可点右上角切换。
+  </div>
+</div>
+
+<script>
+(function () {
+  var btn = document.getElementById('themeBtn');
+  var root = document.documentElement;
+  function apply(theme) {
+    root.setAttribute('data-theme', theme);
+    btn.textContent = theme === 'dark' ? '切换浅色' : '切换深色';
+  }
+  btn.addEventListener('click', function () {
+    apply(root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark');
+  });
+  // 列表状态 tab、推荐项可点选，便于快速预览交互
+  document.querySelectorAll('.tabs').forEach(function (tabs) {
+    tabs.addEventListener('click', function (e) {
+      var t = e.target.closest('.tab');
+      if (!t) return;
+      tabs.querySelectorAll('.tab').forEach(function (x) { x.classList.remove('on'); });
+      t.classList.add('on');
+    });
+  });
+  document.querySelectorAll('.sug').forEach(function (box) {
+    box.addEventListener('click', function (e) {
+      var it = e.target.closest('.sug-item');
+      if (!it) return;
+      box.querySelectorAll('.sug-item').forEach(function (x) { x.classList.remove('on'); });
+      it.classList.add('on');
+    });
+  });
+  document.querySelectorAll('.seg').forEach(function (seg) {
+    seg.addEventListener('click', function (e) {
+      var s = e.target.closest('span');
+      if (!s) return;
+      seg.querySelectorAll('span').forEach(function (x) { x.classList.remove('on'); });
+      s.classList.add('on');
+    });
+  });
+  document.querySelectorAll('.thumbs').forEach(function (box) {
+    box.addEventListener('click', function (e) {
+      var p = e.target.closest('.photo');
+      if (!p) return;
+      box.querySelectorAll('.photo').forEach(function (x) { x.classList.remove('on'); });
+      p.classList.add('on');
+    });
+  });
+})();
+</script>
+</body>
+</html>

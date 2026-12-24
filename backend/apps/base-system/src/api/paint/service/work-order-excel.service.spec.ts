@@ -1,8 +1,13 @@
-import { Test, TestingModule } from '@nestjs/testing';
 import { BadRequestException } from '@nestjs/common';
-import { PrismaService } from '@lib/shared/prisma/prisma.service';
-import { MetricsService } from '@lib/shared/metrics/metrics.service';
+import { Test, TestingModule } from '@nestjs/testing';
 import * as XLSX from 'xlsx';
+
+import { MetricsService } from '@lib/shared/metrics/metrics.service';
+import { PrismaService } from '@lib/shared/prisma/prisma.service';
+
+
+import { SealService } from '../seal/seal.service';
+
 import { WorkOrderExcelService, ExcelTemplateConfig } from './work-order-excel.service';
 import { WorkOrderService } from './work-order.service';
 
@@ -45,6 +50,7 @@ describe('WorkOrderExcelService', () => {
         WorkOrderExcelService,
         { provide: PrismaService, useValue: prisma },
         { provide: WorkOrderService, useValue: workOrderService },
+        { provide: SealService, useValue: { assertNotSealed: jest.fn().mockResolvedValue(undefined) } },
         { provide: MetricsService, useValue: { recordExcelImport: jest.fn(), recordWorkOrderCreation: jest.fn(), recordOcrRecognition: jest.fn() } },
       ],
     }).compile();
@@ -89,7 +95,7 @@ describe('WorkOrderExcelService', () => {
       const buffer = buildExcelBuffer();
       prisma.paintShop.findUnique.mockResolvedValue({ id: 'shop-1', excelTemplateConfig: null });
 
-      const result = await service.detectTemplateConfig(buffer, 'shop-1');
+      const result = await service.detectTemplateConfig(buffer);
 
       // 表头行应为 0-based 2（第3行）
       expect(result.headerRow).toBe(2);
@@ -104,7 +110,7 @@ describe('WorkOrderExcelService', () => {
       const buffer = buildExcelBuffer();
       prisma.paintShop.findUnique.mockResolvedValue({ id: 'shop-1', excelTemplateConfig: null });
 
-      const result = await service.detectTemplateConfig(buffer, 'shop-1');
+      const result = await service.detectTemplateConfig(buffer);
 
       expect(result.fields.date).toBe('B');
       expect(result.fields.carModel).toBe('C');
@@ -125,19 +131,19 @@ describe('WorkOrderExcelService', () => {
 
       prisma.paintShop.findUnique.mockResolvedValue({ id: 'shop-1', excelTemplateConfig: null });
 
-      await expect(service.detectTemplateConfig(buffer, 'shop-1')).rejects.toThrow(BadRequestException);
+      await expect(service.detectTemplateConfig(buffer)).rejects.toThrow(BadRequestException);
     });
 
     it('应保存识别到的模板配置到门店', async () => {
       const buffer = buildExcelBuffer();
-      const config = await service.detectTemplateConfig(buffer, 'shop-1');
+      const config = await service.detectTemplateConfig(buffer);
       prisma.paintShop.update.mockResolvedValue({});
 
       await service.saveTemplateConfig('shop-1', config);
 
       expect(prisma.paintShop.update).toHaveBeenCalledWith({
         where: { id: 'shop-1' },
-        data: { excelTemplateConfig: expect.any(String) },
+        data: expect.objectContaining({ excelTemplateConfig: expect.any(String) }),
       });
       // 验证保存的 JSON 可正确解析
       const savedCall = prisma.paintShop.update.mock.calls[0][0];

@@ -50,7 +50,8 @@ export function calculatePaintCount(input: PaintCountInput): PaintCountResult {
   return {
     quantity,
     newPartQuantity: newPartQty,
-    paintCount,
+    // 明细先四舍五入到 2 位（与 DB Decimal(x,2) 一致），保证明细之和等于工单总幅数
+    paintCount: roundHalfUp(paintCount, 2),
     specialPaintMultiplier,
   };
 }
@@ -319,12 +320,38 @@ export function roundHalfUp(value: number, decimals = 1): number {
 // ==================== 车牌归一化 ====================
 
 /**
- * 标准化车牌号：去前后空格 + 转大写
+ * 标准化车牌号：全角转半角，去间隔点（·/•/・）、空格、连字符后转大写
  * 与车辆主数据 `PaintVehicleService.normalizePlate` 保持完全一致，
- * 保证"按车牌去重统计车辆数"时同一台车只算一台。
+ * 保证「粤A·12345」「粤A 12345」「粤a12345」视为同一台车。
  */
 export function normalizePlateNumber(plate?: string | null): string {
-  return (plate || '').trim().toUpperCase();
+  return (plate || '')
+    .replace(/[\uFF01-\uFF5E]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
+    .replace(/[\s·•・\-]/g, '')
+    .toUpperCase();
+}
+
+/** 月份字符串是否为合法 yyyy-MM */
+export function isValidMonthString(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  const m = value.match(/^(\d{4})-(0[1-9]|1[0-2])$/);
+  if (!m) return false;
+  const year = Number(m[1]);
+  return year >= 2000 && year <= 2100;
+}
+
+/** 本地日期转 yyyy-MM（空日期返回 null） */
+export function monthFromDate(value?: Date | string | null): string | null {
+  if (!value) return null;
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return null;
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+/** 解析工单归属结算月：优先显式 settlementMonth，否则按工单日期兜底 */
+export function resolveOrderSettlementMonth(explicitMonth?: string | null, orderDate?: Date | string | null): string | null {
+  if (explicitMonth && explicitMonth.trim()) return explicitMonth.trim();
+  return monthFromDate(orderDate);
 }
 
 // ==================== 统计口径 ====================

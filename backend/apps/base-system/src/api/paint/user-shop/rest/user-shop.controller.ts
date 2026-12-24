@@ -7,8 +7,8 @@ import {
   Request,
   BadRequestException,
 } from '@nestjs/common';
-import { Throttle } from '@nestjs/throttler';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 import { Type } from 'class-transformer';
 import { IsArray, IsOptional, IsString } from 'class-validator';
 
@@ -34,6 +34,11 @@ class BindShopsDto {
 class UpdateTenureDto {
   @IsString()
   shopId: string;
+
+  /** 任期记录 ID（同一门店存在多段任期时精确指定，不传则取最近一段） */
+  @IsOptional()
+  @IsString()
+  tenureId?: string;
 
   /** 在岗开始时间（ISO 字符串），支持回填历史日期 */
   @IsString()
@@ -136,7 +141,7 @@ export class UserShopController {
     if (Number.isNaN(startAt.getTime()) || (endAt && Number.isNaN(endAt.getTime()))) {
       throw new BadRequestException('时间格式错误');
     }
-    await this.userShopService.updateTenure(userId, dto.shopId, startAt, endAt);
+    await this.userShopService.updateTenure(userId, dto.shopId, startAt, endAt, dto.tenureId);
     return ApiRes.ok();
   }
 }

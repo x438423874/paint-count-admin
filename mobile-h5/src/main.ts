@@ -6,6 +6,7 @@ import pinia from '@/stores'
 import 'virtual:uno.css'
 import '@/styles/app.less'
 import '@/styles/var.less'
+import '@/styles/ui.less'
 import { i18n } from '@/utils/i18n'
 
 // Vant 桌面端适配

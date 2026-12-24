@@ -18,6 +18,7 @@ import {
 import { bindUserShops, fetchUserBoundShops, updateUserShopTenure } from '@/service/api/paint';
 import type { UserBoundShop } from '@/service/api/paint';
 import { useShopOptions } from '@/hooks/business/use-shop-options';
+import { isSuperAdmin } from '@/utils/permission';
 
 interface Props {
   visible: boolean;
@@ -42,8 +43,27 @@ const checkedShopIds = ref<string[]>([]);
 const startAtMap = ref<Record<string, number | null>>({});
 const loading = ref(false);
 const submitting = ref(false);
+// 后端 paint/user-shop/user/:userId 绑定与在岗期调整接口仅超管可用
+const allowSave = computed(() => isSuperAdmin());
 
-const boundMap = computed(() => new Map(boundShops.value.map(s => [s.id, s])));
+const boundMap = computed(() => {
+  // 每个门店优先取「在岗中」的一段，其次取最近一段（后端已按 startAt 倒序返回）
+  const map = new Map<string, UserBoundShop>();
+  for (const s of boundShops.value) {
+    const cur = map.get(s.id);
+    if (!cur || (cur.endAt && !s.endAt)) map.set(s.id, s);
+  }
+  return map;
+});
+const tenuresByShopId = computed(() => {
+  const map = new Map<string, UserBoundShop[]>();
+  for (const s of boundShops.value) {
+    const list = map.get(s.id) || [];
+    list.push(s);
+    map.set(s.id, list);
+  }
+  return map;
+});
 /** 勾选了但当前不在岗（重新上岗或首次绑定）的门店，需要可选上岗时间 */
 const needStartAtIds = computed(() => checkedShopIds.value.filter(id => boundMap.value.get(id)?.endAt));
 
@@ -78,12 +98,15 @@ function formatDate(v?: string | null) {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
-function tenureText(shopId: string) {
-  const bound = boundMap.value.get(shopId);
+function tenureTextOf(bound?: UserBoundShop) {
   if (!bound) return '';
   const start = formatDate(bound.startAt);
   if (bound.endAt) return `离岗：${start} ~ ${formatDate(bound.endAt)}`;
   return `在岗：${start} 至今`;
+}
+
+function tenureText(shopId: string) {
+  return tenureTextOf(boundMap.value.get(shopId));
 }
 
 function handleClose() {
@@ -91,6 +114,10 @@ function handleClose() {
 }
 
 async function handleSave() {
+  if (!allowSave.value) {
+    message.warning('仅超级管理员可管理用户门店绑定');
+    return;
+  }
   submitting.value = true;
   try {
     // 仅对重新上岗/首次绑定的门店传自定义开始时间
@@ -129,13 +156,19 @@ const adjustVisible = ref(false);
 const adjustSubmitting = ref(false);
 const adjustForm = reactive({
   shopId: '',
+  tenureId: '' as string | undefined,
   shopName: '',
   startAt: null as number | null,
   endAt: null as number | null
 });
 
 function openAdjust(shop: UserBoundShop) {
+  if (!allowSave.value) {
+    message.warning('仅超级管理员可调整在岗期');
+    return;
+  }
   adjustForm.shopId = shop.id;
+  adjustForm.tenureId = shop.tenureId;
   adjustForm.shopName = shop.name;
   // 后端可能未返回在岗期（历史数据/接口异常），此时必须回退为 null，
   // 否则 DatePicker 收到 NaN 会在内部格式化时抛 RangeError: Invalid time value
@@ -147,6 +180,10 @@ function openAdjust(shop: UserBoundShop) {
 }
 
 async function handleAdjustSubmit() {
+  if (!allowSave.value) {
+    message.warning('仅超级管理员可调整在岗期');
+    return;
+  }
   if (!adjustForm.startAt) {
     message.error('请选择在岗开始时间');
     return;
@@ -161,7 +198,8 @@ async function handleAdjustSubmit() {
       props.userId as string,
       adjustForm.shopId,
       new Date(adjustForm.startAt).toISOString(),
-      adjustForm.endAt ? new Date(adjustForm.endAt).toISOString() : null
+      adjustForm.endAt ? new Date(adjustForm.endAt).toISOString() : null,
+      adjustForm.tenureId
     );
     if (error) {
       message.error('调整失败');
@@ -182,7 +220,7 @@ async function handleAdjustSubmit() {
   <NDrawer :show="visible" :width="520" placement="right" @update:show="(v: boolean) => emits('update:visible', v)">
     <NDrawerContent title="绑定门店（按在岗期授权数据）" closable>
       <div class="mb-12px flex items-center justify-between">
-        <span class="text-13px text-gray-500">
+        <span class="text-13px text-[var(--w-ink3)]">
           在岗 {{ checkedShopIds.length }} /
           {{ allShops.length }} 个门店；取消勾选保存后自动离岗留痕（仍可只读查看任期内数据）
         </span>
@@ -199,19 +237,19 @@ async function handleAdjustSubmit() {
           <div class="flex items-center justify-between">
             <NCheckbox :value="shop.id">
               <span class="ml-4px font-500">{{ shop.name }}</span>
-              <span class="ml-8px text-12px text-gray-400">（{{ shop.code }}）</span>
+              <span class="ml-8px text-12px text-[var(--w-ink4)]">（{{ shop.code }}）</span>
             </NCheckbox>
             <NSpace align="center" :size="6">
               <NTag size="small" :type="shop.status === 'ENABLED' ? 'success' : 'warning'">
                 {{ shop.brand }}
               </NTag>
               <template v-if="boundMap.get(shop.id)">
-                <NButton size="tiny" quaternary type="primary" @click="openAdjust(boundMap.get(shop.id)!)">
+                <NButton size="small" quaternary type="primary" @click="openAdjust(boundMap.get(shop.id)!)">
                   调整
                 </NButton>
                 <NButton
                   v-if="!boundMap.get(shop.id)!.endAt"
-                  size="tiny"
+                  size="small"
                   quaternary
                   type="warning"
                   @click="openAdjust(boundMap.get(shop.id)!)"
@@ -230,7 +268,7 @@ async function handleAdjustSubmit() {
             >
               {{ tenureText(shop.id) }}
             </NTag>
-            <span v-if="needStartAtIds.includes(shop.id)" class="ml-8px text-12px text-gray-500">
+            <span v-if="needStartAtIds.includes(shop.id)" class="ml-8px text-12px text-[var(--w-ink3)]">
               上岗时间
               <NDatePicker
                 v-model:value="startAtMap[shop.id]"
@@ -242,13 +280,25 @@ async function handleAdjustSubmit() {
               />
             </span>
           </div>
+          <div v-if="(tenuresByShopId.get(shop.id)?.length || 0) > 1" class="mt-6px flex flex-col gap-4px pl-24px">
+            <div
+              v-for="t in tenuresByShopId.get(shop.id) || []"
+              :key="t.tenureId || t.id"
+              class="flex items-center justify-between text-12px"
+            >
+              <NTag size="small" :type="t.endAt ? 'default' : 'success'" :bordered="false">
+                {{ tenureTextOf(t) }}
+              </NTag>
+              <NButton size="tiny" quaternary type="primary" @click="openAdjust(t)">调整此段</NButton>
+            </div>
+          </div>
         </div>
       </NCheckboxGroup>
 
       <template #footer>
         <NSpace>
           <NButton @click="handleClose">取消</NButton>
-          <NButton type="primary" :loading="submitting" @click="handleSave">保存</NButton>
+          <NButton type="primary" :loading="submitting" :disabled="!allowSave" @click="handleSave">保存</NButton>
         </NSpace>
       </template>
     </NDrawerContent>
@@ -267,14 +317,14 @@ async function handleAdjustSubmit() {
             placeholder="留空表示在岗中"
           />
         </NFormItem>
-        <p class="text-12px text-gray-400">
+        <p class="text-12px text-[var(--w-ink4)]">
           调整后该用户的数据可见范围按新在岗期生效（按结算月份归属，工单录入月份与结算月份需都在任期内）。
         </p>
       </NForm>
       <template #footer>
         <NSpace justify="end">
           <NButton @click="adjustVisible = false">取消</NButton>
-          <NButton type="primary" :loading="adjustSubmitting" @click="handleAdjustSubmit">确认</NButton>
+          <NButton type="primary" :loading="adjustSubmitting" :disabled="!allowSave" @click="handleAdjustSubmit">确认</NButton>
         </NSpace>
       </template>
     </NModal>

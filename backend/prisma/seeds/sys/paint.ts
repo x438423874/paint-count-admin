@@ -20,7 +20,8 @@ const PAINT_MENUS = [
     { id: 110, menuType: 'menu', menuName: 'paint_vehicle', iconType: 1, icon: 'mdi:car-key', routeName: 'paint_vehicle', routePath: '/paint/vehicle', component: 'view.paint_vehicle', pathParam: null, status: 'ENABLED', activeMenu: null, hideInMenu: false, pid: 100, order: 1, i18nKey: 'route.paint_vehicle', keepAlive: false, constant: false, href: null, multiTab: false, createdBy: '-1' },
     { id: 111, menuType: 'menu', menuName: 'paint_pending-image', iconType: 1, icon: 'mdi:image-multiple-outline', routeName: 'paint_pending-image', routePath: '/paint/pending-image', component: 'view.paint_pending-image', pathParam: null, status: 'ENABLED', activeMenu: null, hideInMenu: false, pid: 100, order: 8, i18nKey: 'route.paint_pending-image', keepAlive: false, constant: false, href: null, multiTab: false, createdBy: '-1' },
     { id: 112, menuType: 'menu', menuName: 'paint_seal', iconType: 1, icon: 'mdi:lock-check', routeName: 'paint_seal', routePath: '/paint/seal', component: 'view.paint_seal', pathParam: null, status: 'ENABLED', activeMenu: null, hideInMenu: false, pid: 100, order: 99, i18nKey: 'route.paint_seal', keepAlive: false, constant: false, href: null, multiTab: false, createdBy: '-1' },
-    { id: 113, menuType: 'menu', menuName: 'paint_adjustment', iconType: 1, icon: 'mdi:calculator-variant', routeName: 'paint_adjustment', routePath: '/paint/adjustment', component: 'view.paint_adjustment', pathParam: null, status: 'ENABLED', activeMenu: null, hideInMenu: false, pid: 100, order: 7, i18nKey: 'route.paint_adjustment', keepAlive: true, constant: false, href: null, multiTab: false, createdBy: 'System' }
+    { id: 113, menuType: 'menu', menuName: 'paint_adjustment', iconType: 1, icon: 'mdi:calculator-variant', routeName: 'paint_adjustment', routePath: '/paint/adjustment', component: 'view.paint_adjustment', pathParam: null, status: 'ENABLED', activeMenu: null, hideInMenu: false, pid: 100, order: 7, i18nKey: 'route.paint_adjustment', keepAlive: true, constant: false, href: null, multiTab: false, createdBy: 'System' },
+    { id: 155, menuType: 'menu', menuName: 'paint_ocr-alias', iconType: 1, icon: 'mdi:text-recognition', routeName: 'paint_ocr-alias', routePath: '/paint/ocr-alias', component: 'view.paint_ocr-alias', pathParam: null, status: 'ENABLED', activeMenu: null, hideInMenu: false, pid: 100, order: 9, i18nKey: 'route.paint_ocr-alias', keepAlive: false, constant: false, href: null, multiTab: false, createdBy: '-1' }
 ];
 
 const PAINT_ROLE_MENUS: { roleId: string; menuId: number; domain: string }[] = [
@@ -36,6 +37,7 @@ const PAINT_ROLE_MENUS: { roleId: string; menuId: number; domain: string }[] = [
     { roleId: '1', menuId: 111, domain: 'built-in' },
     { roleId: '1', menuId: 112, domain: 'built-in' },
     { roleId: '1', menuId: 113, domain: 'built-in' },
+    { roleId: '1', menuId: 155, domain: 'built-in' },
     { roleId: '10', menuId: 109, domain: 'built-in' },
     { roleId: '10', menuId: 110, domain: 'built-in' },
     { roleId: '10', menuId: 111, domain: 'built-in' },
@@ -194,10 +196,11 @@ const PAINT_CASBIN: { role: string; resource: string; action: string; domain: st
 ];
 
 export const initPaint = async () => {
-  // 1) 菜单（按 id upsert）
+  // 1) 菜单（按 id upsert：更新同步可编辑字段，避免图标/排序/隐藏状态改动只在首次生效）
   for (const m of PAINT_MENUS) {
-    const { createdAt: _c, updatedAt: _u, ...data } = m as any;
-    await prisma.sysMenu.upsert({ where: { id: m.id }, update: {}, create: data });
+    const { createdAt: _c, updatedAt: _u, id: _id, createdBy, ...mutableFields } = m as any;
+    const updateData = { ...mutableFields, updatedBy: '-1' };
+    await prisma.sysMenu.upsert({ where: { id: m.id }, update: updateData, create: { id: m.id, createdBy, ...mutableFields } as any });
   }
 
   // 2) 角色菜单（复合主键 upsert）
@@ -291,5 +294,5 @@ export const initPaint = async () => {
       boundCount++;
     }
   }
-  console.log('[paint] 菜单 12、角色菜单 52、按钮 ' + uniquePerms.length + ' 个、新增绑定 ' + boundCount + ' 条');
+  console.log('[paint] 菜单 ' + PAINT_MENUS.length + '、按钮 ' + uniquePerms.length + ' 个、新增绑定 ' + boundCount + ' 条');
 };

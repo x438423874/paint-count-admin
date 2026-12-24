@@ -1,13 +1,17 @@
 <script setup lang="ts">
 import { getStatisticsOverview, getWorkOrderPage, getLatestSettlementMonth } from '@/api/paint'
 import type { StatisticsOverview, PaintWorkOrder, PageResult } from '@/api/types/paint'
-import { canEdit as canEditRole, canManageVehicle } from '@/utils/permission'
+import { canAccessPendingImage, canAccessVehicle, canCreateWorkOrder } from '@/utils/permission'
 import { monthInTenure, latestTenureMonth, getMyScopeCached } from '@/utils/tenure'
 import type { MyScope } from '@/api/paint'
 import { useShopOptions } from '@/composables/useShopOptions'
+import { useUserStore } from '@/stores'
 
-const allowEdit = canEditRole()
-const allowVehicle = canManageVehicle()
+// 权限点异步加载完成后需自动刷新入口显隐，使用 computed 而非一次性取值
+const allowEdit = computed(() => canCreateWorkOrder())
+const allowVehicle = computed(() => canAccessVehicle())
+const allowImagePool = computed(() => canAccessPendingImage())
+const userStore = useUserStore()
 
 const currentMonth = computed(() => {
   const now = new Date()
@@ -16,19 +20,77 @@ const currentMonth = computed(() => {
 
 const router = useRouter()
 // 门店走 dict store 共享缓存，全应用只请求一次（原为每页各自 getShopList）
-const { shops, ensureShops } = useShopOptions()
+const { shops, ensureShops, getShopName } = useShopOptions()
 const selectedShopId = ref('')
 const shopName = ref('全部门店')
 const recentOrders = ref<PaintWorkOrder[]>([])
+const orderTotal = ref(0)
 const overview = ref<StatisticsOverview | null>(null)
 const loading = ref(false)
 const refreshing = ref(false)
+// 四态（V2 P0-2）：分别记录统计 / 最近工单失败，保留上次成功数据，不渲染假 0（F03）
+const overviewError = ref(false)
+const orderError = ref(false)
 
 const scope = ref<MyScope | null>(null)
 
 const selectedMonth = ref(currentMonth.value)
 const showShopPicker = ref(false)
 const showMonthPicker = ref(false)
+
+// 单门店账号：范围条门店显示为静态文本（无箭头），并自动选中该门店
+const singleShop = computed(() => {
+  if (scope.value?.kind === 'tenure' && scope.value.shops.length === 1)
+    return scope.value.shops[0]
+  if (shops.value.length === 1)
+    return { shopId: shops.value[0].id, shopName: shops.value[0].name }
+  return null
+})
+const canSwitchShop = computed(() => !singleShop.value && shops.value.length > 1)
+
+const greeting = computed(() => {
+  const h = new Date().getHours()
+  if (h < 6) return '夜深了'
+  if (h < 12) return '上午好'
+  if (h < 18) return '下午好'
+  return '晚上好'
+})
+
+const displayName = computed(() => {
+  const info = userStore.userInfo as any
+  return info.nickname || info.username || '师傅'
+})
+
+const avatarChar = computed(() => (displayName.value || '我').slice(0, 1))
+
+const roleLabel = computed(() => {
+  const roles: string[] = (userStore.userInfo as any).roles || []
+  const map: Record<string, string> = {
+    ROLE_SUPER: '超级管理员',
+    R_SUPER: '超级管理员',
+    ROLE_ADMIN: '管理员',
+    ROLE_SHOP_ADMIN: '门店管理员',
+    ROLE_SHOP_STAFF: '门店员工',
+    ROLE_FINANCE: '财务',
+    ROLE_VIEWER: '只读用户',
+  }
+  for (const r of roles) {
+    if (map[r]) return map[r]
+  }
+  return roles[0] || '门店成员'
+})
+
+const monthTag = computed(() => {
+  const m = selectedMonth.value
+  if (!m) return ''
+  const mm = Number(m.split('-')[1])
+  return `${mm} 月结算`
+})
+
+const todoTotal = computed(() => {
+  if (!overview.value) return 0
+  return Number(overview.value.pendingOrders || 0) + Number(overview.value.abnormalOrders || 0)
+})
 
 async function initDefaultMonth() {
   try {
@@ -44,28 +106,49 @@ async function initDefaultMonth() {
   }
 }
 
+function initSingleShop() {
+  if (singleShop.value) {
+    selectedShopId.value = singleShop.value.shopId
+    shopName.value = singleShop.value.shopName || getShopName(singleShop.value.shopId)
+  }
+}
+
+// 请求序号：快速切换门店/月份时只接受最后一次响应（V2 P0-2）
+let reqSeq = 0
+
 async function loadData() {
+  const seq = ++reqSeq
   loading.value = true
-  try {
-    const [orderRes, overviewRes] = await Promise.all([
-      getWorkOrderPage({
-        current: 1,
-        size: 5,
-        settlementMonth: selectedMonth.value,
-        ...(selectedShopId.value ? { shopId: selectedShopId.value } : {}),
-      }),
-      getStatisticsOverview(selectedMonth.value, selectedShopId.value || undefined),
-    ])
-    const pageData = orderRes as any as PageResult<PaintWorkOrder>
+  const params = {
+    settlementMonth: selectedMonth.value,
+    ...(selectedShopId.value ? { shopId: selectedShopId.value } : {}),
+  }
+  const [orderRes, overviewRes] = await Promise.allSettled([
+    getWorkOrderPage({ current: 1, size: 3, lite: true, ...params }),
+    getStatisticsOverview(selectedMonth.value, selectedShopId.value || undefined),
+  ])
+  if (seq !== reqSeq)
+    return
+
+  if (overviewRes.status === 'fulfilled') {
+    overview.value = (overviewRes.value as any as StatisticsOverview) || null
+    overviewError.value = false
+  }
+  else {
+    // 失败保留上次成功数据，标记更新失败（无旧数据时显示错误卡，不渲染 0）
+    overviewError.value = true
+  }
+
+  if (orderRes.status === 'fulfilled') {
+    const pageData = orderRes.value as any as PageResult<PaintWorkOrder>
     recentOrders.value = pageData.records || []
-    overview.value = (overviewRes as any as StatisticsOverview) || null
+    orderTotal.value = Number((pageData as any).total || recentOrders.value.length || 0)
+    orderError.value = false
   }
-  catch {
-    // 加载失败保持默认空值
+  else {
+    orderError.value = true
   }
-  finally {
-    loading.value = false
-  }
+  loading.value = false
 }
 
 async function onRefresh() {
@@ -76,8 +159,7 @@ async function onRefresh() {
 
 function onShopConfirm(value: string) {
   selectedShopId.value = value
-  const shop = shops.value.find(s => s.id === value)
-  shopName.value = shop?.name || '全部门店'
+  shopName.value = value ? getShopName(value) : '全部门店'
   loadData()
 }
 
@@ -86,8 +168,8 @@ function onMonthConfirm(month: string) {
   loadData()
 }
 
-function goToCreate() {
-  router.push({ name: 'WorkOrderCreate' })
+function goManualCreate() {
+  router.push({ name: 'WorkOrderCreate', query: { mode: 'manual' } })
 }
 
 function goToOrderList() {
@@ -110,6 +192,14 @@ function goToImagePool() {
   router.push({ name: 'PendingImage' })
 }
 
+function goToLog() {
+  router.push('/work-order-log')
+}
+
+function goToProfile() {
+  router.push({ name: 'Profile' })
+}
+
 // 携带状态筛选跳转工单列表（工单页 onMounted/onActivated 读取该标记）
 function goToOrderListWithStatus(status?: string) {
   if (status) sessionStorage.setItem('work-order-status-query', status)
@@ -118,7 +208,14 @@ function goToOrderListWithStatus(status?: string) {
 
 function formatOrderDate(dateStr?: string) {
   if (!dateStr) return '-'
-  return dateStr.slice(0, 10)
+  return dateStr.slice(5, 10)
+}
+
+function orderMeta(order: PaintWorkOrder) {
+  const parts = [order.carModel || '-', formatOrderDate(order.orderDate)]
+  if (!selectedShopId.value && (order as any).shop?.name)
+    parts.push((order as any).shop.name)
+  return parts.join(' · ')
 }
 
 function formatCount(val?: number | string | null) {
@@ -132,6 +229,7 @@ function formatCount(val?: number | string | null) {
 onMounted(async () => {
   scope.value = await getMyScopeCached()
   await ensureShops()
+  initSingleShop()
   await initDefaultMonth()
   loadData()
 })
@@ -140,248 +238,220 @@ onMounted(async () => {
 <template>
   <div class="home-page">
     <van-pull-refresh v-model="refreshing" @refresh="onRefresh">
-      <!-- 顶部蓝色区域 -->
-      <div class="header">
-        <div class="header-content">
-          <div class="header-top">
-            <div class="greeting">
-              <div class="greeting-text">
-                喷漆幅数管理
-              </div>
-              <div class="greeting-sub">
-                {{ shopName }} · {{ selectedMonth }}
-              </div>
-            </div>
-            <div class="header-actions">
-              <div class="action-pill" @click="showShopPicker = true">
-                <van-icon name="shop-o" color="#fff" size="13" />
-                <span>{{ shopName }}</span>
-                <van-icon name="arrow-down" color="rgba(255,255,255,0.7)" size="10" />
-              </div>
-              <div class="action-pill" @click="showMonthPicker = true">
-                <van-icon name="calendar-o" color="#fff" size="13" />
-                <span>{{ selectedMonth }}</span>
-                <van-icon name="arrow-down" color="rgba(255,255,255,0.7)" size="10" />
-              </div>
-            </div>
+      <div class="home-inner">
+        <!-- 品牌行 -->
+        <header class="home-head">
+          <div class="brand-row">
+            <span class="brand-mark">
+              <van-icon name="brush-o" size="16" />
+            </span>
+            <span class="brand-name">漆账本</span>
+            <button type="button" class="avatar" aria-label="进入我的" @click="goToProfile">
+              <span class="avatar-circle">{{ avatarChar }}</span>
+            </button>
           </div>
+          <h1 class="greet">
+            {{ greeting }}，{{ displayName }}
+          </h1>
+          <div class="greet-sub">
+            {{ roleLabel }}<template v-if="shopName"> · {{ shopName }}</template>
+          </div>
+        </header>
 
-          <!-- 核心数据横幅 -->
-          <div class="hero-stats">
-            <div class="hero-item">
-              <div class="hero-value">
-                {{ formatCount(overview?.totalPaintCount) }}
-              </div>
-              <div class="hero-label">
-                总幅数
-              </div>
-            </div>
-            <div class="hero-divider" />
-            <div class="hero-item">
-              <div class="hero-value">
-                {{ overview?.totalOrders || 0 }}
-              </div>
-              <div class="hero-label">
-                工单数
-              </div>
-            </div>
-            <div class="hero-divider" />
-            <div class="hero-item">
-              <div class="hero-value">
-                {{ overview?.pendingOrders || 0 }}
-              </div>
-              <div class="hero-label">
-                待审核
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
+        <!-- 范围条：门店 / 月份 -->
+        <AppContextBar
+          :shop-name="shopName"
+          :month="selectedMonth"
+          :can-switch-shop="canSwitchShop"
+          @shop="showShopPicker = true"
+          @month="showMonthPicker = true"
+        />
 
-      <!-- 待办横幅 -->
-      <div class="todo-banner">
-        <div class="todo-item" @click="goToOrderListWithStatus('PENDING')">
-          <span class="todo-value todo-warning">{{ overview?.pendingOrders || 0 }}</span>
-          <span class="todo-label">待审核</span>
-        </div>
-        <div class="todo-divider" />
-        <div class="todo-item" @click="goToOrderListWithStatus('ABNORMAL')">
-          <span class="todo-value todo-danger">{{ overview?.abnormalOrders || 0 }}</span>
-          <span class="todo-label">异常</span>
-        </div>
-      </div>
-
-      <!-- 功能宫格 -->
-      <div class="func-grid">
-        <div v-if="allowEdit" class="func-item" @click="goToCreate">
-          <div class="func-icon func-primary">
-            <van-icon name="photograph" size="22" color="#fff" />
-          </div>
-          <span class="func-label">拍照建单</span>
-        </div>
-        <div class="func-item" @click="goToOrderList">
-          <div class="func-icon func-info">
-            <van-icon name="orders-o" size="22" color="#fff" />
-          </div>
-          <span class="func-label">工单列表</span>
-        </div>
-        <div v-if="allowVehicle" class="func-item" @click="goToVehicle">
-          <div class="func-icon func-success">
-            <van-icon name="logistics" size="22" color="#fff" />
-          </div>
-          <span class="func-label">车辆管理</span>
-        </div>
-        <div v-if="allowEdit" class="func-item" @click="goToImagePool">
-          <div class="func-icon func-warning">
-            <van-icon name="photo-o" size="22" color="#fff" />
-          </div>
-          <span class="func-label">图片池</span>
-        </div>
-      </div>
-
-      <!-- 数据分析入口 -->
-      <div class="data-card" @click="goToStatistics">
-        <div class="data-text">
-          <div class="data-title">
-            数据统计
-          </div>
-          <div class="data-desc">
-            月度幅数 · 门店 · 部位分析
-          </div>
-        </div>
-        <van-icon name="chart-trending-o" size="28" color="#fff" />
-      </div>
-
-      <!-- 状态概览 -->
-      <div class="section">
-        <div class="section-header">
-          <div class="section-title">
-            本月概览
-          </div>
-          <div class="section-more" @click="goToStatistics">
-            更多
-            <van-icon name="arrow" size="12" />
-          </div>
-        </div>
-        <div class="overview-grid">
-          <div class="overview-card" @click="goToOrderListWithStatus('AUDITED')">
-            <div class="overview-icon audited">
-              <van-icon name="passed" size="18" color="var(--color-primary)" />
-            </div>
-            <div class="overview-info">
-              <div class="overview-value">
-                {{ overview?.auditedOrders || 0 }}
-              </div>
-              <div class="overview-label">
-                已审核
-              </div>
-            </div>
-          </div>
-          <div class="overview-card" @click="goToOrderListWithStatus('SETTLED')">
-            <div class="overview-icon settled">
-              <van-icon name="balance-pay" size="18" color="#52c41a" />
-            </div>
-            <div class="overview-info">
-              <div class="overview-value">
-                {{ overview?.settledOrders || 0 }}
-              </div>
-              <div class="overview-label">
-                已结算
-              </div>
-            </div>
-          </div>
-          <div class="overview-card" @click="goToOrderListWithStatus('ABNORMAL')">
-            <div class="overview-icon abnormal">
-              <van-icon name="warning-o" size="18" color="var(--color-error)" />
-            </div>
-            <div class="overview-info">
-              <div class="overview-value">
-                {{ overview?.abnormalOrders || 0 }}
-              </div>
-              <div class="overview-label">
-                异常
-              </div>
-            </div>
-          </div>
-          <div class="overview-card" @click="goToStatistics">
-            <div class="overview-icon rate">
-              <van-icon name="chart-o" size="18" color="var(--color-warning)" />
-            </div>
-            <div class="overview-info">
-              <div class="overview-value">
-                {{ overview?.settlementRate || 0 }}%
-              </div>
-              <div class="overview-label">
-                结算率
-              </div>
-            </div>
-          </div>
-          <div class="overview-card" @click="goToOrderList">
-            <div class="overview-icon rework">
-              <van-icon name="replay" size="18" color="#d03050" />
-            </div>
-            <div class="overview-info">
-              <div class="overview-value">
-                {{ overview?.reworkOrders || 0 }}
-              </div>
-              <div class="overview-label">
-                返工
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- 最近工单 -->
-      <div class="section">
-        <div class="section-header">
-          <div class="section-title">
-            最近工单
-          </div>
-          <div class="section-more" @click="goToOrderList">
-            查看全部
-            <van-icon name="arrow" size="12" />
-          </div>
-        </div>
-
-        <div v-if="loading" class="loading-wrap">
+        <!-- 主面板 -->
+        <div v-if="loading && !overview && !overviewError" class="hero hero-skeleton">
           <van-skeleton title :row="3" />
         </div>
-
-        <AppEmpty v-else-if="recentOrders.length === 0" description="暂无工单数据" />
-
-        <div v-else class="order-list">
-          <div
-            v-for="order in recentOrders"
-            :key="order.id"
-            class="order-card"
-            @click="goToOrderDetail(order.id)"
-          >
-            <div class="order-left">
-              <div class="order-plate">
-                {{ order.plateNumber || '未识别' }}
-              </div>
-              <div class="order-no">
-                {{ order.orderNo || '-' }}
-              </div>
-              <div class="order-meta">
-                <span>{{ order.carModel || '-' }}</span>
-                <span class="meta-dot">·</span>
-                <span>{{ formatOrderDate(order.orderDate) }}</span>
-              </div>
+        <div v-else-if="overviewError && !overview" class="error-card">
+          <div class="err-ico">
+            <van-icon name="warning-o" size="22" />
+          </div>
+          <div class="err-main">
+            <b>本月数据加载失败</b>
+            <span>请检查网络后重试，当前不显示任何统计数字</span>
+          </div>
+          <button type="button" class="cc-btn sec sm" @click="loadData">
+            重试
+          </button>
+        </div>
+        <section v-else-if="overview" class="hero">
+          <div class="hero-top">
+            <span class="hero-label">本月总幅数</span>
+            <span class="hero-tag">{{ monthTag }}</span>
+          </div>
+          <div class="hero-num">
+            {{ formatCount(overview.totalPaintCount) }}<small>幅</small>
+          </div>
+          <div class="hero-meta">
+            <div>
+              <b>{{ overview.totalOrders || 0 }}</b>
+              <span>工单</span>
             </div>
-            <div class="order-right">
-              <OrderStatusTag :status="order.status" size="medium" round />
-              <div class="order-count">
-                <span class="count-value">{{ order.totalPaintCount }}</span>
-                <span class="count-unit">幅</span>
-              </div>
+            <div>
+              <b>{{ overview.settledOrders || 0 }}</b>
+              <span>已结算</span>
+            </div>
+            <div>
+              <b>{{ overview.settlementRate || 0 }}%</b>
+              <span>结算率</span>
             </div>
           </div>
+        </section>
+
+        <!-- 有旧数据但刷新失败：保留旧内容 + 更新失败提示 -->
+        <button
+          v-if="overviewError && overview"
+          type="button"
+          class="retry-strip"
+          @click="loadData"
+        >
+          <van-icon name="warning-o" size="14" />
+          <span>数据更新失败，当前显示上次结果 · 点击重试</span>
+        </button>
+
+        <!-- 需要处理 -->
+        <template v-if="overview">
+          <div class="cc-sec">
+            <h2>
+              需要处理
+              <span v-if="todoTotal > 0" class="cnt">{{ todoTotal }}</span>
+            </h2>
+          </div>
+
+          <template v-if="todoTotal > 0">
+            <button
+              v-if="overview.pendingOrders > 0"
+              type="button"
+              class="task"
+              @click="goToOrderListWithStatus('PENDING')"
+            >
+              <span class="task-ico orange">
+                <van-icon name="clock-o" size="19" />
+              </span>
+              <span class="task-main">
+                <span class="task-title"><b>{{ overview.pendingOrders }}</b> 单待审核</span>
+                <span class="task-sub">审核通过后才能进入结算</span>
+              </span>
+              <span class="task-go">去审核 <van-icon name="arrow" size="13" /></span>
+            </button>
+            <button
+              v-if="overview.abnormalOrders > 0"
+              type="button"
+              class="task"
+              @click="goToOrderListWithStatus('ABNORMAL')"
+            >
+              <span class="task-ico red">
+                <van-icon name="warning-o" size="19" />
+              </span>
+              <span class="task-main">
+                <span class="task-title"><b>{{ overview.abnormalOrders }}</b> 单异常</span>
+                <span class="task-sub">需补充异常原因并核实</span>
+              </span>
+              <span class="task-go">去处理 <van-icon name="arrow" size="13" /></span>
+            </button>
+          </template>
+          <div v-else class="task task-clear">
+            <span class="task-ico green">
+              <van-icon name="passed" size="19" />
+            </span>
+            <span class="task-main">
+              <span class="task-title">待办已清空</span>
+              <span class="task-sub">本月没有待审核或异常工单</span>
+            </span>
+          </div>
+        </template>
+
+        <!-- 手动录入（文字次级入口；主 CTA 为底栏中央建单键） -->
+        <div v-if="allowEdit" class="cta-block">
+          <button type="button" class="link-btn" @click="goManualCreate">
+            <van-icon name="edit" size="16" />
+            手动录入工单
+            <van-icon name="arrow" size="13" />
+          </button>
+        </div>
+
+        <!-- 常用工具 -->
+        <div class="cc-sec">
+          <h2>常用工具</h2>
+        </div>
+        <div class="tools">
+          <button v-if="allowImagePool" type="button" class="tool" @click="goToImagePool">
+            <span class="tool-ico"><van-icon name="photo-o" size="19" /></span>
+            图片池
+          </button>
+          <button v-if="allowVehicle" type="button" class="tool" @click="goToVehicle">
+            <span class="tool-ico"><van-icon name="logistics" size="19" /></span>
+            车辆管理
+          </button>
+          <button type="button" class="tool" @click="goToStatistics">
+            <span class="tool-ico"><van-icon name="chart-trending-o" size="19" /></span>
+            数据统计
+          </button>
+          <button type="button" class="tool" @click="goToLog">
+            <span class="tool-ico"><van-icon name="records" size="19" /></span>
+            操作日志
+          </button>
+        </div>
+
+        <!-- 最近工单 -->
+        <div class="cc-sec">
+          <h2>最近工单</h2>
+          <button type="button" class="more" @click="goToOrderList">
+            全部{{ orderTotal ? ` ${orderTotal} 单` : '' }}
+            <van-icon name="arrow" size="12" />
+          </button>
+        </div>
+
+        <div v-if="loading && !recentOrders.length && !orderError" class="ticket-list">
+          <van-skeleton v-for="i in 2" :key="i" title :row="2" class="ticket-skeleton" />
+        </div>
+        <div v-else-if="orderError && !recentOrders.length" class="error-card">
+          <div class="err-ico">
+            <van-icon name="warning-o" size="22" />
+          </div>
+          <div class="err-main">
+            <b>最近工单加载失败</b>
+            <span>请检查网络后重试</span>
+          </div>
+          <button type="button" class="cc-btn sec sm" @click="loadData">
+            重试
+          </button>
+        </div>
+        <div v-else-if="!recentOrders.length" class="cc-card empty-card">
+          <AppEmpty
+            description="本月暂无工单"
+            hint="点击底栏中央「建单」拍照上传，或手动录入工单"
+            icon="orders-o"
+          />
+        </div>
+        <div v-else class="ticket-list">
+          <AppOrderTicket
+            v-for="order in recentOrders"
+            :key="order.id"
+            :order="order"
+            :meta="orderMeta(order)"
+            @click="goToOrderDetail(order.id)"
+          />
+          <button
+            v-if="orderError"
+            type="button"
+            class="retry-strip"
+            @click="loadData"
+          >
+            <van-icon name="warning-o" size="14" />
+            <span>列表更新失败，当前显示上次结果 · 点击重试</span>
+          </button>
         </div>
       </div>
-
-      <div style="height: 80px;" />
     </van-pull-refresh>
 
     <!-- 门店选择器 -->
@@ -408,371 +478,433 @@ onMounted(async () => {
 .home-page {
   min-height: 100vh;
   background: var(--color-bg);
-  padding-bottom: 80px;
 }
 
-.header {
-  background: linear-gradient(135deg, var(--color-primary) 0%, color-mix(in srgb, var(--color-primary) 60%, #fff) 100%);
-  border-radius: 0 0 24px 24px;
-  padding: 44px 16px 24px;
-  color: #fff;
+.home-inner {
+  padding: calc(8px + env(safe-area-inset-top)) 16px calc(96px + env(safe-area-inset-bottom));
 }
 
-.header-top {
+.home-head {
+  padding-top: 4px;
+}
+
+.brand-row {
   display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  margin-bottom: 24px;
-}
-
-.greeting-text {
-  font-size: 22px;
-  font-weight: 700;
-  margin-bottom: 6px;
-}
-
-.greeting-sub {
-  font-size: 13px;
-  color: rgba(255, 255, 255, 0.75);
-}
-
-.header-actions {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
+  align-items: center;
   gap: 8px;
 }
 
-.action-pill {
+.brand-mark {
   display: flex;
   align-items: center;
-  gap: 5px;
-  background: rgba(255, 255, 255, 0.15);
-  border-radius: 16px;
-  padding: 5px 10px;
-  font-size: 12px;
-  color: #fff;
-  backdrop-filter: blur(10px);
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  background: var(--signal-action);
+  color: var(--text-invert);
 }
 
-.hero-stats {
-  display: flex;
-  justify-content: space-around;
-  align-items: center;
-  background: rgba(255, 255, 255, 0.12);
-  border-radius: 16px;
-  padding: 18px 12px;
-  backdrop-filter: blur(10px);
-}
-
-.hero-item {
-  flex: 1;
-  text-align: center;
-}
-
-.hero-value {
-  font-size: 28px;
+.brand-name {
+  font-size: 13px;
   font-weight: 700;
-  margin-bottom: 4px;
+  color: var(--text-regular);
+  letter-spacing: 0.2px;
+}
+
+.avatar {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  margin-right: -5px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+}
+
+.avatar-circle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--plate-border);
+  color: var(--signal-action-press);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.greet {
+  margin: 12px 0 0;
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: -0.3px;
+  line-height: 1.3;
+  color: var(--text-primary);
+}
+
+.greet-sub {
+  margin-top: 3px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+/* 主面板 */
+.hero {
+  margin-top: 14px;
+  padding: 18px 18px 14px;
+  border-radius: 20px;
+  background: var(--signal-action);
+  color: var(--text-invert);
+  position: relative;
+  overflow: hidden;
+
+  &::after {
+    content: '';
+    position: absolute;
+    right: -46px;
+    top: -56px;
+    width: 170px;
+    height: 170px;
+    border-radius: 50%;
+    border: 26px solid rgba(255, 255, 255, 0.09);
+    pointer-events: none;
+  }
+}
+
+.hero-skeleton {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+
+  &::after {
+    display: none;
+  }
+}
+
+.hero-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  position: relative;
+  z-index: 1;
 }
 
 .hero-label {
-  font-size: 13px;
+  font-size: 12px;
+  font-weight: 500;
   color: rgba(255, 255, 255, 0.8);
 }
 
-.hero-divider {
-  width: 1px;
-  height: 32px;
-  background: rgba(255, 255, 255, 0.25);
+.hero-tag {
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+  font-size: 11px;
+  font-weight: 600;
 }
 
-.quick-actions {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 12px;
-  padding: 16px;
-  margin-top: -10px;
-}
-
-/* 待办横幅 */
-.todo-banner {
-  display: flex;
-  align-items: center;
-  margin: 0 16px;
-  padding: 14px 8px;
-  background: var(--color-surface);
-  border-radius: 16px;
-  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.04);
-}
-
-.todo-item {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-}
-
-.todo-value {
-  font-size: 22px;
+.hero-num {
+  position: relative;
+  z-index: 1;
+  margin-top: 8px;
+  font-family: var(--font-number);
+  font-size: 44px;
   font-weight: 700;
-  line-height: 1;
+  line-height: 1.05;
+  letter-spacing: -1.2px;
+  font-variant-numeric: tabular-nums;
+
+  small {
+    margin-left: 4px;
+    font-family: var(--font-sans);
+    font-size: 13px;
+    font-weight: 500;
+    opacity: 0.85;
+    letter-spacing: 0;
+  }
 }
 
-.todo-warning {
-  color: var(--color-warning);
-}
-
-.todo-danger {
-  color: var(--color-danger);
-}
-
-.todo-label {
-  font-size: 12px;
-  color: var(--color-text-secondary);
-}
-
-.todo-divider {
-  width: 1px;
-  height: 28px;
-  background: var(--color-border);
-}
-
-/* 功能宫格 */
-.func-grid {
-  display: grid;
-  grid-template-columns: repeat(5, 1fr);
-  gap: 12px;
-  padding: 16px;
-}
-
-.func-item {
+.hero-meta {
+  position: relative;
+  z-index: 1;
   display: flex;
-  flex-direction: column;
+  margin-top: 14px;
+  padding-top: 11px;
+  border-top: 1px solid rgba(255, 255, 255, 0.2);
+
+  div {
+    flex: 1;
+  }
+
+  b {
+    display: block;
+    font-family: var(--font-number);
+    font-size: 17px;
+    font-weight: 700;
+    line-height: 1.2;
+    font-variant-numeric: tabular-nums;
+  }
+
+  span {
+    font-size: 12px;
+    color: rgba(255, 255, 255, 0.78);
+  }
+}
+
+/* 错误卡 */
+.error-card {
+  display: flex;
   align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+  padding: 14px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 16px;
+
+  .err-ico {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 38px;
+    height: 38px;
+    border-radius: 11px;
+    background: var(--signal-danger-bg);
+    color: var(--signal-danger);
+    flex: none;
+  }
+
+  .err-main {
+    flex: 1;
+    min-width: 0;
+
+    b {
+      display: block;
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--text-primary);
+      line-height: 1.35;
+    }
+
+    span {
+      display: block;
+      margin-top: 2px;
+      font-size: 12px;
+      color: var(--text-secondary);
+      line-height: 1.45;
+    }
+  }
+}
+
+.retry-strip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 40px;
+  margin-top: 10px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--signal-pending-bg);
+  color: var(--signal-pending-text);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* 需要处理 */
+.cnt {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--signal-pending-bg);
+  color: var(--signal-pending-text);
+  font-family: var(--font-number);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.task {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 64px;
+  margin-top: 8px;
+  padding: 11px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 14px;
+  background: var(--color-surface);
+  text-align: left;
+  font-family: inherit;
+  cursor: pointer;
+
+  &:active {
+    background: var(--color-surface-alt);
+  }
+}
+
+.task-ico {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  flex: none;
+
+  &.orange {
+    background: var(--signal-pending-bg);
+    color: var(--signal-pending);
+  }
+
+  &.red {
+    background: var(--signal-danger-bg);
+    color: var(--signal-danger);
+  }
+
+  &.green {
+    background: var(--signal-done-bg);
+    color: var(--signal-done);
+  }
+}
+
+.task-main {
+  display: block;
+  flex: 1;
+  min-width: 0;
+}
+
+.task-title {
+  display: block;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-primary);
+  line-height: 1.3;
+
+  b {
+    margin-right: 1px;
+    font-family: var(--font-number);
+    font-size: 20px;
+    font-weight: 700;
+  }
+}
+
+.task-sub {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.task-go {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--signal-action-press);
+  flex: none;
+}
+
+.task-clear {
+  cursor: default;
+
+  &:active {
+    background: var(--color-surface);
+  }
+}
+
+.cta-block {
+  margin-top: 12px;
+}
+
+.link-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: 100%;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--signal-action-press);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* 工具 */
+.tools {
+  display: flex;
   gap: 8px;
 }
 
-.func-icon {
-  width: 48px;
-  height: 48px;
-  border-radius: 14px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
-}
-
-.func-primary {
-  background: linear-gradient(135deg, var(--color-primary) 0%, #fff 100%);
-}
-
-.func-info {
-  background: linear-gradient(135deg, #13c2c2 0%, #5cdbd3 100%);
-}
-
-.func-success {
-  background: linear-gradient(135deg, #52c41a 0%, #95de64 100%);
-}
-
-.func-warning {
-  background: linear-gradient(135deg, var(--color-warning) 0%, #ffc069 100%);
-}
-
-.func-danger {
-  background: linear-gradient(135deg, var(--color-danger) 0%, #ff9c9c 100%);
-}
-
-.func-label {
-  font-size: 12px;
-  color: var(--color-text);
-}
-
-/* 数据分析入口卡 */
-.data-card {
-  margin: 0 16px 16px;
-  padding: 16px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  border-radius: 16px;
-  background: linear-gradient(135deg, #722ed1 0%, #b37feb 100%);
-  box-shadow: 0 4px 14px rgba(114, 46, 209, 0.2);
-}
-
-.data-title {
-  font-size: 16px;
-  font-weight: 600;
-  color: #fff;
-  margin-bottom: 4px;
-}
-
-.data-desc {
-  font-size: 12px;
-  color: rgba(255, 255, 255, 0.85);
-}
-
-.section {
-  margin: 0 16px 16px;
-  background: var(--color-surface);
-  border-radius: 16px;
-  padding: 16px;
-  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.03);
-}
-
-.section-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 14px;
-}
-
-.section-title {
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--text-regular);
-}
-
-.section-more {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  font-size: 13px;
-  color: var(--color-primary);
-}
-
-.overview-grid {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 12px;
-}
-
-.overview-card {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 14px;
-  background: var(--color-bg);
-  border-radius: 12px;
-}
-
-.overview-icon {
-  width: 40px;
-  height: 40px;
-  border-radius: 10px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
-.overview-icon.audited {
-  background: var(--color-info-bg);
-}
-
-.overview-icon.settled {
-  background: var(--color-success-bg);
-}
-
-.overview-icon.abnormal {
-  background: var(--color-error-bg);
-}
-
-.overview-icon.rate {
-  background: var(--color-warning-bg);
-}
-
-.overview-icon.rework {
-  background: var(--color-error-bg);
-}
-
-.overview-info {
+.tool {
   flex: 1;
-}
-
-.overview-value {
-  font-size: 18px;
-  font-weight: 700;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  padding: 12px 2px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 14px;
+  background: var(--color-surface);
   color: var(--text-regular);
-  margin-bottom: 2px;
-}
-
-.overview-label {
+  font-family: inherit;
   font-size: 12px;
-  color: var(--text-tertiary);
+  font-weight: 500;
+  line-height: 1.2;
+  cursor: pointer;
+
+  &:active {
+    background: var(--color-surface-alt);
+  }
 }
 
-.loading-wrap {
-  padding: 10px 0;
+.tool-ico {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: var(--signal-action-bg);
+  color: var(--signal-action);
 }
 
-.order-list {
+/* 最近工单 */
+.ticket-list {
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
 
-.order-card {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
+.ticket-skeleton {
   padding: 14px;
-  background: var(--color-bg);
-  border-radius: 12px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 16px;
 }
 
-.order-left {
-  flex: 1;
-  min-width: 0;
-}
-
-.order-plate {
-  font-size: 16px;
-  font-weight: 700;
-  color: var(--text-regular);
-  margin-bottom: 4px;
-}
-
-.order-no {
-  font-size: 12px;
-  color: var(--text-secondary);
-  margin-bottom: 6px;
-}
-
-.order-meta {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--text-tertiary);
-}
-
-.meta-dot {
-  color: #ccc;
-}
-
-.order-right {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 8px;
-}
-
-.order-count {
-  display: flex;
-  align-items: baseline;
-  gap: 2px;
-}
-
-.count-value {
-  font-size: 18px;
-  font-weight: 700;
-  color: var(--color-primary);
-}
-
-.count-unit {
-  font-size: 11px;
-  color: var(--text-tertiary);
+.empty-card {
+  padding: 6px;
 }
 </style>

@@ -4,12 +4,12 @@ export const themeSettings: App.Theme.ThemeSetting = {
   grayscale: false,
   colourWeakness: false,
   recommendColor: false,
-  themeColor: '#2563eb',
+  themeColor: '#155EEF',
   otherColor: {
-    info: '#2080f0',
-    success: '#52c41a',
-    warning: '#faad14',
-    error: '#f5222d'
+    info: '#155EEF',
+    success: '#0E9F6E',
+    warning: '#EA580C',
+    error: '#DC2626'
   },
   isInfoFollowPrimary: true,
   resetCacheStrategy: 'close',
@@ -29,19 +29,19 @@ export const themeSettings: App.Theme.ThemeSetting = {
       showIcon: true
     },
     multilingual: {
-      visible: true
+      visible: false
     }
   },
   tab: {
     visible: true,
     cache: true,
-    height: 44,
+    height: 38,
     mode: 'chrome'
   },
   fixedHeaderAndTab: true,
   sider: {
     inverted: false,
-    width: 220,
+    width: 216,
     collapsedWidth: 64,
     mixWidth: 90,
     mixCollapsedWidth: 64,
@@ -55,27 +55,32 @@ export const themeSettings: App.Theme.ThemeSetting = {
   },
   watermark: {
     visible: false,
-    text: '车漆管家'
+    text: '漆账本 PAINTLEDGER'
   },
   tokens: {
     light: {
       colors: {
         container: 'rgb(255, 255, 255)',
-        layout: 'rgb(247, 250, 252)',
-        inverted: 'rgb(0, 20, 40)',
-        'base-text': 'rgb(31, 31, 31)'
+        layout: 'rgb(242, 245, 249)',
+        inverted: 'rgb(11, 21, 38)',
+        'base-text': 'rgb(11, 21, 38)'
       },
       boxShadow: {
-        header: '0 1px 2px rgb(0, 21, 41, 0.08)',
-        sider: '2px 0 8px 0 rgb(29, 35, 41, 0.05)',
-        tab: '0 1px 2px rgb(0, 21, 41, 0.08)'
+        header: '0 1px 0 rgb(228, 234, 242)',
+        sider: '1px 0 0 rgb(228, 234, 242)',
+        tab: '0 1px 0 rgb(228, 234, 242)'
       }
     },
     dark: {
       colors: {
-        container: 'rgb(28, 28, 28)',
-        layout: 'rgb(18, 18, 18)',
-        'base-text': 'rgb(224, 224, 224)'
+        container: 'rgb(17, 28, 46)',
+        layout: 'rgb(11, 21, 38)',
+        'base-text': 'rgb(230, 237, 247)'
+      },
+      boxShadow: {
+        header: '0 1px 0 rgb(30, 44, 66)',
+        sider: '1px 0 0 rgb(30, 44, 66)',
+        tab: '0 1px 0 rgb(30, 44, 66)'
       }
     }
   }

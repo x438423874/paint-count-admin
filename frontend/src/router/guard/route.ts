@@ -6,9 +6,10 @@ import type {
   Router
 } from 'vue-router';
 import type { RouteKey, RoutePath } from '@elegant-router/types';
-import { useAuthStore, setInGuardInit } from '@/store/modules/auth';
+import { setInGuardInit, useAuthStore } from '@/store/modules/auth';
 import { useRouteStore } from '@/store/modules/route';
 import { localStg } from '@/utils/storage';
+import { isSuperAdmin } from '@/utils/permission';
 import { getRouteName } from '@/router/elegant/transform';
 
 /**
@@ -45,6 +46,16 @@ export function createRouteGuard(router: Router) {
 
     const hasRole = authStore.userInfo.roles.some(role => routeRoles.includes(role));
     const hasAuth = authStore.isStaticSuper || !routeRoles.length || hasRole;
+
+    // 部位映射仅超级管理员可访问：
+    // 菜单角色已收紧，非超管的动态路由里没有该菜单，直接输入 URL 会落到 constant 的 not-found，
+    // 所以这里按 path 拦截（必须在 constant 路由放行之前）
+    if (isLogin && to.path.startsWith('/paint/ocr-alias') && !isSuperAdmin()) {
+      // 首次整页进入时应用尚未挂载，延迟到 window.$message 就绪后再提示
+      setTimeout(() => window.$message?.error('仅超级管理员可使用部位映射'), 300);
+      next({ name: 'home' });
+      return;
+    }
 
     // if it is login route when logged in, then switch to the root page
     if (to.name === loginRoute && isLogin) {

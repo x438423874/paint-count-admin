@@ -1,5 +1,5 @@
 <script setup lang="tsx">
-import { computed, h, onMounted, ref } from 'vue';
+import { computed, h, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
   NAlert,
@@ -16,17 +16,16 @@ import {
   NInput,
   NModal,
   NPopconfirm,
+  NPopover,
   NProgress,
   NRadio,
-  NRadioButton,
   NRadioGroup,
   NSelect,
   NSpace,
   NSpin,
   NStatistic,
   NTag,
-  NText,
-  NPopover,
+  NText
 } from 'naive-ui';
 import { PAINT_ORDER_STATUS_LABEL, getPaintOrderStatusTagType } from '@/constants/paint';
 import {
@@ -41,6 +40,7 @@ import {
   fetchWorkOrderById,
   fetchWorkOrderPage,
   fetchWorkOrderSettlements,
+  fetchWorkOrderStatusCounts,
   findDuplicateOrders,
   importWorkOrderExcel,
   mergeWorkOrders,
@@ -56,26 +56,64 @@ import {
 } from '@/service/api';
 import { useTable, useTableOperate } from '@/hooks/common/table';
 import { useShopOptions } from '@/hooks/business/use-shop-options';
+import { buttonIcon } from '@/utils/icon-slot';
 import { compressDualImage } from '@/utils/image-compress';
 import { formatPaintCount } from '@/utils/paint-count';
-import { canAbnormal, canAudit, canBatchOcr, canDelete, canEdit, canExportWorkOrder, canMerge, canSettle } from '@/utils/permission';
+import {
+  canAbnormal,
+  canAudit,
+  canBatchOcr,
+  canBatchSettle,
+  canBatchUnsettle,
+  canCreateWorkOrder,
+  canDelete,
+  canExportWorkOrder,
+  canImportWorkOrder,
+  canMerge,
+  canQuickCreate,
+  canSettle,
+  canUnaudit,
+  canUnsettle,
+  canUnvoidWorkOrder,
+  canUpdateWorkOrder,
+  canVoidWorkOrder
+} from '@/utils/permission';
 import { resolveUploadUrl } from '@/utils/upload-url';
 import EmptyState from '@/components/common/EmptyState.vue';
 import { $t } from '@/locales';
-import WorkOrderOperateDrawer from './modules/work-order-operate-drawer.vue';
-import OcrCorrectModal from './modules/ocr-correct-modal.vue';
-import BatchOcrModal from './modules/batch-ocr-modal.vue';
+import PageHeader from '@/components/paint/PageHeader.vue';
+import FilterBar from '@/components/paint/FilterBar.vue';
+import StatusTabs from '@/components/paint/StatusTabs.vue';
+import DataTableCard from '@/components/paint/DataTableCard.vue';
+import BatchBar from '@/components/paint/BatchBar.vue';
+import OrderStatusPill from '@/components/paint/OrderStatusPill.vue';
+import TagMark from '@/components/paint/TagMark.vue';
+import RowActions from '@/components/paint/RowActions.vue';
 import WorkOrderDetailModal from './modules/work-order-detail-modal.vue';
+import BatchOcrModal from './modules/batch-ocr-modal.vue';
+import OcrCorrectModal from './modules/ocr-correct-modal.vue';
+import WorkOrderOperateDrawer from './modules/work-order-operate-drawer.vue';
 
-// 权限控制（一次性求值，角色在登录态确定后不变）
+// 权限控制（computed：权限点异步加载完成后按钮显隐立即刷新；逐项对齐后端 @UsePermissions）
+const allowCreate = computed(() => canCreateWorkOrder());
+const allowUpdate = computed(() => canUpdateWorkOrder());
+const allowQuickCreate = computed(() => canQuickCreate());
+const allowImport = computed(() => canImportWorkOrder());
 const allowAudit = computed(() => canAudit());
+const allowUnaudit = computed(() => canUnaudit());
 const allowDelete = computed(() => canDelete());
-const allowBatchOcr = canBatchOcr();
+const allowBatchOcr = computed(() => canBatchOcr());
 const allowMerge = computed(() => canMerge());
 const allowSettle = computed(() => canSettle());
+const allowUnsettle = computed(() => canUnsettle());
+const allowBatchSettle = computed(() => canBatchSettle());
+const allowBatchUnsettle = computed(() => canBatchUnsettle());
 const allowAbnormal = computed(() => canAbnormal());
+const allowVoid = computed(() => canVoidWorkOrder());
+const allowUnvoid = computed(() => canUnvoidWorkOrder());
 const allowExport = computed(() => canExportWorkOrder());
-const allowEdit = computed(() => canEdit());
+// 一键 OCR 填充内部依次调用 OCR 识别(create) 与更新工单(update)，需同时具备两项权限
+const allowBatchOcrFill = computed(() => allowCreate.value && allowUpdate.value);
 
 // 门店走 paint store 共享缓存，全应用只请求一次（原为每页各自 fetchPaintShopList）
 const { shops, ensureShops } = useShopOptions();
@@ -110,22 +148,27 @@ function renderSettlementDetail(row: any) {
   return h('div', { style: 'min-width: 240px' }, [
     h('div', { style: 'font-weight: 600; margin-bottom: 6px' }, `跨月结算明细（${orderNo}）`),
     ...list.map(item =>
-      h('div', {
-        key: item.id,
-        style: 'display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; border-bottom: 1px solid #f0f0f0; font-size: 13px; cursor: pointer',
-        onClick: () => {
-          void viewDetail(item.id);
-        }
-      }, [
-        h('span', [
-          item.settlementMonth || '未结算',
-          (item.settlementMonth || '') === (row.settlementMonth || '')
-            ? h('span', { style: 'margin-left: 6px; color: #1677ff; font-size: 12px' }, '当前')
-            : null
-        ]),
-        h('span', { style: 'color: #52c41a; font-weight: 600' }, `${Number(item.totalPaintCount || 0)} 幅`),
-        h('span', { style: 'color: #999' }, PAINT_ORDER_STATUS_LABEL[item.status] || item.status)
-      ])
+      h(
+        'div',
+        {
+          key: item.id,
+          style:
+            'display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; border-bottom: 1px solid var(--w-line); font-size: 13px; cursor: pointer',
+          onClick: () => {
+            void viewDetail(item.id);
+          }
+        },
+        [
+          h('span', [
+            item.settlementMonth || '未结算',
+            (item.settlementMonth || '') === (row.settlementMonth || '')
+              ? h('span', { style: 'margin-left: 6px; color: var(--w-blue); font-size: 12px' }, '当前')
+              : null
+          ]),
+          h('span', { style: 'color: var(--w-green); font-weight: 600' }, `${Number(item.totalPaintCount || 0)} 幅`),
+          h('span', { style: 'color: var(--w-ink4)' }, PAINT_ORDER_STATUS_LABEL[item.status] || item.status)
+        ]
+      )
     )
   ]);
 }
@@ -140,8 +183,27 @@ onMounted(() => {
   // 对账页「去创建」等入口通过 orderNo 跳转：落到列表后自动按工单号过滤
   const orderNo = route.query.orderNo as string;
   if (orderNo) {
+    keyword.value = orderNo;
     searchParams.orderNo = orderNo;
-    getData();
+  }
+  // 工作台页签 / 待办卡直达：按状态过滤
+  const status = route.query.status as string;
+  if (status && STATUS_TABS.some(tab => tab.key === status)) {
+    statusTab.value = status;
+    searchParams.status = status;
+  }
+  if (orderNo || status) {
+    getDataByPage(1);
+  }
+  loadStatusCounts();
+  // 工作台快捷操作直达
+  const action = route.query.action as string;
+  if (action === 'create' && allowCreate.value) {
+    handleCreate();
+  } else if (action === 'batch-ocr' && allowBatchOcr.value) {
+    batchOcrVisible.value = true;
+  } else if (action === 'import' && allowImport.value) {
+    window.$message?.info('请先选择门店，再点击页头「导入」选择 Excel 文件');
   }
 });
 
@@ -186,11 +248,15 @@ function toggleMergeSelect(orderId: string, checked: boolean) {
   }
 }
 
-async function openMergeModal(orderNo: string, currentId: string, settlementMonth?: string) {
+async function openMergeModal(orderNo: string, currentId: string, settlementMonth?: string, shopId?: string) {
+  if (!allowMerge.value) {
+    window.$message?.warning('无权限合并工单');
+    return;
+  }
   mergeTargetId.value = currentId;
   mergeOrderNo.value = orderNo;
   mergeSelectedIds.value = [];
-  const { data, error } = await findDuplicateOrders(orderNo, currentId, settlementMonth);
+  const { data, error } = await findDuplicateOrders(orderNo, currentId, settlementMonth, shopId);
   if (!error && data) {
     duplicateOrders.value = data;
     // 默认全选
@@ -200,6 +266,10 @@ async function openMergeModal(orderNo: string, currentId: string, settlementMont
 }
 
 async function handleMerge(sourceIds: string[]) {
+  if (!allowMerge.value) {
+    window.$message?.warning('无权限合并工单');
+    return;
+  }
   mergeLoading.value = true;
   const { error } = await mergeWorkOrders(mergeTargetId.value, sourceIds);
   mergeLoading.value = false;
@@ -222,10 +292,18 @@ const importResult = ref<{
 } | null>(null);
 
 function triggerImport() {
+  if (!allowImport.value) {
+    window.$message?.warning('无权限导入工单');
+    return;
+  }
   fileInputRef.value?.click();
 }
 
 async function handleImportFile(e: Event) {
+  if (!allowImport.value) {
+    window.$message?.warning('无权限导入工单');
+    return;
+  }
   const input = e.target as HTMLInputElement;
   const file = input.files?.[0];
   if (!file || !selectedShopId.value) return;
@@ -250,6 +328,10 @@ async function handleImportFile(e: Event) {
 }
 
 async function handleExport(mode: 'detail' | 'summary' = 'detail') {
+  if (!allowExport.value) {
+    window.$message?.warning('无权限导出工单');
+    return;
+  }
   if (!selectedShopId.value) return;
   const { data, error } = await exportWorkOrderExcel(selectedShopId.value, searchParams.settlementMonth, mode);
   if (error) return;
@@ -287,6 +369,10 @@ const ocrCorrectOrder = ref<any>(null);
 const batchOcrVisible = ref(false);
 
 function openOcrCorrect(row: any) {
+  if (!allowUpdate.value) {
+    window.$message?.warning('无权限修正工单');
+    return;
+  }
   ocrCorrectOrder.value = row;
   ocrCorrectVisible.value = true;
 }
@@ -299,15 +385,11 @@ async function onOcrCorrectSaved() {
 const showQuickCreate = ref(false);
 const quickShopId = ref<string>('');
 const quickSettlementMonth = ref<string>(getCurrentMonth());
-// 快速录入 OCR 识别模式
-const quickOcrMode = ref<'basic' | 'items' | 'all'>('basic');
 
 // 批量 OCR 填充相关
 const showBatchOcrFill = ref(false);
 const batchOcrLoading = ref(false);
 const batchOcrMode = ref<'selected' | 'all'>('selected');
-// 批量 OCR 填充识别模式
-const batchOcrFillMode = ref<'basic' | 'items' | 'all'>('basic');
 const batchOcrProgress = ref({ current: 0, total: 0, success: 0, failed: 0, skipped: 0 });
 const batchOcrResult = ref<{ success: number; failed: number; skipped: number; details: string[] } | null>(null);
 const batchOcrCancelled = ref(false);
@@ -325,6 +407,10 @@ function getOcrPendingOrders(): any[] {
 
 // 批量 OCR 填充
 async function handleBatchOcrFill() {
+  if (!allowBatchOcrFill.value) {
+    window.$message?.warning('无权限使用 OCR 填充');
+    return;
+  }
   const pendingOrders = getOcrPendingOrders();
   if (pendingOrders.length === 0) {
     window.$message?.warning('没有符合条件的工单（需要未审核、有图片、有空白字段）');
@@ -357,25 +443,6 @@ async function handleBatchOcrFill() {
       const formData = new FormData();
       formData.append('file', blob, 'image.jpg');
       formData.append('shopId', order.shopId);
-      // 智能选择OCR模式：根据当前工单已填字段决定识别范围
-      const basicFields = [
-        order.plateNumber,
-        order.orderNo,
-        order.customerName,
-        order.phone,
-        order.carModel,
-        order.vin,
-        order.brand,
-        order.orderDate
-      ];
-      const basicFilled = basicFields.some((v: any) => v && String(v).trim());
-      const itemsFilled = (order.items || []).some((it: any) => it.quantity && it.quantity > 0);
-      let smartMode: 'basic' | 'items' | 'all' = 'all';
-      if (basicFilled && !itemsFilled) smartMode = 'items';
-      else if (!basicFilled && itemsFilled) smartMode = 'basic';
-      // 如果用户手动选了非all模式，优先用手动选择；否则用智能模式
-      const effectiveMode = batchOcrFillMode.value !== 'all' ? batchOcrFillMode.value : smartMode;
-      formData.append('ocrMode', effectiveMode);
 
       // OCR 识别
       const { data: ocrResult, error: ocrError } = await ocrRecognizeImage(formData);
@@ -422,26 +489,6 @@ async function handleBatchOcrFill() {
       if ((ocrResult as any).date && !order.orderDate) {
         updateData.orderDate = (ocrResult as any).date;
         filledFields.push('工单日期');
-      }
-
-      // 部位项目：仅当工单无有效项目时，用 OCR 识别到的部位填充
-      const ocrItems = ocrResult.items;
-      if (ocrItems && ocrItems.length > 0) {
-        const matchedItems = ocrItems.filter(it => it.matched && it.categoryId);
-        if (matchedItems.length > 0) {
-          const hasNoItems =
-            !order.items ||
-            order.items.length === 0 ||
-            order.items.every((it: any) => !it.quantity || it.quantity === 0);
-          if (hasNoItems) {
-            updateData.items = matchedItems.map(it => ({
-              categoryId: it.categoryId as string,
-              quantity: it.quantity,
-              newPartQuantity: it.newPartQuantity
-            }));
-            filledFields.push(`部位(${matchedItems.length})`);
-          }
-        }
       }
 
       if (filledFields.length === 0) {
@@ -492,6 +539,10 @@ function cancelBatchOcr() {
 
 // 打开批量OCR填充弹窗，重置状态
 function openBatchOcrFill() {
+  if (!allowBatchOcrFill.value) {
+    window.$message?.warning('无权限使用 OCR 填充');
+    return;
+  }
   batchOcrLoading.value = false;
   batchOcrCancelled.value = false;
   batchOcrResult.value = null;
@@ -549,375 +600,215 @@ async function loadCategories() {
 loadShops();
 loadCategories();
 
-const {
-  columns,
-  columnChecks,
-  data,
-  getData,
-  getDataByPage,
-  loading,
-  mobilePagination,
-  searchParams,
-  resetSearchParams,
-  extra
-} = useTable({
-  apiFn: fetchWorkOrderPage,
-  showTotal: true,
-  apiParams: {
-    current: 1,
-    size: 10,
-    shopId: undefined as string | undefined,
-    plateNumber: undefined as string | undefined,
-    orderNo: undefined as string | undefined,
-    customerName: undefined as string | undefined,
-    status: undefined as string | undefined,
-    settlementMonth: undefined as string | undefined,
-    isRework: undefined as boolean | undefined,
-    isAdjustment: undefined as boolean | undefined,
-    categoryId: undefined as string | undefined
-  },
-  columns: () => [
-    {
-      type: 'selection',
-      align: 'center',
-      width: 40
+const { columns, data, getData, getDataByPage, loading, mobilePagination, searchParams, resetSearchParams, extra } =
+  useTable({
+    apiFn: fetchWorkOrderPage,
+    showTotal: true,
+    apiParams: {
+      current: 1,
+      size: 10,
+      shopId: undefined as string | undefined,
+      plateNumber: undefined as string | undefined,
+      orderNo: undefined as string | undefined,
+      customerName: undefined as string | undefined,
+      status: undefined as string | undefined,
+      settlementMonth: undefined as string | undefined,
+      isRework: undefined as boolean | undefined,
+      isAdjustment: undefined as boolean | undefined,
+      categoryId: undefined as string | undefined
     },
-    {
-      key: 'index',
-      title: '序号',
-      align: 'center',
-      width: 50
-    },
-    {
-      key: 'orderNo',
-      title: '工单号',
-      align: 'center',
-      minWidth: 140,
-      ellipsis: { tooltip: true },
-      render: (row: any) => (
-        <NSpace align="center" size={4}>
-          <span>{row.orderNo}</span>
-          {row.images && row.images.length > 0 && (
-            <NTag type="primary" size="small" round>
-              📷 {row._count?.images ?? row.images?.length}
-            </NTag>
-          )}
-          {row._isDuplicate && (
-            <NTag type="warning" size="small" round>
-              {row._duplicateCount}条重复
-            </NTag>
-          )}
-          {row._hasOtherMonthSettlement && (
-            <NPopover
-              trigger="click"
-              placement="top"
-              style="max-width: 340px"
-              onUpdateShow={(show: boolean) => {
-                if (show) void loadSettlementDetail(row);
-              }}
-            >
-              {{
-                trigger: () => (
-                  <NTag type="success" size="small" round style="cursor: pointer">
-                    跨月结算·另结{row._otherMonthPaintCount ?? 0}幅
-                  </NTag>
-                ),
-                default: () => renderSettlementDetail(row)
-              }}
-            </NPopover>
-          )}
-        </NSpace>
-      )
-    },
-    {
-      key: 'shopName',
-      title: '门店',
-      align: 'center',
-      minWidth: 100,
-      ellipsis: { tooltip: true },
-      render: (row: any) => row.shop?.name || '-'
-    },
-    {
-      key: 'plateNumber',
-      title: '车牌号',
-      align: 'center',
-      width: 110,
-      render: (row: any) => {
-        if (!row.plateNumber) return '-';
-        return h(
-          NButton,
-          {
-            text: true,
-            type: 'primary',
-            size: 'small',
-            onClick: () => router.push({ path: '/paint/vehicle', query: { plateNumber: row.plateNumber } })
-          },
-          { default: () => row.plateNumber }
-        );
-      }
-    },
-    {
-      key: 'carModel',
-      title: '车型',
-      align: 'center',
-      minWidth: 80,
-      ellipsis: { tooltip: true }
-    },
-    {
-      key: 'brand',
-      title: '品牌',
-      align: 'center',
-      width: 80,
-      ellipsis: { tooltip: true }
-    },
-    {
-      key: 'customerName',
-      title: '客户',
-      align: 'center',
-      width: 70
-    },
-    {
-      key: 'orderDate',
-      title: '日期',
-      align: 'center',
-      width: 90,
-      render: (row: any) => (row.orderDate ? new Date(row.orderDate).toLocaleDateString() : '-')
-    },
-    {
-      key: 'settlementMonth',
-      title: '结算月份',
-      align: 'center',
-      width: 110,
-      render: (row: any) =>
-        row.settlementMonth ? (
-          <span>{row.settlementMonth}</span>
-        ) : (
-          <NTag size="small" type="warning">
-            未结算
-          </NTag>
-        )
-    },
-    {
-      key: 'totalPaintCount',
-      title: '幅数',
-      align: 'center',
-      width: 60,
-      render: (row: any) => {
-        const v = Number(row.totalPaintCount);
-        return (
-          <NTag type={v < 0 ? 'error' : 'info'} size="small" round>
-            {formatPaintCount(v)}
-          </NTag>
-        );
-      }
-    },
-    {
-      key: 'status',
-      title: '状态',
-      align: 'center',
-      width: 80,
-      render: (row: any) => (
-        <NSpace justify="center" size={4}>
-          <NTag type={getStatusType(row.status)} size="small">
-            {getStatusLabel(row.status)}
-          </NTag>
-          {row.isRework && (
-            <NTag type="error" size="small">
-              返工
-            </NTag>
-          )}
-          {row.isAdjustment && (
-            <NTag type="warning" size="small">
-              调整
-            </NTag>
-          )}
-          {row._isSealed && (
-            <NTag type="warning" size="small">
-              已封单
-            </NTag>
-          )}
-        </NSpace>
-      )
-    },
-    {
-      key: 'operate',
-      title: '操作',
-      align: 'center',
-      width: 220,
-      fixed: 'right',
-      render: (row: any) => {
-        const isUnaudited = row.status === 'DRAFT' || row.status === 'PENDING';
-        const isAudited = row.status === 'AUDITED';
-        const isSettled = row.status === 'SETTLED';
-        const isAbnormal = row.status === 'ABNORMAL';
-        const sealed = row._isSealed;
-        return (
-          <div class="flex-center flex-wrap gap-4px">
-            {isUnaudited && allowEdit && !sealed && (
-              <NButton type="primary" text size="small" onClick={() => edit(row.id)}>
-                编辑
-              </NButton>
-            )}
-            <NButton type="info" text size="small" onClick={() => viewDetail(row.id)}>
-              查看
-            </NButton>
-            {row.images?.length > 0 && allowEdit && !isSettled && !sealed && (
-              <NButton type="warning" text size="small" onClick={() => openOcrCorrect(row)}>
-                修正OCR
-              </NButton>
-            )}
-            {row._isDuplicate && allowMerge && !sealed && (
-              <NButton
-                type="warning"
-                text
-                size="small"
-                onClick={() => openMergeModal(row.orderNo, row.id, row.settlementMonth)}
+    columns: () => [
+      {
+        type: 'selection',
+        align: 'center',
+        width: 36
+      },
+      {
+        key: 'orderNo',
+        title: '工单',
+        minWidth: 250,
+        render: (row: any) => {
+          const meta = [row.carModel, row.orderDate ? String(row.orderDate).slice(0, 10) : '', row.shop?.name]
+            .filter(Boolean)
+            .join(' · ');
+          return (
+            <div class="wo-cell">
+              <div class="wo-cell__top">
+                {row.plateNumber ? (
+                  <button
+                    type="button"
+                    class="cc-plate wo-plate"
+                    title={`查看车辆 ${row.plateNumber}`}
+                    onClick={(e: MouseEvent) => {
+                      e.stopPropagation();
+                      router.push({ path: '/paint/vehicle', query: { plateNumber: row.plateNumber } });
+                    }}
+                  >
+                    {row.plateNumber}
+                  </button>
+                ) : (
+                  <span class="wo-plate wo-plate--empty">未填写车牌</span>
+                )}
+                <span class="cc-num wo-order-no">{row.orderNo || '—'}</span>
+              </div>
+              <div class="wo-cell__sub" title={meta}>
+                {meta || '—'}
+              </div>
+            </div>
+          );
+        }
+      },
+      {
+        key: 'settlementMonth',
+        title: '结算月份',
+        width: 86,
+        render: (row: any) =>
+          row.settlementMonth ? <span class="cc-num">{row.settlementMonth}</span> : <span class="wo-dash">—</span>
+      },
+      {
+        key: 'totalPaintCount',
+        title: '幅数',
+        width: 86,
+        align: 'right',
+        render: (row: any) => {
+          const v = Number(row.totalPaintCount || 0);
+          return <span class={v < 0 ? 'cc-num-right is-negative' : 'cc-num-right'}>{formatPaintCount(v)}</span>;
+        }
+      },
+      {
+        key: 'status',
+        title: '状态',
+        width: 100,
+        render: (row: any) => <OrderStatusPill status={row.status} />
+      },
+      {
+        key: 'remark',
+        title: '标记',
+        width: 196,
+        render: (row: any) => {
+          const marks: any[] = [];
+          const photoCount = row._count?.images ?? row.images?.length ?? 0;
+          if (row._hasOtherMonthSettlement) {
+            marks.push(
+              <NPopover
+                trigger="click"
+                placement="top"
+                style="max-width: 340px"
+                onUpdateShow={(show: boolean) => {
+                  if (show) void loadSettlementDetail(row);
+                }}
               >
-                合并
-              </NButton>
-            )}
-            {allowAudit.value && isUnaudited && !sealed && (
-              <NPopconfirm onPositiveClick={() => handleAudit(row.id)}>
                 {{
-                  default: () => '确认审核？',
                   trigger: () => (
-                    <NButton type="success" text size="small">
-                      审核
-                    </NButton>
-                  )
+                    <span class="wo-mark-btn" title="查看跨月结算明细">
+                      <TagMark tone="blue" label={`跨月另结 ${Number(row._otherMonthPaintCount || 0)}`} />
+                    </span>
+                  ),
+                  default: () => renderSettlementDetail(row)
                 }}
-              </NPopconfirm>
-            )}
-            {allowAudit.value && row.status === 'AUDITED' && !sealed && (
-              <NPopconfirm onPositiveClick={() => handleUnaudit(row.id)}>
-                {{
-                  default: () => '确认取消审核？',
-                  trigger: () => (
-                    <NButton type="warning" text size="small">
-                      取审
-                    </NButton>
-                  )
-                }}
-              </NPopconfirm>
-            )}
-            {allowSettle.value && isAudited && !sealed && (
-              <NPopconfirm onPositiveClick={() => handleSettle(row.id)}>
-                {{
-                  default: () => '确认结算？',
-                  trigger: () => (
-                    <NButton type="info" text size="small">
-                      结算
-                    </NButton>
-                  )
-                }}
-              </NPopconfirm>
-            )}
-            {allowAbnormal.value && isAudited && !sealed && (
-              <NButton type="warning" text size="small" onClick={() => handleAbnormal(row.id, false)}>
-                标记异常
-              </NButton>
-            )}
-            {allowAbnormal.value && isAbnormal && !sealed && (
-              <NButton
-                type="success"
-                text
-                size="small"
-                onClick={() => handleAbnormal(row.id, true, row.abnormalRemark)}
-              >
-                取消异常
-              </NButton>
-            )}
-            {allowEdit.value && !row.isRework && !sealed && (
-              <NButton type="error" text size="small" onClick={() => handleRework(row, true)}>
-                标记返工
-              </NButton>
-            )}
-            {allowEdit.value && row.isRework && !sealed && (
-              <NButton type="success" text size="small" onClick={() => handleRework(row, false)}>
-                取消返工
-              </NButton>
-            )}
-            {allowSettle.value && isSettled && !sealed && (
-              <NPopconfirm onPositiveClick={() => handleUnsettle(row.id)}>
-                {{
-                  default: () => '确认取消结算？',
-                  trigger: () => (
-                    <NButton type="warning" text size="small">
-                      取消结算
-                    </NButton>
-                  )
-                }}
-              </NPopconfirm>
-            )}
-            {allowEdit.value && row.status !== 'VOID' && !sealed && (
-              <NPopconfirm onPositiveClick={() => handleVoid(row.id)}>
-                {{
-                  default: () => '确认作废该工单？作废后不计入幅数统计与对账',
-                  trigger: () => (
-                    <NButton type="error" text size="small">
-                      作废
-                    </NButton>
-                  )
-                }}
-              </NPopconfirm>
-            )}
-            {allowEdit.value && row.status === 'VOID' && !sealed && (
-              <NPopconfirm onPositiveClick={() => handleUnvoid(row.id)}>
-                {{
-                  default: () => '确认恢复该作废工单？',
-                  trigger: () => (
-                    <NButton type="success" text size="small">
-                      恢复
-                    </NButton>
-                  )
-                }}
-              </NPopconfirm>
-            )}
-            {allowDelete.value && isUnaudited && !sealed && (
-              <NPopconfirm onPositiveClick={() => handleDelete(row.id)}>
-                {{
-                  default: () => '确认删除此工单？',
-                  trigger: () => (
-                    <NButton type="error" text size="small">
-                      删除
-                    </NButton>
-                  )
-                }}
-              </NPopconfirm>
-            )}
-          </div>
-        );
+              </NPopover>
+            );
+          }
+          if (row.isRework) marks.push(<TagMark tone="red" label="返工" />);
+          if (row.isAdjustment) marks.push(<TagMark tone="orange" label="调整单" />);
+          if (row._isSealed) marks.push(<TagMark tone="orange" label="已封单" />);
+          if (row._isDuplicate) marks.push(<TagMark tone="orange" label={`重复 ${row._duplicateCount || 0}`} />);
+          if (photoCount > 0) marks.push(<TagMark icon="mdi:image-outline" label={`${photoCount} 张照片`} />);
+          const visible = marks.slice(0, 2);
+          const rest = marks.length - visible.length;
+          return (
+            <div class="cc-marks">
+              {visible}
+              {rest > 0 && <TagMark label={`+${rest}`} />}
+            </div>
+          );
+        }
+      },
+      {
+        key: 'operate',
+        title: '操作',
+        width: 212,
+        align: 'right',
+        fixed: 'right',
+        render: (row: any) => renderRowActions(row)
       }
-    }
-  ]
-});
+    ]
+  });
 
-const { drawerVisible, operateType, editingData, handleAdd, handleEdit, checkedRowKeys, onBatchDeleted, onDeleted } =
-  useTableOperate(data as any, getData);
+const { drawerVisible, operateType, editingData, handleAdd, handleEdit, checkedRowKeys } = useTableOperate(
+  data as any,
+  getData
+);
 
 function edit(id: string) {
+  if (!allowUpdate.value) {
+    window.$message?.warning('无权限编辑工单');
+    return;
+  }
   handleEdit(id);
 }
 
-async function handleDelete(id: string) {
-  const { error } = await deleteWorkOrder(id);
-  if (error) return;
-  window.$message?.success('删除成功');
-  await onDeleted();
+function handleCreate() {
+  if (!allowCreate.value) {
+    window.$message?.warning('无权限新建工单');
+    return;
+  }
+  handleAdd();
 }
 
-async function handleAudit(id: string) {
-  const { error } = await auditWorkOrder(id);
-  if (error) return;
-  window.$message?.success('审核成功');
-  await getData();
+function orderLabel(row: any) {
+  return row?.plateNumber || row?.orderNo || '该工单';
 }
 
-async function handleUnaudit(id: string) {
-  const { error } = await unauditWorkOrder(id);
+function confirmDialog(options: {
+  title: string;
+  content: string;
+  positiveText?: string;
+  danger?: boolean;
+  onOk: () => void | Promise<void>;
+}) {
+  window.$dialog?.warning({
+    title: options.title,
+    content: options.content,
+    positiveText: options.positiveText || '确认',
+    negativeText: '取消',
+    onPositiveClick: () => {
+      void options.onOk();
+    }
+  });
+}
+
+async function handleDelete(row: any) {
+  if (!allowDelete.value) {
+    window.$message?.warning('无权限删除工单');
+    return;
+  }
+  const { error } = await deleteWorkOrder(row.id);
   if (error) return;
-  window.$message?.success('已取消审核');
-  await getData();
+  window.$message?.success('工单已删除');
+  await refreshList();
+}
+
+async function handleAudit(row: any) {
+  if (!allowAudit.value) {
+    window.$message?.warning('无权限审核工单');
+    return;
+  }
+  const { error } = await auditWorkOrder(row.id);
+  if (error) return;
+  window.$message?.success(`${orderLabel(row)} 已审核通过，进入待结算`);
+  await refreshList();
+}
+
+async function handleUnaudit(row: any) {
+  if (!allowUnaudit.value) {
+    window.$message?.warning('无权限取消审核');
+    return;
+  }
+  const { error } = await unauditWorkOrder(row.id);
+  if (error) return;
+  window.$message?.success(`${orderLabel(row)} 已取消审核，回到待审核`);
+  await refreshList();
 }
 
 // 结算相关
@@ -929,6 +820,10 @@ const abnormalFlag = ref(true);
 const abnormalRemark = ref('');
 
 function handleAbnormal(id: string, currentIsAbnormal: boolean, currentRemark?: string) {
+  if (!allowAbnormal.value) {
+    window.$message?.warning('无权限标记异常');
+    return;
+  }
   abnormalOrderId.value = id;
   abnormalFlag.value = !currentIsAbnormal;
   abnormalRemark.value = currentRemark || '';
@@ -936,11 +831,15 @@ function handleAbnormal(id: string, currentIsAbnormal: boolean, currentRemark?: 
 }
 
 async function confirmAbnormal() {
+  if (!allowAbnormal.value) {
+    window.$message?.warning('无权限标记异常');
+    return;
+  }
   const { error } = await setAbnormal(abnormalOrderId.value, abnormalFlag.value, abnormalRemark.value || undefined);
   if (error) return;
-  window.$message?.success(abnormalFlag.value ? '已标记异常' : '已取消异常');
+  window.$message?.success(abnormalFlag.value ? '已标记异常' : '已取消异常标记，回到已审核');
   showAbnormalModal.value = false;
-  await getData();
+  await refreshList();
 }
 
 // 返工标记相关
@@ -950,6 +849,10 @@ const reworkFlag = ref(true);
 const reworkRemarkInput = ref('');
 
 function handleRework(row: any, markAsRework: boolean) {
+  if (!allowUpdate.value) {
+    window.$message?.warning('无权限修改工单');
+    return;
+  }
   reworkOrderId.value = row.id;
   reworkFlag.value = markAsRework;
   reworkRemarkInput.value = markAsRework ? '' : row.reworkRemark || '';
@@ -957,6 +860,10 @@ function handleRework(row: any, markAsRework: boolean) {
 }
 
 async function confirmRework() {
+  if (!allowUpdate.value) {
+    window.$message?.warning('无权限修改工单');
+    return;
+  }
   const { error } = await updateWorkOrder({
     id: reworkOrderId.value,
     isRework: reworkFlag.value,
@@ -965,35 +872,51 @@ async function confirmRework() {
   if (error) return;
   window.$message?.success(reworkFlag.value ? '已标记返工' : '已取消返工');
   showReworkModal.value = false;
-  await getData();
+  await refreshList();
 }
 
-async function handleSettle(orderId: string) {
-  const { error } = await settleWorkOrder(orderId);
+async function handleSettle(row: any) {
+  if (!allowSettle.value) {
+    window.$message?.warning('无权限结算工单');
+    return;
+  }
+  const { error } = await settleWorkOrder(row.id);
   if (error) return;
-  window.$message?.success('结算成功');
-  await getData();
+  window.$message?.success(`${orderLabel(row)} 已结算，计入本月结算幅数`);
+  await refreshList();
 }
 
-async function handleUnsettle(orderId: string) {
-  const { error } = await unsettleWorkOrder(orderId);
+async function handleUnsettle(row: any) {
+  if (!allowUnsettle.value) {
+    window.$message?.warning('无权限取消结算');
+    return;
+  }
+  const { error } = await unsettleWorkOrder(row.id);
   if (error) return;
-  window.$message?.success('已取消结算');
-  await getData();
+  window.$message?.success(`${orderLabel(row)} 已取消结算，回到已审核`);
+  await refreshList();
 }
 
-async function handleVoid(orderId: string) {
-  const { error } = await voidWorkOrder(orderId);
+async function handleVoid(row: any) {
+  if (!allowVoid.value) {
+    window.$message?.warning('无权限作废工单');
+    return;
+  }
+  const { error } = await voidWorkOrder(row.id);
   if (error) return;
   window.$message?.success('已作废，不计入幅数统计与对账');
-  await getData();
+  await refreshList();
 }
 
-async function handleUnvoid(orderId: string) {
-  const { error } = await unvoidWorkOrder(orderId);
+async function handleUnvoid(row: any) {
+  if (!allowUnvoid.value) {
+    window.$message?.warning('无权限恢复工单');
+    return;
+  }
+  const { error } = await unvoidWorkOrder(row.id);
   if (error) return;
   window.$message?.success('已恢复工单');
-  await getData();
+  await refreshList();
 }
 
 // 批量审核相关
@@ -1007,6 +930,10 @@ const auditableIds = computed(() => {
 });
 
 async function handleBatchAudit() {
+  if (!allowAudit.value) {
+    window.$message?.warning('无权限审核工单');
+    return;
+  }
   const ids = auditableIds.value;
   if (ids.length === 0) {
     window.$message?.warning('选中的工单中没有可审核的（需为待审核状态）');
@@ -1018,13 +945,13 @@ async function handleBatchAudit() {
   if (error) return;
   if (data) {
     if (data.failed === 0) {
-      window.$message?.success(`批量审核成功：${data.success} 条`);
+      window.$message?.success(`批量审核 ${data.success} 单`);
     } else {
       window.$message?.warning(`审核完成：成功 ${data.success} 条，失败 ${data.failed} 条`);
     }
   }
   checkedRowKeys.value = [];
-  await getData();
+  await refreshList();
 }
 
 // 批量结算相关
@@ -1046,6 +973,10 @@ const unsettleableIds = computed(() => {
 });
 
 async function handleBatchSettle() {
+  if (!allowBatchSettle.value) {
+    window.$message?.warning('无权限批量结算');
+    return;
+  }
   const ids = settleableIds.value;
   if (ids.length === 0) {
     window.$message?.warning('选中的工单中没有可结算的（需为已审核状态）');
@@ -1057,16 +988,20 @@ async function handleBatchSettle() {
   if (error) return;
   if (data) {
     if (data.failed === 0) {
-      window.$message?.success(`批量结算成功：${data.success} 条`);
+      window.$message?.success(`批量结算 ${data.success} 单`);
     } else {
       window.$message?.warning(`结算完成：成功 ${data.success} 条，失败 ${data.failed} 条`);
     }
   }
   checkedRowKeys.value = [];
-  await getData();
+  await refreshList();
 }
 
 async function handleBatchUnsettle() {
+  if (!allowBatchUnsettle.value) {
+    window.$message?.warning('无权限批量取消结算');
+    return;
+  }
   const ids = unsettleableIds.value;
   if (ids.length === 0) {
     window.$message?.warning('选中的工单中没有可取消结算的（需为已结算状态）');
@@ -1078,13 +1013,13 @@ async function handleBatchUnsettle() {
   if (error) return;
   if (data) {
     if (data.failed === 0) {
-      window.$message?.success(`批量取消结算成功：${data.success} 条`);
+      window.$message?.success(`批量取消结算 ${data.success} 单`);
     } else {
       window.$message?.warning(`取消结算完成：成功 ${data.success} 条，失败 ${data.failed} 条`);
     }
   }
   checkedRowKeys.value = [];
-  await getData();
+  await refreshList();
 }
 
 async function viewDetail(id: string) {
@@ -1103,6 +1038,10 @@ const totalPaintCount = computed(() => {
 
 // 批量快速上传
 async function handleBatchQuickUpload({ file }: { file: File }) {
+  if (!allowQuickCreate.value) {
+    window.$message?.warning('无权限快速录入工单');
+    return;
+  }
   if (!quickShopId.value) {
     window.$message?.warning('请先选择门店');
     return;
@@ -1124,7 +1063,6 @@ async function handleBatchQuickUpload({ file }: { file: File }) {
     if (quickSettlementMonth.value) {
       formData.append('settlementMonth', quickSettlementMonth.value);
     }
-    formData.append('ocrMode', quickOcrMode.value);
     formData.append('file', hd);
     formData.append('thumbnail', thumbnail);
 
@@ -1168,252 +1106,674 @@ async function handleBatchQuickUpload({ file }: { file: File }) {
     }
   }
 }
+
+// ==================== 清漆 · 工位台：页签 / 筛选 / 行内操作 ====================
+const STATUS_TABS = [
+  { key: '', label: '全部' },
+  { key: 'DRAFT', label: '草稿' },
+  { key: 'PENDING', label: '待审核' },
+  { key: 'AUDITED', label: '已审核' },
+  { key: 'SETTLED', label: '已结算' },
+  { key: 'ABNORMAL', label: '异常' },
+  { key: 'VOID', label: '作废' }
+];
+
+const statusTab = ref('');
+const statusCounts = ref<Record<string, number>>({});
+let countReqId = 0;
+
+const activeStatusLabel = computed(() => STATUS_TABS.find(tab => tab.key === statusTab.value)?.label || '');
+const filteredTotal = computed(() => Number(mobilePagination.value.itemCount || 0));
+
+const totalForAll = computed(() => {
+  const keys = STATUS_TABS.filter(tab => tab.key).map(tab => tab.key);
+  const hasCounts = keys.some(key => statusCounts.value[key] !== undefined);
+  if (!hasCounts) return filteredTotal.value;
+  return keys.reduce((sum, key) => sum + Number(statusCounts.value[key] || 0), 0);
+});
+
+const tabItems = computed(() =>
+  STATUS_TABS.map(tab => ({
+    ...tab,
+    count: tab.key ? Number(statusCounts.value[tab.key] ?? 0) : totalForAll.value
+  }))
+);
+
+function fmtNum(value: unknown, digits = 2) {
+  const n = Number(value ?? 0);
+  if (!Number.isFinite(n)) return '0';
+  return String(Number(n.toFixed(digits)));
+}
+
+async function loadStatusCounts() {
+  const reqId = ++countReqId;
+  const keys = ['DRAFT', 'PENDING', 'AUDITED', 'SETTLED', 'ABNORMAL', 'VOID'];
+  const hasExtraFilter = Boolean(
+    searchParams.plateNumber ||
+      searchParams.orderNo ||
+      searchParams.customerName ||
+      searchParams.isRework !== undefined ||
+      searchParams.isAdjustment !== undefined ||
+      searchParams.categoryId
+  );
+  try {
+    // 仅门店 + 结算月时走后端单次聚合接口；带关键词/类型筛选时接口不支持，退回逐状态查询保证计数准确
+    if (!hasExtraFilter) {
+      const { data, error } = await fetchWorkOrderStatusCounts({
+        shopId: searchParams.shopId,
+        settlementMonth: searchParams.settlementMonth
+      });
+      if (reqId !== countReqId) return;
+      if (!error && data) {
+        const map: Record<string, number> = {};
+        keys.forEach(key => {
+          map[key] = Number((data as any)[key.toLowerCase()] ?? 0);
+        });
+        statusCounts.value = map;
+        return;
+      }
+    }
+    const base = {
+      current: 1,
+      size: 1,
+      shopId: searchParams.shopId,
+      plateNumber: searchParams.plateNumber,
+      orderNo: searchParams.orderNo,
+      customerName: searchParams.customerName,
+      settlementMonth: searchParams.settlementMonth,
+      isRework: searchParams.isRework,
+      isAdjustment: searchParams.isAdjustment,
+      categoryId: searchParams.categoryId
+    };
+    const results = await Promise.all(keys.map(status => fetchWorkOrderPage({ ...base, status })));
+    if (reqId !== countReqId) return;
+    const map: Record<string, number> = {};
+    keys.forEach((key, index) => {
+      map[key] = Number((results[index] as any)?.data?.total ?? 0);
+    });
+    statusCounts.value = map;
+  } catch {
+    // 页签计数为增强信息，失败不阻塞列表
+  }
+}
+
+async function refreshList() {
+  await Promise.all([getData(), loadStatusCounts()]);
+}
+
+function onTabChange(key: string) {
+  statusTab.value = key;
+  searchParams.status = key || undefined;
+  checkedRowKeys.value = [];
+  void getDataByPage(1);
+}
+
+// 搜索：车牌 / 工单号 / 客户 一个输入框（按内容判断归属字段）
+const keyword = ref('');
+
+function applyKeyword() {
+  const kw = keyword.value.trim();
+  searchParams.plateNumber = undefined;
+  searchParams.orderNo = undefined;
+  searchParams.customerName = undefined;
+  if (kw) {
+    if (/[\u4E00-\u9FA5]/.test(kw) && kw.length >= 6) {
+      searchParams.plateNumber = kw;
+    } else if (/^[A-Za-z0-9][A-Za-z0-9-]{3,}$/.test(kw)) {
+      searchParams.orderNo = kw;
+    } else {
+      searchParams.customerName = kw;
+    }
+  }
+  void getDataByPage(1);
+  void loadStatusCounts();
+}
+
+// 更多筛选（弹层）
+const moreFiltersVisible = ref(false);
+const moreFilters = reactive<{ isRework?: boolean; isAdjustment?: boolean; categoryId?: string }>({
+  isRework: undefined,
+  isAdjustment: undefined,
+  categoryId: undefined
+});
+
+const activeMoreCount = computed(
+  () =>
+    [
+      searchParams.isRework !== undefined,
+      searchParams.isAdjustment !== undefined,
+      Boolean(searchParams.categoryId)
+    ].filter(Boolean).length
+);
+
+function syncMoreFiltersFromSearch() {
+  moreFilters.isRework = searchParams.isRework;
+  moreFilters.isAdjustment = searchParams.isAdjustment;
+  moreFilters.categoryId = searchParams.categoryId;
+}
+
+function resetMoreFilters() {
+  moreFilters.isRework = undefined;
+  moreFilters.isAdjustment = undefined;
+  moreFilters.categoryId = undefined;
+  searchParams.isRework = undefined;
+  searchParams.isAdjustment = undefined;
+  searchParams.categoryId = undefined;
+  void getDataByPage(1);
+  void loadStatusCounts();
+}
+
+function applyMoreFilters() {
+  searchParams.isRework = moreFilters.isRework;
+  searchParams.isAdjustment = moreFilters.isAdjustment;
+  searchParams.categoryId = moreFilters.categoryId || undefined;
+  moreFiltersVisible.value = false;
+  void getDataByPage(1);
+  void loadStatusCounts();
+}
+
+function resetFilters() {
+  resetSearchParams();
+  selectedShopId.value = null;
+  keyword.value = '';
+  statusTab.value = '';
+  moreFiltersVisible.value = false;
+  syncMoreFiltersFromSearch();
+  checkedRowKeys.value = [];
+  void getDataByPage(1);
+  void loadStatusCounts();
+}
+
+// 页头「⋯」菜单
+const moreHeaderOptions = computed(() => {
+  const list: { label: string; key: string; disabled?: boolean }[] = [
+    { label: '下载导入模板', key: 'template', disabled: !selectedShopId.value }
+  ];
+  if (allowQuickCreate.value) {
+    list.push({ label: '快速录入', key: 'quick' });
+  }
+  if (allowBatchOcrFill.value) {
+    list.push({ label: '一键 OCR 填充', key: 'ocr-fill' });
+  }
+  if (allowBatchOcr.value) {
+    list.push({ label: '批量 OCR 录入', key: 'ocr-batch' });
+  }
+  return list;
+});
+
+function handleMoreHeaderAction(key: string) {
+  if (key === 'template') {
+    void handleDownloadTemplate();
+  } else if (key === 'quick') {
+    if (!allowQuickCreate.value) {
+      window.$message?.warning('无权限快速录入工单');
+      return;
+    }
+    showQuickCreate.value = true;
+  } else if (key === 'ocr-fill') {
+    openBatchOcrFill();
+  } else if (key === 'ocr-batch') {
+    if (!allowBatchOcr.value) {
+      window.$message?.warning('无权限使用批量 OCR');
+      return;
+    }
+    batchOcrVisible.value = true;
+  }
+}
+
+// 行内操作：1 个主操作 + 查看 + ⋯
+function rowActionItems(row: any) {
+  const sealed = Boolean(row._isSealed);
+  const isUnaudited = row.status === 'DRAFT' || row.status === 'PENDING';
+  const isAudited = row.status === 'AUDITED';
+  const isSettled = row.status === 'SETTLED';
+  const isAbnormal = row.status === 'ABNORMAL';
+  const items: { key: string; label: string; danger?: boolean; dividerBefore?: boolean }[] = [];
+
+  if (allowUpdate.value && isUnaudited && !sealed) items.push({ key: 'edit', label: '编辑工单' });
+  if (row.images?.length > 0 && allowUpdate.value && !isSettled && !sealed && row.status !== 'VOID') {
+    items.push({ key: 'ocr', label: '修正 OCR' });
+  }
+  if (row._isDuplicate && allowMerge.value && !sealed && isUnaudited) {
+    items.push({ key: 'merge', label: `合并重复（${row._duplicateCount || 0} 条）` });
+  }
+
+  const stateItems: { key: string; label: string }[] = [];
+  if (allowUnaudit.value && isAudited && !sealed) stateItems.push({ key: 'unaudit', label: '取消审核' });
+  if (allowUnsettle.value && isSettled && !sealed) stateItems.push({ key: 'unsettle', label: '取消结算' });
+  if (allowAbnormal.value && isAbnormal && !sealed) stateItems.push({ key: 'unabnormal', label: '取消异常' });
+  if (allowAbnormal.value && isAudited && !sealed) stateItems.push({ key: 'abnormal', label: '标记异常' });
+  const canToggleRework = allowUpdate.value && !sealed && !isSettled && row.status !== 'VOID';
+  if (canToggleRework && !row.isRework) stateItems.push({ key: 'rework', label: '标记返工' });
+  if (canToggleRework && row.isRework) stateItems.push({ key: 'unrework', label: '取消返工' });
+  stateItems.forEach((item, index) => {
+    items.push({ ...item, dividerBefore: items.length > 0 && index === 0 });
+  });
+
+  const dangerItems: { key: string; label: string; danger: boolean }[] = [];
+  if (allowVoid.value && row.status !== 'VOID' && !sealed) {
+    dangerItems.push({ key: 'void', label: '作废工单', danger: true });
+  }
+  if (allowUnvoid.value && row.status === 'VOID' && !sealed) {
+    dangerItems.push({ key: 'unvoid', label: '恢复工单', danger: false });
+  }
+  if (allowDelete.value && isUnaudited && !sealed) {
+    dangerItems.push({ key: 'delete', label: '删除工单', danger: true });
+  }
+  dangerItems.forEach((item, index) => {
+    items.push({ ...item, dividerBefore: index === 0 && items.length > 0 });
+  });
+
+  return items;
+}
+
+function renderRowActions(row: any) {
+  const sealed = Boolean(row._isSealed);
+  const isUnaudited = row.status === 'DRAFT' || row.status === 'PENDING';
+  let main: any = null;
+
+  if (!sealed) {
+    if (allowAudit.value && isUnaudited) {
+      main = (
+        <NButton type="primary" size="small" class="cc-row-main" onClick={() => void handleAudit(row)}>
+          {{
+            icon: buttonIcon('mdi:check'),
+            default: () => '审核通过'
+          }}
+        </NButton>
+      );
+    } else if (allowSettle.value && row.status === 'AUDITED') {
+      main = (
+        <NButton type="primary" size="small" class="cc-row-main" onClick={() => void handleSettle(row)}>
+          {{
+            icon: buttonIcon('mdi:cash'),
+            default: () => '结算'
+          }}
+        </NButton>
+      );
+    } else if (allowAbnormal.value && row.status === 'ABNORMAL') {
+      main = (
+        <NButton
+          type="primary"
+          size="small"
+          class="cc-row-main"
+          onClick={() => handleAbnormal(row.id, true, row.abnormalRemark)}
+        >
+          {{
+            icon: buttonIcon('mdi:alert-circle-outline'),
+            default: () => '处理异常'
+          }}
+        </NButton>
+      );
+    }
+  }
+
+  return (
+    <div class="wo-actions">
+      {main}
+      <NButton text class="cc-link-btn" onClick={() => void viewDetail(row.id)}>
+        {{
+          icon: buttonIcon('mdi:eye'),
+          default: () => '查看'
+        }}
+      </NButton>
+      <RowActions items={rowActionItems(row)} onSelect={(key: string) => handleRowAction(row, key)} />
+    </div>
+  );
+}
+
+function handleRowAction(row: any, key: string) {
+  const label = orderLabel(row);
+  switch (key) {
+    case 'edit':
+      edit(row.id);
+      break;
+    case 'ocr':
+      openOcrCorrect(row);
+      break;
+    case 'merge':
+      void openMergeModal(row.orderNo, row.id, row.settlementMonth, row.shopId);
+      break;
+    case 'unaudit':
+      confirmDialog({
+        title: '取消审核',
+        content: `确认取消 ${label} 的审核？工单将回到待审核状态。`,
+        onOk: () => handleUnaudit(row)
+      });
+      break;
+    case 'unsettle':
+      confirmDialog({
+        title: '取消结算',
+        content: `确认取消 ${label} 的结算？工单将回到已审核状态，并移出本月结算幅数。`,
+        onOk: () => handleUnsettle(row)
+      });
+      break;
+    case 'unabnormal':
+    case 'abnormal':
+      handleAbnormal(row.id, row.status === 'ABNORMAL', row.abnormalRemark);
+      break;
+    case 'rework':
+      handleRework(row, true);
+      break;
+    case 'unrework':
+      handleRework(row, false);
+      break;
+    case 'void':
+      confirmDialog({
+        title: '作废工单',
+        content: `确认作废 ${label}？作废后不计入结算幅数统计与对账。`,
+        positiveText: '作废',
+        danger: true,
+        onOk: () => handleVoid(row)
+      });
+      break;
+    case 'unvoid':
+      confirmDialog({
+        title: '恢复工单',
+        content: `确认恢复 ${label}？`,
+        onOk: () => handleUnvoid(row)
+      });
+      break;
+    case 'delete':
+      confirmDialog({
+        title: '删除工单',
+        content: `确认删除 ${label}？删除后无法恢复，仅草稿 / 待审核工单可删除。`,
+        positiveText: '删除',
+        danger: true,
+        onOk: () => handleDelete(row)
+      });
+      break;
+  }
+}
+
+async function handleDetailAudit(order: any) {
+  await handleAudit(order);
+  showDetail.value = false;
+}
+
+function handleDetailAbnormal(order: any) {
+  handleAbnormal(order.id, order.status === 'ABNORMAL', order.abnormalRemark);
+}
+
+async function handleSubmitted() {
+  checkedRowKeys.value = [];
+  await getDataByPage(1);
+  await loadStatusCounts();
+}
+
+async function handleBatchOcrSuccess() {
+  await refreshList();
+}
+
+watch(
+  () => [
+    searchParams.shopId,
+    searchParams.settlementMonth,
+    searchParams.plateNumber,
+    searchParams.orderNo,
+    searchParams.customerName,
+    searchParams.isRework,
+    searchParams.isAdjustment,
+    searchParams.categoryId
+  ],
+  () => {
+    void loadStatusCounts();
+  }
+);
 </script>
 
 <template>
-  <div class="min-h-500px flex-col-stretch gap-16px overflow-hidden lt-sm:overflow-auto">
-    <NCard :bordered="false" size="small">
-      <NSpace align="center" :wrap="true" :size="[16, 12]">
-        <NSpace align="center" :size="6">
-          <NText depth="3" style="white-space: nowrap">门店</NText>
-          <NSelect
-            v-model:value="selectedShopId"
-            placeholder="全部门店"
-            :options="shops.map(s => ({ label: s.name, value: s.id }))"
-            clearable
-            style="width: 180px"
-            @update:value="(val: string | null) => { searchParams.shopId = val ?? undefined; getDataByPage(); }"
-          />
-        </NSpace>
-        <NSpace align="center" :size="6">
-          <NText depth="3" style="white-space: nowrap">结算月份</NText>
-          <NDatePicker
-            :formatted-value="searchParams.settlementMonth || undefined"
-            type="month"
-            value-format="yyyy-MM"
-            clearable
-            style="width: 150px"
-            placeholder="选择月份"
-            @update:formatted-value="(val: string | undefined) => { searchParams.settlementMonth = val || undefined; getDataByPage(); }"
-          />
-        </NSpace>
-        <NSpace align="center" :size="6">
-          <NText depth="3" style="white-space: nowrap">状态</NText>
-          <NSelect
-            :value="searchParams.status || ''"
+  <div class="wo-page">
+    <!-- 列表视图 -->
+    <template v-if="!drawerVisible">
+      <PageHeader icon="mdi:clipboard-list" title="工单管理">
+        <template #sub>
+          共
+          <b>{{ fmtNum(filteredTotal, 0) }}</b>
+          单 · 合计
+          <b>{{ fmtNum(extra?.totalPaintCount) }}</b>
+          幅 · 重复单置顶 · 工单号升序
+          <template v-if="activeStatusLabel">· 当前：{{ activeStatusLabel }}</template>
+        </template>
+        <template #actions>
+          <NButton v-if="allowImport" :disabled="!selectedShopId" @click="triggerImport">
+            <template #icon><SvgIcon icon="mdi:file-upload-outline" /></template>
+            导入
+          </NButton>
+          <NDropdown
+            v-if="allowExport"
+            trigger="click"
+            placement="bottom-end"
+            class="cc-dropdown"
             :options="[
-              { label: '全部', value: '' },
-              { label: '草稿', value: 'DRAFT' },
-              { label: '待审核', value: 'PENDING' },
-              { label: '已审核', value: 'AUDITED' },
-              { label: '已结算', value: 'SETTLED' },
-              { label: '异常', value: 'ABNORMAL' },
-              { label: '作废', value: 'VOID' }
+              { label: '导出明细台账', key: 'detail' },
+              { label: '导出汇总（只含总幅数）', key: 'summary' }
             ]"
-            clearable
-            style="width: 120px"
-            placeholder="全部"
-            @update:value="(val: string) => { searchParams.status = val || undefined; getDataByPage(); }"
-          />
-        </NSpace>
-        <NSpace align="center" :size="6">
-          <NText depth="3" style="white-space: nowrap">返工</NText>
-          <NSelect
-            :value="searchParams.isRework === undefined ? '' : String(searchParams.isRework)"
-            :options="[
-              { label: '全部', value: '' },
-              { label: '是', value: 'true' },
-              { label: '否', value: 'false' }
-            ]"
-            clearable
-            style="width: 100px"
-            placeholder="全部"
-            @update:value="(val: string) => { searchParams.isRework = val === '' ? undefined : val === 'true'; getDataByPage(); }"
-          />
-        </NSpace>
-        <NSpace align="center" :size="6">
-          <NText depth="3" style="white-space: nowrap">调整单</NText>
-          <NSelect
-            :value="searchParams.isAdjustment === undefined ? '' : String(searchParams.isAdjustment)"
-            :options="[
-              { label: '全部', value: '' },
-              { label: '仅调整单', value: 'true' },
-              { label: '仅普通', value: 'false' }
-            ]"
-            clearable
-            style="width: 110px"
-            placeholder="全部"
-            @update:value="(val: string) => { searchParams.isAdjustment = val === '' ? undefined : val === 'true'; getDataByPage(); }"
-          />
-        </NSpace>
-        <NSpace align="center" :size="6">
-          <NText depth="3" style="white-space: nowrap">部位</NText>
-          <NSelect
-            v-model:value="searchParams.categoryId"
-            :options="categories.map(c => ({ label: c.name, value: c.id }))"
-            clearable
-            style="width: 140px"
-            placeholder="全部部位"
-            @update:value="getDataByPage()"
-          />
-        </NSpace>
-        <NSpace align="center" :size="6">
-          <NText depth="3" style="white-space: nowrap">车牌号</NText>
-          <NInput
-            :value="searchParams.plateNumber || ''"
-            placeholder="搜索车牌号"
-            clearable
-            style="width: 130px"
-            @update:value="(val: string) => { searchParams.plateNumber = val || undefined; }"
-            @keyup.enter="getDataByPage()"
-          />
-        </NSpace>
-        <NSpace align="center" :size="6">
-          <NText depth="3" style="white-space: nowrap">工单号</NText>
-          <NInput
-            :value="searchParams.orderNo || ''"
-            placeholder="搜索工单号"
-            clearable
-            style="width: 150px"
-            @update:value="(val: string) => { searchParams.orderNo = val || undefined; }"
-            @keyup.enter="getDataByPage()"
-          />
-        </NSpace>
-        <NSpace align="center" :size="6">
-          <NText depth="3" style="white-space: nowrap">客户</NText>
-          <NInput
-            :value="searchParams.customerName || ''"
-            placeholder="搜索客户名"
-            clearable
-            style="width: 120px"
-            @update:value="(val: string) => { searchParams.customerName = val || undefined; }"
-            @keyup.enter="getDataByPage()"
-          />
-        </NSpace>
-        <NButton type="primary" @click="getDataByPage()">搜索</NButton>
-        <NButton
-          @click="
-            resetSearchParams();
-            selectedShopId = null;
-            getDataByPage();
-          "
-        >
-          重置
-        </NButton>
-        <NDivider vertical />
-        <NButton v-if="allowEdit" type="warning" @click="showQuickCreate = true">快速录入</NButton>
-        <NButton type="info" :disabled="!selectedShopId" @click="handleDownloadTemplate">下载模板</NButton>
-        <NButton v-if="allowEdit" type="success" :disabled="!selectedShopId" @click="triggerImport">导入</NButton>
-        <NDropdown
-          v-if="allowExport"
-          trigger="click"
-          :options="[
-            { label: '导出明细台账', key: 'detail' },
-            { label: '导出汇总（只含总幅数）', key: 'summary' }
-          ]"
-          :disabled="!selectedShopId"
-          @select="(key: string) => handleExport(key as 'detail' | 'summary')"
-        >
-          <NButton :disabled="!selectedShopId">导出</NButton>
-        </NDropdown>
+            :disabled="!selectedShopId"
+            @select="(key: string) => handleExport(key as 'detail' | 'summary')"
+          >
+            <NButton :disabled="!selectedShopId">
+              <template #icon><SvgIcon icon="mdi:file-download-outline" /></template>
+              导出
+            </NButton>
+          </NDropdown>
+          <NDropdown
+            trigger="click"
+            placement="bottom-end"
+            class="cc-dropdown"
+            :options="moreHeaderOptions"
+            @select="handleMoreHeaderAction"
+          >
+            <NButton circle aria-label="更多操作" title="更多操作">
+              <template #icon><SvgIcon icon="mdi:dots-horizontal" /></template>
+            </NButton>
+          </NDropdown>
+          <NButton v-if="allowCreate" type="primary" @click="handleCreate">
+            <template #icon><SvgIcon icon="mdi:plus" /></template>
+            新建工单
+          </NButton>
+        </template>
+      </PageHeader>
 
-        <NButton v-if="allowBatchOcr" type="info" @click="openBatchOcrFill">一键OCR填充</NButton>
-        <NButton type="success" :disabled="!selectedShopId" @click="batchOcrVisible = true">批量OCR录入</NButton>
-        <NPopconfirm v-if="allowAudit && auditableIds.length > 0" @positive-click="handleBatchAudit">
+      <div v-if="selectedShopHasNoTemplate" class="wo-hint">
+        <SvgIcon icon="mdi:alert-circle-outline" class="text-16px" />
+        <span>当前门店未关联标准模板，无法正常导入和快速录入。请先到「门店管理」为该门店关联标准模板。</span>
+        <NButton text type="primary" class="cc-link-btn" @click="router.push('/paint/shop')">去门店管理</NButton>
+      </div>
+
+      <FilterBar>
+        <NInput
+          v-model:value="keyword"
+          placeholder="搜索车牌 / 工单号 / 客户"
+          clearable
+          class="wo-search"
+          @keyup.enter="applyKeyword"
+          @clear="applyKeyword"
+        >
+          <template #prefix><SvgIcon icon="mdi:magnify" class="text-16px" /></template>
+        </NInput>
+        <NSelect
+          v-model:value="selectedShopId"
+          placeholder="全部门店"
+          :options="shops.map(s => ({ label: s.name, value: s.id }))"
+          clearable
+          class="wo-shop"
+          @update:value="(val: string | null) => { searchParams.shopId = val ?? undefined; getDataByPage(1); }"
+        />
+        <NDatePicker
+          :formatted-value="searchParams.settlementMonth || undefined"
+          type="month"
+          value-format="yyyy-MM"
+          clearable
+          class="wo-month"
+          placeholder="结算月份"
+          @update:formatted-value="(val: string | undefined) => { searchParams.settlementMonth = val || undefined; getDataByPage(1); }"
+        />
+        <NPopover v-model:show="moreFiltersVisible" trigger="click" placement="bottom-start" :show-arrow="false">
           <template #trigger>
-            <NButton type="primary" ghost :loading="batchAuditLoading">批量审核（{{ auditableIds.length }} 条）</NButton>
-          </template>
-          确认审核选中的 {{ auditableIds.length }} 条待审核工单？
-        </NPopconfirm>
-        <NPopconfirm v-if="allowSettle && settleableIds.length > 0" @positive-click="handleBatchSettle">
-          <template #trigger>
-            <NButton type="info" :loading="batchSettleLoading">批量结算（{{ settleableIds.length }} 条）</NButton>
-          </template>
-          确认结算选中的 {{ settleableIds.length }} 条工单？
-        </NPopconfirm>
-        <NPopconfirm v-if="allowSettle && unsettleableIds.length > 0" @positive-click="handleBatchUnsettle">
-          <template #trigger>
-            <NButton type="warning" :loading="batchUnsettleLoading">
-              批量取消结算（{{ unsettleableIds.length }} 条）
+            <NButton :class="{ 'is-active': activeMoreCount > 0 }">
+              <template #icon><SvgIcon icon="mdi:filter-variant" /></template>
+              更多筛选
+              <span v-if="activeMoreCount > 0" class="cc-filter__more-count">{{ activeMoreCount }}</span>
             </NButton>
           </template>
-          确认取消结算选中的 {{ unsettleableIds.length }} 条工单？
-        </NPopconfirm>
+          <div class="wo-more">
+            <div class="wo-more__title">更多筛选</div>
+            <div class="wo-more__field">
+              <span class="wo-more__label">返工</span>
+              <NSelect
+                :value="searchParams.isRework === undefined ? '' : String(searchParams.isRework)"
+                :options="[
+                  { label: '全部', value: '' },
+                  { label: '是', value: 'true' },
+                  { label: '否', value: 'false' }
+                ]"
+                placeholder="全部"
+                @update:value="(val: string) => { moreFilters.isRework = val === '' ? undefined : val === 'true'; }"
+              />
+            </div>
+            <div class="wo-more__field">
+              <span class="wo-more__label">调整单</span>
+              <NSelect
+                :value="moreFilters.isAdjustment === undefined ? '' : String(moreFilters.isAdjustment)"
+                :options="[
+                  { label: '全部', value: '' },
+                  { label: '仅调整单', value: 'true' },
+                  { label: '仅普通', value: 'false' }
+                ]"
+                placeholder="全部"
+                @update:value="(val: string) => { moreFilters.isAdjustment = val === '' ? undefined : val === 'true'; }"
+              />
+            </div>
+            <div class="wo-more__field">
+              <span class="wo-more__label">部位</span>
+              <NSelect
+                v-model:value="moreFilters.categoryId"
+                :options="categories.map(c => ({ label: c.name, value: c.id }))"
+                placeholder="全部部位"
+                clearable
+                filterable
+              />
+            </div>
+            <div class="wo-more__actions">
+              <NButton @click="resetMoreFilters">
+                <template #icon><SvgIcon icon="mdi:restore" /></template>
+                重置
+              </NButton>
+              <NButton type="primary" @click="applyMoreFilters">
+                <template #icon><SvgIcon icon="mdi:magnify" /></template>
+                应用筛选
+              </NButton>
+            </div>
+          </div>
+        </NPopover>
+        <NButton @click="resetFilters">
+          <template #icon><SvgIcon icon="mdi:restore" /></template>
+          重置
+        </NButton>
         <input ref="fileInputRef" type="file" accept=".xlsx,.xls" style="display: none" @change="handleImportFile" />
-      </NSpace>
-    </NCard>
-
-    <NAlert v-if="selectedShopHasNoTemplate" type="warning" :bordered="false" class="mb-0">
-      当前门店未关联标准模板，无法正常导入和快速录入。请先到「门店管理」页面为该门店关联标准模板。
-    </NAlert>
-
-    <NCard title="喷漆工单管理" :bordered="false" size="small" class="sm:flex-1-hidden card-wrapper">
-      <template #header>
-        <NSpace align="center" :size="8">
-          <span>喷漆工单管理</span>
-          <NTag size="tiny" type="info" round>已审核/已结算/异常工单不可编辑/删除</NTag>
-        </NSpace>
-      </template>
-      <template #header-extra>
-        <NSpace align="center" :size="16">
-          <NStatistic label="搜索总幅数" :value="totalPaintCount" style="min-width: 120px" />
-          <TableHeaderOperation
-            v-model:columns="columnChecks"
-            :disabled-delete="checkedRowKeys.length === 0"
-            :loading="loading"
-            @add="handleAdd"
-            @refresh="getData"
-          />
-        </NSpace>
-      </template>
-
-      <NDataTable
-        v-model:checked-row-keys="checkedRowKeys"
-        :columns="columns"
-        :data="data"
-        size="small"
-        striped
-        :flex-height="true"
-        virtual-scroll
-        :scroll-x="1200"
-        :loading="loading"
-        remote
-        :row-key="(row: any) => row.id"
-        :pagination="mobilePagination"
-        class="paint-table sm:h-full"
-      >
-        <template #empty>
-          <EmptyState description="暂无工单数据">
-            <template #action>
-              <NButton v-if="allowEdit" text type="primary" size="small" @click="handleAdd">点击新建工单</NButton>
-            </template>
-          </EmptyState>
+        <template #summary>
+          共
+          <b>{{ fmtNum(filteredTotal, 0) }}</b>
+          单 · 合计
+          <b>{{ fmtNum(extra?.totalPaintCount) }}</b>
+          幅
         </template>
-      </NDataTable>
+      </FilterBar>
 
-      <WorkOrderOperateDrawer
-        v-model:visible="drawerVisible"
-        :operate-type="operateType"
-        :row-data="editingData"
-        @submitted="getDataByPage"
-      />
+      <StatusTabs :items="tabItems" :model-value="statusTab" @update:model-value="onTabChange" />
 
-      <OcrCorrectModal v-model:visible="ocrCorrectVisible" :order="ocrCorrectOrder" @saved="onOcrCorrectSaved" />
+      <DataTableCard>
+        <template #batch>
+          <BatchBar :count="checkedRowKeys.length">
+            <NPopconfirm v-if="allowAudit && auditableIds.length > 0" @positive-click="handleBatchAudit">
+              <template #trigger>
+                <NButton class="cc-btn-soft" size="small" :loading="batchAuditLoading">
+                  批量审核（{{ auditableIds.length }}）
+                </NButton>
+              </template>
+              确认审核选中的 {{ auditableIds.length }} 条待审核工单？
+            </NPopconfirm>
+            <NPopconfirm v-if="allowBatchSettle && settleableIds.length > 0" @positive-click="handleBatchSettle">
+              <template #trigger>
+                <NButton class="cc-btn-soft" size="small" :loading="batchSettleLoading">
+                  批量结算（{{ settleableIds.length }}）
+                </NButton>
+              </template>
+              确认结算选中的 {{ settleableIds.length }} 条工单？
+            </NPopconfirm>
+            <NPopconfirm v-if="allowBatchUnsettle && unsettleableIds.length > 0" @positive-click="handleBatchUnsettle">
+              <template #trigger>
+                <NButton class="cc-btn-soft" size="small" :loading="batchUnsettleLoading">
+                  批量取消结算（{{ unsettleableIds.length }}）
+                </NButton>
+              </template>
+              确认取消结算选中的 {{ unsettleableIds.length }} 条工单？
+            </NPopconfirm>
+            <NButton quaternary size="small" @click="checkedRowKeys = []">取消选择</NButton>
+          </BatchBar>
+        </template>
 
-      <BatchOcrModal
-        v-model:show="batchOcrVisible"
-        :shop-id="selectedShopId || ''"
-        :shop-name="shops.find(s => s.id === selectedShopId)?.name"
-        @success="getDataByPage"
-      />
-    </NCard>
+        <NDataTable
+          v-model:checked-row-keys="checkedRowKeys"
+          :columns="columns"
+          :data="data"
+          size="small"
+          :bordered="false"
+          :single-line="false"
+          :scroll-x="1010"
+          :loading="loading"
+          remote
+          :row-key="(row: any) => row.id"
+          :pagination="mobilePagination"
+          class="wo-table"
+        >
+          <template #empty>
+            <EmptyState
+              :title="`暂无${activeStatusLabel || ''}工单`"
+              description="切换上方页签查看其他状态，或新建一张工单"
+              icon="mdi:clipboard-text-off-outline"
+            >
+              <template #action>
+                <NButton v-if="allowCreate" type="primary" size="small" @click="handleCreate">新建工单</NButton>
+              </template>
+            </EmptyState>
+          </template>
+        </NDataTable>
+      </DataTableCard>
+    </template>
 
-    <WorkOrderDetailModal v-model:show="showDetail" :order="currentOrder" />
+    <!-- 编辑 / 新建整页 -->
+    <WorkOrderOperateDrawer
+      v-else
+      v-model:visible="drawerVisible"
+      :operate-type="operateType"
+      :row-data="editingData"
+      @submitted="handleSubmitted"
+    />
+
+    <OcrCorrectModal v-model:visible="ocrCorrectVisible" :order="ocrCorrectOrder" @saved="onOcrCorrectSaved" />
+
+    <BatchOcrModal
+      v-model:show="batchOcrVisible"
+      :shop-id="selectedShopId || ''"
+      :shop-name="shops.find(s => s.id === selectedShopId)?.name"
+      @success="handleBatchOcrSuccess"
+    />
+
+    <WorkOrderDetailModal
+      v-model:show="showDetail"
+      :order="currentOrder"
+      @edit="(id: string) => { showDetail = false; edit(id); }"
+      @audit="handleDetailAudit"
+      @abnormal="handleDetailAbnormal"
+    />
 
     <!-- 快速录入弹窗 -->
     <NModal
       v-model:show="showQuickCreate"
       preset="card"
+      class="cc-modal"
       title="快速录入工单"
       style="width: 480px"
       :mask-closable="false"
@@ -1427,12 +1787,10 @@ async function handleBatchQuickUpload({ file }: { file: File }) {
           />
         </NFormItem>
 
-        <NAlert v-if="quickShopHasTemplate === false" type="warning" :bordered="false">
-          该门店尚未关联标准模板，工单幅数将默认为0。请先到门店管理关联模板。
-        </NAlert>
-        <NAlert v-else-if="quickShopHasTemplate" type="success" :bordered="false">
-          已关联模板：{{ quickShopHasTemplate }}
-        </NAlert>
+        <p v-if="quickShopHasTemplate === false" class="cc-note cc-note--warn">
+          该门店尚未关联标准模板，工单幅数将默认为 0。请先到门店管理关联模板。
+        </p>
+        <p v-else-if="quickShopHasTemplate" class="cc-note cc-note--ok">已关联模板：{{ quickShopHasTemplate }}</p>
 
         <NFormItem label="结算月份" :show-feedback="false">
           <NDatePicker
@@ -1444,16 +1802,6 @@ async function handleBatchQuickUpload({ file }: { file: File }) {
             placeholder="选择结算月份"
             @update:formatted-value="(val: string | undefined) => quickSettlementMonth = val || ''"
           />
-        </NFormItem>
-
-        <NFormItem label="识别模式" :show-feedback="false">
-          <NRadioGroup v-model:value="quickOcrMode">
-            <NSpace>
-              <NRadioButton value="basic">仅基础资料</NRadioButton>
-              <NRadioButton value="items">仅部位</NRadioButton>
-              <NRadioButton value="all">全部</NRadioButton>
-            </NSpace>
-          </NRadioGroup>
         </NFormItem>
 
         <NUpload
@@ -1470,9 +1818,7 @@ async function handleBatchQuickUpload({ file }: { file: File }) {
           </NButton>
         </NUpload>
 
-        <NAlert type="info" :bordered="false">
-          上传图片后直接创建工单，OCR在后端自动识别。编辑工单时可确认OCR识别结果。
-        </NAlert>
+        <p class="cc-note">上传图片后直接创建工单，OCR 在后端自动识别；编辑工单时可确认 OCR 识别结果。</p>
 
         <NProgress
           v-if="batchUploading && batchTotal > 0"
@@ -1488,6 +1834,7 @@ async function handleBatchQuickUpload({ file }: { file: File }) {
     <NModal
       v-model:show="showMergeModal"
       preset="card"
+      class="cc-modal"
       :title="`合并重复工单 - ${mergeOrderNo}`"
       style="width: 600px"
       :mask-closable="false"
@@ -1497,7 +1844,11 @@ async function handleBatchQuickUpload({ file }: { file: File }) {
         {{ mergeOrderNo }}
         存在多条记录，请勾选要合并到当前工单的记录。合并后，仅转移被合并工单的图片；若当前工单缺少车牌号、车型等基础信息，会用被合并工单的内容自动补齐；当前工单的幅数明细保持不变；源工单将被删除。
       </NAlert>
-      <NEmpty v-if="duplicateOrders.length === 0" description="没有其他重复工单" />
+      <EmptyState
+        v-if="duplicateOrders.length === 0"
+        title="没有其他重复工单"
+        description="该工单号在当前结算月份下只有这一条记录"
+      />
       <template v-else>
         <NSpace vertical :size="8">
           <NCard v-for="order in duplicateOrders" :key="order.id" size="small" :bordered="true">
@@ -1537,11 +1888,11 @@ async function handleBatchQuickUpload({ file }: { file: File }) {
       </template>
     </NModal>
 
-    <!-- 结算弹窗 -->
     <!-- 异常标注弹窗 -->
     <NModal
       v-model:show="showAbnormalModal"
       preset="card"
+      class="cc-modal"
       :title="abnormalFlag ? '标记异常' : '取消异常'"
       style="width: 400px"
     >
@@ -1557,7 +1908,7 @@ async function handleBatchQuickUpload({ file }: { file: File }) {
       <template #footer>
         <NSpace justify="end">
           <NButton @click="showAbnormalModal = false">取消</NButton>
-          <NButton :type="abnormalFlag ? 'warning' : 'success'" @click="confirmAbnormal">
+          <NButton :type="abnormalFlag ? 'warning' : 'primary'" @click="confirmAbnormal">
             {{ abnormalFlag ? '确认标记' : '确认取消异常' }}
           </NButton>
         </NSpace>
@@ -1568,6 +1919,7 @@ async function handleBatchQuickUpload({ file }: { file: File }) {
     <NModal
       v-model:show="showReworkModal"
       preset="card"
+      class="cc-modal"
       :title="reworkFlag ? '标记返工' : '取消返工'"
       style="width: 400px"
     >
@@ -1583,7 +1935,7 @@ async function handleBatchQuickUpload({ file }: { file: File }) {
       <template #footer>
         <NSpace justify="end">
           <NButton @click="showReworkModal = false">取消</NButton>
-          <NButton :type="reworkFlag ? 'error' : 'success'" @click="confirmRework">
+          <NButton :type="reworkFlag ? 'error' : 'primary'" @click="confirmRework">
             {{ reworkFlag ? '确认标记' : '确认取消' }}
           </NButton>
         </NSpace>
@@ -1591,7 +1943,7 @@ async function handleBatchQuickUpload({ file }: { file: File }) {
     </NModal>
 
     <!-- 导入结果弹窗 -->
-    <NModal v-model:show="showImportResult" preset="card" title="导入结果" style="width: 600px">
+    <NModal v-model:show="showImportResult" preset="card" class="cc-modal" title="导入结果" style="width: 600px">
       <template v-if="importResult">
         <NAlert :type="importResult.failed > 0 ? 'warning' : 'success'" :bordered="false" class="mb-12px">
           成功导入 {{ importResult.success }} 条，失败 {{ importResult.failed }} 条
@@ -1607,9 +1959,9 @@ async function handleBatchQuickUpload({ file }: { file: File }) {
             style="
               max-height: 300px;
               overflow-y: auto;
-              background: var(--neutral-100);
+              background: var(--w-tag-bg);
               padding: 12px;
-              border-radius: 4px;
+              border-radius: 9px;
               font-size: 13px;
             "
           >
@@ -1629,19 +1981,20 @@ async function handleBatchQuickUpload({ file }: { file: File }) {
     <NModal
       v-model:show="showBatchOcrFill"
       preset="card"
+      class="cc-modal"
       title="一键 OCR 填充空白字段"
       style="width: 600px"
       :mask-closable="false"
     >
       <NSpace vertical :size="16">
-        <NAlert type="info" :bordered="false">
-          <template #header>批量OCR识别填充空白字段</template>
-          对未审核、有图片、有空白字段的工单进行OCR识别，
+        <div class="cc-note">
+          <div class="wo-note__title">批量 OCR 识别填充空白字段</div>
+          对未审核、有图片、有空白字段的工单进行 OCR 识别，
           <strong>只填充空白字段</strong>
           （已有值的不覆盖）。
           <br />
-          支持填充字段：车牌号、工单号、客户名称、电话、车型、车架号、品牌、日期、部位项目。
-        </NAlert>
+          支持填充字段：车牌号、工单号、客户名称、电话、车型、车架号、品牌、日期。
+        </div>
 
         <NRadioGroup v-model:value="batchOcrMode" :disabled="batchOcrLoading">
           <NSpace>
@@ -1651,31 +2004,6 @@ async function handleBatchQuickUpload({ file }: { file: File }) {
             <NRadio value="all">当前页全部待审核工单（可处理 {{ ocrPendingAllCount }} 条）</NRadio>
           </NSpace>
         </NRadioGroup>
-
-        <NFormItem label="识别范围" :show-feedback="false">
-          <NSpace align="center" :size="8" wrap>
-            <NRadioGroup v-model:value="batchOcrFillMode" :disabled="batchOcrLoading">
-              <NSpace>
-                <NRadioButton value="basic">仅基础资料</NRadioButton>
-                <NRadioButton value="items">仅部位</NRadioButton>
-                <NRadioButton value="all">全部识别</NRadioButton>
-              </NSpace>
-            </NRadioGroup>
-            <NButton
-              v-if="batchOcrFillMode !== 'all'"
-              type="primary"
-              size="small"
-              ghost
-              :disabled="batchOcrLoading"
-              @click="batchOcrFillMode = 'all'"
-            >
-              智能推荐
-            </NButton>
-          </NSpace>
-        </NFormItem>
-        <NAlert v-if="batchOcrFillMode === 'basic'" type="success" :bordered="false" style="padding: 6px 12px">
-          快速填充车牌号、工单号、客户名称等核心基础信息，推荐首次使用
-        </NAlert>
 
         <NDescriptions label-placement="left" bordered size="small" :column="1">
           <NDescriptionsItem label="处理范围">
@@ -1697,7 +2025,7 @@ async function handleBatchQuickUpload({ file }: { file: File }) {
             <NSpace vertical :size="8">
               <NSpace justify="space-between">
                 <NSpace align="center" :size="6">
-                  <icon-ic-round-sync style="animation: spin 1s linear infinite" />
+                  <SvgIcon icon="mdi:loading" class="wo-spin text-16px" />
                   <span>正在处理...</span>
                 </NSpace>
                 <span>{{ batchOcrProgress.current }} / {{ batchOcrProgress.total }}</span>
@@ -1710,9 +2038,9 @@ async function handleBatchQuickUpload({ file }: { file: File }) {
                 :show-indicator="false"
               />
               <NSpace :size="16">
-                <NTag type="success" size="small">✓ 成功 {{ batchOcrProgress.success }}</NTag>
-                <NTag type="error" size="small">✗ 失败 {{ batchOcrProgress.failed }}</NTag>
-                <NTag type="warning" size="small">− 跳过 {{ batchOcrProgress.skipped }}</NTag>
+                <NTag type="success" size="small">成功 {{ batchOcrProgress.success }}</NTag>
+                <NTag type="error" size="small">失败 {{ batchOcrProgress.failed }}</NTag>
+                <NTag type="warning" size="small">跳过 {{ batchOcrProgress.skipped }}</NTag>
               </NSpace>
             </NSpace>
           </NCard>
@@ -1722,10 +2050,10 @@ async function handleBatchQuickUpload({ file }: { file: File }) {
         <template v-if="batchOcrResult">
           <NAlert :type="batchOcrResult.failed > 0 ? 'warning' : 'success'" :bordered="false">
             <NSpace :size="12">
-              <NTag type="success" size="small">✓ 成功 {{ batchOcrResult.success }}</NTag>
-              <NTag v-if="batchOcrResult.failed > 0" type="error" size="small">✗ 失败 {{ batchOcrResult.failed }}</NTag>
+              <NTag type="success" size="small">成功 {{ batchOcrResult.success }}</NTag>
+              <NTag v-if="batchOcrResult.failed > 0" type="error" size="small">失败 {{ batchOcrResult.failed }}</NTag>
               <NTag v-if="batchOcrResult.skipped > 0" type="warning" size="small">
-                − 跳过 {{ batchOcrResult.skipped }}
+                跳过 {{ batchOcrResult.skipped }}
               </NTag>
             </NSpace>
           </NAlert>
@@ -1759,7 +2087,100 @@ async function handleBatchQuickUpload({ file }: { file: File }) {
 </template>
 
 <style scoped>
-.paint-table :deep(.n-data-table-tr:hover .n-data-table-td) {
-  background-color: color-mix(in srgb, rgb(var(--primary-color)) 8%, transparent);
+.wo-page {
+  max-width: 1440px;
+  margin: 0 auto;
+}
+
+.wo-search {
+  width: 260px;
+}
+
+.wo-shop {
+  width: 150px;
+}
+
+.wo-month {
+  width: 136px;
+}
+
+.wo-hint {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  border: 1px solid rgba(234, 88, 12, 0.28);
+  border-radius: 10px;
+  background: var(--w-orange-50);
+  color: var(--w-orange-t);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.wo-hint .n-button {
+  margin-left: auto;
+}
+
+.is-active {
+  border-color: var(--w-blue) !important;
+  color: var(--w-blue) !important;
+}
+
+.wo-more {
+  width: 328px;
+  padding: 4px 2px;
+}
+
+.wo-more__title {
+  margin-bottom: 10px;
+  color: var(--w-ink);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.wo-more__field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.wo-more__label {
+  flex-shrink: 0;
+  width: 56px;
+  color: var(--w-ink3);
+  font-size: 12.5px;
+}
+
+.wo-more__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--w-line);
+}
+
+.wo-spin {
+  animation: wo-spin 1s linear infinite;
+}
+
+@keyframes wo-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.wo-note__title {
+  margin-bottom: 2px;
+  color: var(--w-ink);
+  font-weight: 700;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wo-spin {
+    animation: none;
+  }
 }
 </style>

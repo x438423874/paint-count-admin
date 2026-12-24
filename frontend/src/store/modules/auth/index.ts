@@ -5,7 +5,6 @@ import { fetchGetUserInfo, fetchLogin, fetchLogout } from '@/service/api';
 import { useRouterPush } from '@/hooks/common/router';
 import { localStg } from '@/utils/storage';
 import { SetupStoreId } from '@/enum';
-import { $t } from '@/locales';
 import { useRouteStore } from '../route';
 import { useTabStore } from '../tab';
 import { clearAuthStorage, getToken } from './shared';
@@ -91,28 +90,26 @@ export const useAuthStore = defineStore(SetupStoreId.Auth, () => {
    * @param password Password
    * @param [redirect=true] Whether to redirect after login. Default is `true`
    */
-  async function login(identifier: string, password: string, redirect = true) {
+  async function login(identifier: string, password: string, redirect = true): Promise<boolean> {
     startLoading();
 
     const { data: loginToken, error } = await fetchLogin(identifier, password);
 
+    let pass = false;
+
     if (!error) {
-      const pass = await loginByToken(loginToken);
+      pass = await loginByToken(loginToken);
 
       if (pass) {
         await redirectFromLogin(redirect);
-
-        window.$notification?.success({
-          title: $t('page.login.common.loginSuccess'),
-          content: $t('page.login.common.welcomeBack', { userName: userInfo.userName }),
-          duration: 4500
-        });
       }
     } else {
       resetStore();
     }
 
     endLoading();
+
+    return pass;
   }
 
   async function loginByToken(loginToken: Api.Auth.LoginToken) {
