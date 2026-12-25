@@ -29,6 +29,65 @@ function flattenValidationErrors(errors: Record<string, unknown> | null | undefi
   return result;
 }
 
+/** 主动刷新失败的中止标记（不带双下划线前缀，避免 no-underscore-dangle） */
+const AUTH_ABORT_FLAG = 'authAborted';
+
+function markAuthAbort(error: Error): void {
+  (error as unknown as Record<string, unknown>)[AUTH_ABORT_FLAG] = true;
+}
+
+function isAuthAbort(error: unknown): boolean {
+  return Boolean((error as unknown as Record<string, unknown> | null)?.[AUTH_ABORT_FLAG]);
+}
+
+function resolveErrorMessage(error: any): string {
+  let message = error.response?.data.message ?? error.message;
+
+  // 无响应（断网/超时）：axios 默认文案是英文的 Network Error，替换为可读提示
+  if (!error.response) {
+    message = /timeout/i.test(String(error.message)) ? '请求超时，请稍后重试' : '网络异常，请检查网络连接';
+  }
+
+  // get backend error message and code
+  if (error.code === BACKEND_ERROR_CODE) {
+    message = error.response?.data?.message ?? message;
+  }
+
+  // 参数校验失败（422）：把字段级错误拼成可读提示，而不是只显示“参数校验失败”
+  if (error.response?.status === 422) {
+    const validationErrors = (error.response?.data as any)?.error?.errors ?? (error.response?.data as any)?.errors;
+    const msgs = flattenValidationErrors(validationErrors);
+    if (msgs.length > 0) {
+      message = msgs.join('；');
+    }
+  }
+
+  return message;
+}
+
+function shouldSuppressErrorMessage(error: any): boolean {
+  const backendErrorCode =
+    error.code === BACKEND_ERROR_CODE
+      ? String(error.response?.data?.code ?? (error.response?.data as any)?.statusCode ?? '')
+      : '';
+  const httpStatus = error.response?.status;
+  const modalLogoutCodes = import.meta.env.VITE_SERVICE_MODAL_LOGOUT_CODES?.split(',') || [];
+  const expiredTokenCodes = import.meta.env.VITE_SERVICE_EXPIRED_TOKEN_CODES?.split(',') || [];
+
+  return (
+    isAuthAbort(error) ||
+    // 409 乐观锁冲突由业务页面弹冲突处理窗口接管，不弹全局 Toast（避免与弹窗重复且一闪而过）
+    httpStatus === 409 ||
+    // the error message is displayed in the modal
+    modalLogoutCodes.includes(backendErrorCode) ||
+    // when the token is expired, refresh token and retry request, so no need to show error message
+    expiredTokenCodes.includes(backendErrorCode) ||
+    httpStatus === 401 ||
+    // 登录失败由登录表单内提示（账号或密码不正确），不使用 Toast
+    error.config?.url === '/auth/login'
+  );
+}
+
 export const request = createFlatRequest<App.Service.Response, RequestInstanceState>(
   {
     baseURL,
@@ -44,7 +103,7 @@ export const request = createFlatRequest<App.Service.Response, RequestInstanceSt
         if (!refreshed) {
           // 主动刷新失败（token 已失效），终止本次请求，避免发送无 token 的脏请求
           const authAbort = new Error('token 刷新失败，请求已中止');
-          (authAbort as unknown as Record<string, unknown>).__authAbort = true;
+          markAuthAbort(authAbort);
           throw authAbort;
         }
       }
@@ -130,57 +189,8 @@ export const request = createFlatRequest<App.Service.Response, RequestInstanceSt
     },
     onError(error) {
       // when the request is fail, you can show error message
-
-      // 主动刷新失败已登出，中止请求时不再提示
-      if ((error as unknown as Record<string, unknown>).__authAbort) {
-        return;
-      }
-
-      let message = error.response?.data.message ?? error.message;
-      let backendErrorCode = '';
-
-      // 无响应（断网/超时）：axios 默认文案是英文的 Network Error，替换为可读提示
-      if (!error.response) {
-        message = /timeout/i.test(String(error.message))
-          ? '请求超时，请稍后重试'
-          : '网络异常，请检查网络连接';
-      }
-
-      // get backend error message and code
-      if (error.code === BACKEND_ERROR_CODE) {
-        message = error.response?.data?.message ?? message;
-        backendErrorCode = String(error.response?.data?.code ?? (error.response?.data as any)?.statusCode ?? '');
-      }
-
-      // 参数校验失败（422）：把字段级错误拼成可读提示，而不是只显示“参数校验失败”
-      if (error.response?.status === 422) {
-        const validationErrors = (error.response?.data as any)?.error?.errors ?? (error.response?.data as any)?.errors;
-        const msgs = flattenValidationErrors(validationErrors);
-        if (msgs.length > 0) {
-          message = msgs.join('；');
-        }
-      }
-
-      const httpStatus = error.response?.status;
-
-      // the error message is displayed in the modal
-      const modalLogoutCodes = import.meta.env.VITE_SERVICE_MODAL_LOGOUT_CODES?.split(',') || [];
-      if (modalLogoutCodes.includes(backendErrorCode)) {
-        return;
-      }
-
-      // when the token is expired, refresh token and retry request, so no need to show error message
-      const expiredTokenCodes = import.meta.env.VITE_SERVICE_EXPIRED_TOKEN_CODES?.split(',') || [];
-      if (expiredTokenCodes.includes(backendErrorCode) || httpStatus === 401) {
-        return;
-      }
-
-      // 登录失败由登录表单内提示（账号或密码不正确），不使用 Toast
-      if (error.config?.url === '/auth/login') {
-        return;
-      }
-
-      showErrorMsg(request.state, message);
+      if (shouldSuppressErrorMessage(error)) return;
+      showErrorMsg(request.state, resolveErrorMessage(error));
     }
   }
 );

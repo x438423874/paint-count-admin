@@ -1,0 +1,936 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>漆账本 · H5 添加部位选择器优化设计稿（v2）</title>
+<style>
+  :root {
+    --signal-action: #155eef;
+    --signal-action-press: #0f4ad0;
+    --signal-action-bg: #ebf2ff;
+    --signal-action-border: #c9daff;
+    --signal-pending: #ea580c;
+    --signal-pending-text: #c2410c;
+    --signal-pending-bg: #fff4ea;
+    --signal-pending-border: #fbd5a5;
+    --signal-done: #0e9f6e;
+    --signal-done-text: #0a7a54;
+    --signal-done-bg: #e7f7f0;
+    --signal-danger: #dc2626;
+    --signal-danger-text: #b42318;
+    --signal-danger-bg: #fdeded;
+    --color-bg: #f2f5f9;
+    --color-surface: #ffffff;
+    --color-surface-alt: #f7f9fc;
+    --color-border: #e4eaf2;
+    --color-border-strong: #cbd5e1;
+    --neutral-100: #f1f4f9;
+    --tag-neutral-bg: #eef2f7;
+    --tag-neutral-text: #475569;
+    --plate-bg: #edf3ff;
+    --plate-border: #d6e4ff;
+    --plate-text: #1240b5;
+    --text-primary: #0b1526;
+    --text-regular: #334155;
+    --text-secondary: #5b6b82;
+    --text-tertiary: #8a98ad;
+    --text-invert: #ffffff;
+    --radius-sm: 10px;
+    --radius-md: 14px;
+    --radius-lg: 20px;
+    --font-sans: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+    --font-num: 'DIN Alternate', 'SF Pro Display', 'Helvetica Neue', Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: var(--font-sans); background: var(--color-bg); color: var(--text-primary); -webkit-font-smoothing: antialiased; }
+  button { font-family: inherit; cursor: default; }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; background: var(--tag-neutral-bg); padding: 1px 5px; border-radius: 5px; color: var(--text-regular); white-space: nowrap; }
+  .num { font-family: var(--font-num); font-variant-numeric: tabular-nums; }
+
+  /* ============ 文档外壳 ============ */
+  .top-nav { position: sticky; top: 0; z-index: 60; height: 56px; background: rgba(255,255,255,.96); border-bottom: 1px solid var(--color-border); display: flex; align-items: center; gap: 20px; padding: 0 28px; backdrop-filter: blur(8px); }
+  .brand { font-weight: 800; font-size: 15px; display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+  .brand i { width: 22px; height: 22px; border-radius: 7px; background: var(--signal-action); display: inline-block; }
+  .top-nav nav { display: flex; gap: 4px; }
+  .top-nav a { color: var(--text-regular); text-decoration: none; font-size: 13px; font-weight: 600; padding: 8px 10px; border-radius: 8px; white-space: nowrap; }
+  .top-nav a:hover { background: var(--signal-action-bg); color: var(--signal-action); }
+  .nav-date { margin-left: auto; font-size: 12px; color: var(--text-tertiary); white-space: nowrap; }
+  .wrap { max-width: 1280px; margin: 0 auto; padding: 28px 24px 80px; }
+  .hero { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-lg); padding: 26px 28px; margin-bottom: 24px; }
+  .hero h1 { margin: 0 0 10px; font-size: 24px; font-weight: 800; letter-spacing: -.02em; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .hero h1 .ver { font-size: 12px; font-weight: 700; color: var(--signal-action-press); background: var(--signal-action-bg); border-radius: 999px; padding: 3px 10px; letter-spacing: 0; }
+  .hero p { margin: 0 0 14px; color: var(--text-regular); font-size: 14px; line-height: 1.75; max-width: 1000px; }
+  .hero p b { color: var(--text-primary); }
+  .tags { display: flex; flex-wrap: wrap; gap: 8px; }
+  .tag { display: inline-flex; align-items: center; height: 26px; padding: 0 10px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--signal-action-bg); color: var(--signal-action-press); }
+  .tag.orange { background: var(--signal-pending-bg); color: var(--signal-pending-text); }
+  .tag.gray { background: var(--tag-neutral-bg); color: var(--tag-neutral-text); }
+  .legend { display: flex; flex-wrap: wrap; gap: 18px; margin-top: 16px; padding-top: 14px; border-top: 1px dashed var(--color-border); font-size: 12px; color: var(--text-secondary); }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .lg { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 5px; flex: none; }
+  .lg.blue { background: var(--signal-action-bg); border: 1px solid var(--signal-action-border); }
+  .lg.orange { background: var(--signal-pending-bg); border: 1px solid var(--signal-pending); }
+  .lg.mkdot { background: var(--signal-action); color: #fff; border-radius: 50%; font-size: 10px; font-weight: 800; font-family: var(--font-num); }
+
+  .sec { margin-top: 40px; scroll-margin-top: 72px; }
+  .sec-head { display: flex; align-items: flex-start; gap: 14px; margin-bottom: 16px; }
+  .sec-no { font-family: var(--font-num); font-size: 20px; font-weight: 800; color: var(--signal-action); background: var(--signal-action-bg); border-radius: 12px; padding: 6px 11px; flex: none; }
+  .sec-head h2 { margin: 2px 0 6px; font-size: 20px; font-weight: 800; }
+  .sec-head p { margin: 0; font-size: 13px; color: var(--text-secondary); line-height: 1.65; max-width: 900px; }
+
+  .grid { display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; }
+  .shot-card { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-lg); padding: 20px; flex: none; }
+  .shot-title { font-size: 14px; font-weight: 700; margin-bottom: 14px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .chip-mini { font-size: 11px; font-weight: 600; color: var(--text-secondary); background: var(--tag-neutral-bg); border-radius: 999px; padding: 2px 8px; font-family: var(--font-num); }
+  .shot-cap { font-size: 12px; color: var(--text-secondary); margin: 14px 0 0; line-height: 1.7; max-width: 375px; }
+  .notes { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-lg); padding: 20px 22px; flex: 1; min-width: 300px; }
+  .notes h3 { margin: 0 0 12px; font-size: 15px; }
+  .notes > p { margin: 0 0 10px; font-size: 13px; color: var(--text-regular); line-height: 1.75; }
+  .notes .note-extra { margin: 14px 0 0; padding-top: 12px; border-top: 1px dashed var(--color-border); font-size: 12.5px; color: var(--text-secondary); line-height: 1.72; }
+  .notes .note-extra b { color: var(--text-primary); }
+  ol.note-list { list-style: none; margin: 0; padding: 0; counter-reset: n; }
+  ol.note-list li { position: relative; padding-left: 30px; font-size: 13px; color: var(--text-regular); line-height: 1.72; }
+  ol.note-list li + li { margin-top: 12px; }
+  ol.note-list li::before { counter-increment: n; content: counter(n); position: absolute; left: 0; top: 2px; width: 20px; height: 20px; border-radius: 50%; background: var(--signal-action); color: #fff; font-family: var(--font-num); font-size: 11.5px; font-weight: 800; display: flex; align-items: center; justify-content: center; }
+  ol.note-list li b { color: var(--text-primary); }
+  ol.note-list li.orange::before { background: var(--signal-pending); }
+
+  /* ============ 手机壳 ============ */
+  .phone { width: 375px; height: 812px; background: #0f172a; border-radius: 48px; padding: 9px; position: relative; box-shadow: 0 14px 34px rgba(15,23,42,.14); flex: none; }
+  .phone.se { height: 667px; }
+  .p-screen { width: 100%; height: 100%; background: var(--color-bg); border-radius: 39px; overflow: hidden; position: relative; display: flex; flex-direction: column; }
+
+  /* 底层工单详情页（被遮罩压暗） */
+  .bg-status { height: 38px; padding: 0 24px; display: flex; align-items: center; justify-content: space-between; font-size: 12px; font-weight: 700; background: #fff; color: var(--text-primary); flex: none; }
+  .bg-sys { display: flex; gap: 4px; align-items: center; }
+  .bg-sys i { display: block; width: 15px; height: 9px; border-radius: 2px; background: #0b1526; opacity: .72; }
+  .bg-sys i:nth-child(1) { width: 10px; }
+  .bg-sys i:nth-child(3) { width: 19px; }
+  .bg-nav { height: 48px; padding: 0 12px; display: flex; align-items: center; gap: 6px; background: #fff; border-bottom: 1px solid var(--color-border); flex: none; }
+  .bg-nav .bk { font-size: 24px; line-height: 1; color: var(--text-primary); width: 24px; text-align: center; }
+  .bg-nav b { font-size: 16px; color: var(--text-primary); }
+  .bg-nav .save { margin-left: auto; font-size: 14px; font-weight: 600; color: var(--signal-action); }
+  .bg-body { flex: 1; padding: 12px 14px; background: var(--color-bg); overflow: hidden; }
+  .bg-ticket { background: #fff; border: 1px solid var(--color-border); border-radius: 14px; padding: 12px; margin-bottom: 10px; }
+  .bg-ticket .row1 { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+  .bg-plate { display: inline-flex; align-items: center; height: 26px; padding: 0 8px; border-radius: 7px; background: var(--plate-bg); border: 1px solid var(--plate-border); color: var(--plate-text); font-family: var(--font-num); font-weight: 700; font-size: 14px; }
+  .bg-tag { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 999px; background: var(--signal-pending-bg); color: var(--signal-pending-text); font-size: 11px; font-weight: 700; }
+  .bg-sub { font-size: 12px; color: var(--text-secondary); }
+  .bg-item { background: #fff; border: 1px solid var(--color-border); border-radius: 12px; padding: 11px 12px; margin-bottom: 8px; display: flex; justify-content: space-between; font-size: 13.5px; color: var(--text-primary); }
+  .bg-item span:last-child { color: var(--text-secondary); font-size: 12px; }
+
+  /* ============ 弹层（对齐 AddPartPicker.vue 现状样式） ============ */
+  .pk-overlay { position: absolute; inset: 0; background: rgba(11,21,38,.44); display: flex; flex-direction: column; justify-content: flex-end; z-index: 5; }
+  .pk-sheet { display: flex; flex-direction: column; width: 100%; height: 93%; border-radius: 24px 24px 0 0; background: var(--color-surface); overflow: hidden; font-family: var(--font-sans); }
+  .pk-grab { flex: none; width: 36px; height: 4px; margin: 6px auto 2px; border-radius: 2px; background: var(--color-border-strong); }
+  .pk-head { flex: none; display: flex; align-items: center; height: 46px; padding: 0 8px 0 14px; }
+  .pk-head h3 { margin: 0; font-size: 17px; font-weight: 700; color: var(--text-primary); }
+  .pk-head-count { margin-left: 8px; padding: 2px 8px; border-radius: 999px; background: var(--signal-action-bg); color: var(--signal-action-press); font-size: 12px; font-weight: 600; }
+  .pk-head-sp { flex: 1; }
+  .pk-close { width: 44px; height: 44px; border: 0; background: transparent; color: var(--text-secondary); display: inline-flex; align-items: center; justify-content: center; border-radius: 12px; }
+  .pk-seg { flex: none; display: flex; height: 40px; margin: 0 12px 8px; padding: 2px; border-radius: 11px; background: var(--neutral-100); }
+  .pk-seg button { flex: 1; border: 0; border-radius: 9px; background: transparent; color: var(--text-secondary); font-family: inherit; font-size: 13.5px; font-weight: 600; }
+  .pk-seg button.on { background: var(--color-surface); color: var(--signal-action); font-weight: 700; box-shadow: 0 1px 3px rgba(11,21,38,.08); }
+
+  /* 照片区 */
+  .pk-ref { position: relative; flex: none; height: 152px; background: #0b1220; overflow: hidden; }
+  .pk-refview { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 28px 6px 30px; }
+  .pk-refview svg { width: 100%; height: 100%; display: block; }
+  .pk-reftop { position: absolute; left: 8px; right: 8px; top: 6px; display: flex; align-items: center; gap: 4px; z-index: 3; }
+  .pk-pill { display: inline-flex; align-items: center; height: 30px; padding: 0 2px; border-radius: 999px; background: rgba(15,23,42,.72); color: #fff; font-size: 11.5px; font-weight: 600; }
+  .pk-pill .pg { width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; border: 0; background: transparent; color: #fff; }
+  .pk-pill .pg .ico { width: 14px; height: 14px; }
+  .pk-pill .ref-title { min-width: 34px; text-align: center; font-family: var(--font-num); font-size: 11.5px; font-weight: 700; }
+  .pk-reftop .sp { flex: 1; }
+  .pk-rbtn { display: inline-flex; align-items: center; gap: 3px; height: 30px; padding: 0 9px; border: 0; border-radius: 8px; background: rgba(15,23,42,.72); color: #fff; font-size: 11.5px; font-weight: 600; white-space: nowrap; }
+  .pk-rbtn .ico { width: 13px; height: 13px; }
+  .pk-film { position: absolute; left: 8px; right: 8px; bottom: 6px; display: flex; gap: 5px; z-index: 3; }
+  .pk-thumb { flex: none; width: 38px; height: 30px; padding: 0; border: 2px solid rgba(255,255,255,.35); border-radius: 6px; overflow: hidden; background: #1e293b; }
+  .pk-thumb.on { border-color: #fff; box-shadow: 0 0 0 2px var(--signal-action); }
+  .pk-thumb svg { width: 100%; height: 100%; display: block; }
+  .pk-refbar { flex: none; display: flex; align-items: center; gap: 6px; width: calc(100% - 24px); min-height: 40px; margin: 0 12px 8px; padding: 0 12px; border: 1px dashed var(--color-border-strong); border-radius: 10px; background: var(--color-surface-alt); color: var(--text-secondary); font-family: inherit; font-size: 12.5px; }
+  .pk-refbar .ico { color: var(--signal-action); }
+  .pk-refbar .txt { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  /* 面板 */
+  .pk-panel { position: relative; flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; background: var(--color-surface); overflow: hidden; }
+  .pk-top { flex: none; padding: 8px 12px 0; background: var(--color-surface); border-bottom: 1px solid var(--color-border); }
+  .pk-search { position: relative; display: flex; align-items: center; height: 38px; margin-bottom: 8px; padding: 0 36px; border: 1px solid var(--color-border); border-radius: 10px; background: var(--color-surface-alt); color: var(--text-tertiary); font-size: 14px; white-space: nowrap; overflow: hidden; }
+  .pk-search .ico { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); color: var(--text-tertiary); }
+  .pk-dock { margin-bottom: 8px; }
+  .pk-bar { display: flex; align-items: center; gap: 6px; height: 30px; }
+  .pk-bar-label { font-size: 12.5px; font-weight: 700; color: var(--text-primary); white-space: nowrap; }
+  .pk-bar-count { padding: 1px 7px; border-radius: 999px; background: var(--signal-action-bg); color: var(--signal-action-press); font-size: 11.5px; font-weight: 700; line-height: 1.4; font-family: var(--font-num); }
+  .pk-bar-new { padding: 1px 7px; border-radius: 999px; background: var(--signal-pending); color: var(--text-invert); font-size: 11px; font-weight: 700; line-height: 1.4; white-space: nowrap; }
+  .pk-bar-sp { flex: 1; min-width: 4px; }
+  .pk-clear { height: 30px; padding: 0 6px; border: 0; background: transparent; color: var(--text-secondary); font-family: inherit; font-size: 12px; font-weight: 600; border-radius: 8px; white-space: nowrap; }
+  .pk-toggle { display: inline-flex; align-items: center; gap: 2px; height: 30px; padding: 0 4px 0 8px; border: 0; border-radius: 8px; background: transparent; color: var(--signal-action); font-family: inherit; font-size: 12px; font-weight: 600; white-space: nowrap; }
+  .pk-toggle .ico { width: 12px; height: 12px; }
+  .pk-list { position: relative; height: 240px; border: 1px solid var(--color-border); border-radius: 12px; background: var(--color-surface); overflow: hidden; }
+  .pk-list::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 18px; background: linear-gradient(to top, #fff, rgba(255,255,255,0)); pointer-events: none; }
+  .pk-row { display: flex; align-items: center; gap: 4px; height: 42px; padding: 0 2px 0 9px; }
+  .pk-row + .pk-row { border-top: 1px solid var(--color-border); }
+  .pk-row.is-new { background: var(--signal-pending-bg); box-shadow: inset 4px 0 0 var(--signal-pending); }
+  .pk-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; font-weight: 600; color: var(--text-primary); }
+  .pk-step { flex: none; display: inline-flex; align-items: center; height: 28px; border: 1px solid var(--color-border); border-radius: 7px; overflow: hidden; background: var(--color-surface); }
+  .pk-step button { width: 28px; height: 26px; border: 0; background: var(--neutral-100); color: var(--text-regular); display: inline-flex; align-items: center; justify-content: center; padding: 0; }
+  .pk-step b { width: 26px; text-align: center; font-family: var(--font-num); font-size: 12.5px; font-weight: 700; color: var(--text-primary); }
+  .pk-step .ico { width: 12px; height: 12px; }
+  .pk-newchip { flex: none; display: inline-flex; align-items: center; gap: 2px; height: 28px; padding: 0 7px; border: 1px dashed var(--signal-pending); border-radius: 8px; background: var(--signal-pending-bg); color: var(--signal-pending-text); font-size: 11px; font-weight: 700; white-space: nowrap; }
+  .pk-newchip i { font-style: normal; font-size: 10.5px; font-weight: 600; }
+  .pk-picknew { flex: none; display: inline-flex; align-items: center; gap: 2px; }
+  .pk-picknew em { display: inline-flex; align-items: center; height: 22px; padding: 0 6px; border-radius: 7px; background: var(--signal-pending); color: var(--text-invert); font-size: 11.5px; font-style: normal; font-weight: 700; line-height: 1; white-space: nowrap; }
+  .pk-del { flex: none; width: 30px; height: 30px; display: inline-flex; align-items: center; justify-content: center; border: 0; background: transparent; color: var(--text-tertiary); padding: 0; }
+  .pk-entry { flex: 1 1 auto; min-height: 0; overflow: hidden; padding: 8px 12px 12px; }
+  .pk-listhead { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 0 2px 8px; font-size: 12px; color: var(--text-tertiary); }
+  .pk-listhead span:first-child { flex: 0 0 auto; font-weight: 600; color: var(--text-secondary); }
+  .pk-listhead span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pk-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
+  .pk-tile { position: relative; display: flex; flex-direction: column; justify-content: center; gap: 4px; min-height: 54px; padding: 6px 10px; text-align: left; border: 1px solid var(--color-border); border-radius: 12px; background: var(--color-surface); }
+  .pk-tile.picked { border-color: var(--signal-action-border); background: var(--signal-action-bg); }
+  .pk-tile.picked .pk-tname, .pk-tile.picked .pk-coef { color: var(--signal-action-press); }
+  .pk-tile.is-new { border-color: var(--signal-pending); background: var(--signal-pending-bg); }
+  .pk-tile.is-new .pk-tname, .pk-tile.is-new .pk-coef { color: var(--signal-pending-text); }
+  .pk-tile.is-new .pk-tcount { background: var(--signal-pending); }
+  .pk-ttop { display: flex; align-items: center; justify-content: space-between; gap: 4px; width: 100%; }
+  .pk-tname { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; font-weight: 600; color: var(--text-primary); }
+  .pk-tflags { flex: none; display: inline-flex; align-items: center; gap: 4px; }
+  .pk-tnewon { padding: 1px 5px; border-radius: 6px; background: var(--signal-pending); color: var(--text-invert); font-size: 10.5px; font-weight: 700; line-height: 1.4; white-space: nowrap; }
+  .pk-tcount { padding: 1px 5px; border-radius: 6px; background: var(--signal-action); color: var(--text-invert); font-family: var(--font-num); font-size: 11px; font-weight: 700; line-height: 1.4; white-space: nowrap; }
+  .pk-tmeta { display: flex; align-items: center; justify-content: space-between; gap: 5px; width: 100%; }
+  .pk-coef { font-size: 12px; color: var(--text-secondary); white-space: nowrap; }
+  .pk-coef b { font-family: var(--font-num); font-size: 13px; font-weight: 700; }
+  .pk-tnew { flex: none; padding: 1px 5px; border: 1px solid var(--signal-pending-border); border-radius: 5px; background: var(--signal-pending-bg); color: var(--signal-pending-text); font-size: 10.5px; font-weight: 600; line-height: 1.4; white-space: nowrap; }
+  .pk-tnew.on { border-color: var(--signal-pending); background: var(--signal-pending); color: var(--text-invert); font-weight: 700; }
+  .pk-foot { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 12px 10px; border-top: 1px solid var(--color-border); background: var(--color-surface); }
+  .pk-cancel { flex: none; min-height: 44px; padding: 0 6px; border: 0; background: transparent; color: var(--text-secondary); font-size: 14px; }
+  .pk-sum { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; padding-left: 4px; }
+  .pk-sum .main { font-size: 12px; color: var(--text-secondary); white-space: nowrap; }
+  .pk-sum .main b { margin: 0 1px; font-family: var(--font-num); font-size: 20px; font-weight: 700; color: var(--signal-action); }
+  .pk-sum .sub { font-size: 11px; color: var(--text-tertiary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pk-sum .new { display: inline-block; padding: 1px 7px; border-radius: 999px; background: var(--signal-pending); color: var(--text-invert); font-size: 11px; font-weight: 700; font-style: normal; line-height: 1.5; }
+  .pk-ok { flex: none; min-width: 108px; min-height: 44px; padding: 0 14px; border-radius: 12px; border: 1px solid var(--signal-action); background: var(--signal-action); color: var(--text-invert); font-size: 14px; font-weight: 600; white-space: nowrap; }
+
+  .ico { width: 16px; height: 16px; display: block; flex: none; }
+
+  /* 优化点标注 */
+  .mk { position: absolute; z-index: 30; width: 18px; height: 18px; border-radius: 50%; background: var(--signal-action); color: #fff; font-family: var(--font-num); font-size: 11px; font-weight: 800; line-height: 1; display: flex; align-items: center; justify-content: center; box-shadow: 0 0 0 2px #fff, 0 2px 6px rgba(15,23,42,.28); }
+
+  /* ============ 03 重排对比 ============ */
+  .cmp-card { width: 383px; flex: none; background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-lg); padding: 20px; }
+  .cmp-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 14px; }
+  .cmp-ver { display: inline-flex; align-items: center; height: 24px; padding: 0 9px; border-radius: 999px; font-size: 11.5px; font-weight: 800; font-family: var(--font-num); }
+  .cmp-ver.v1 { background: var(--signal-danger-bg); color: var(--signal-danger-text); }
+  .cmp-ver.v2 { background: var(--signal-done-bg); color: var(--signal-done-text); }
+  .cmp-sub { font-size: 12px; color: var(--text-tertiary); margin: 0 0 6px; line-height: 1.6; }
+  .cmp-gridwrap { padding: 14px 0 4px; }
+  .cmp-cap { margin: 12px 0 0; font-size: 12.5px; line-height: 1.7; }
+  .cmp-cap.red { color: var(--signal-danger-text); }
+  .cmp-cap.green { color: var(--signal-done-text); }
+  .cmp-tag { position: absolute; top: -10px; left: 8px; height: 18px; padding: 0 6px; border-radius: 6px; font-size: 10.5px; font-weight: 700; display: inline-flex; align-items: center; white-space: nowrap; z-index: 2; }
+  .cmp-tag.red { background: var(--signal-danger); color: #fff; }
+  .cmp-tag.green { background: var(--signal-done); color: #fff; }
+  .cmp-card .pk-tile { min-height: 56px; }
+
+  /* ============ 04 改动清单 ============ */
+  .tbl-wrap { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-lg); overflow: hidden; }
+  table.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
+  table.tbl th { background: var(--color-surface-alt); text-align: left; font-size: 12px; color: var(--text-secondary); font-weight: 700; padding: 11px 16px; border-bottom: 1px solid var(--color-border); white-space: nowrap; }
+  table.tbl td { padding: 13px 16px; border-bottom: 1px solid var(--color-border); vertical-align: top; line-height: 1.7; color: var(--text-regular); }
+  table.tbl tr:last-child td { border-bottom: 0; }
+  table.tbl td.no { font-family: var(--font-num); font-weight: 800; color: var(--signal-action); white-space: nowrap; }
+  table.tbl td.pri { white-space: nowrap; }
+  .badge { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 6px; font-size: 11.5px; font-weight: 700; font-family: var(--font-num); }
+  .badge.p0 { background: var(--signal-pending-bg); color: var(--signal-pending-text); }
+  .badge.p1 { background: var(--signal-action-bg); color: var(--signal-action-press); }
+  .badge.p2 { background: var(--tag-neutral-bg); color: var(--tag-neutral-text); }
+  .keep { margin-top: 16px; background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-lg); padding: 18px 22px; }
+  .keep h3 { margin: 0 0 8px; font-size: 14px; }
+  .keep ul { margin: 0; padding-left: 18px; font-size: 13px; color: var(--text-regular); line-height: 1.8; }
+  .keep li + li { margin-top: 4px; }
+  .foot-note { margin-top: 24px; font-size: 12px; color: var(--text-tertiary); text-align: center; line-height: 1.7; }
+</style>
+</head>
+<body>
+
+<!-- 图标 & 车辆示意 -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20.5 20.5L16.6 16.6"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></symbol>
+  <symbol id="i-photo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2.5"/><circle cx="8.5" cy="10" r="1.5"/><path d="M21 15.5l-4.6-4-5.4 4.8"/></symbol>
+  <symbol id="i-left" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></symbol>
+  <symbol id="i-right" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></symbol>
+  <symbol id="i-minus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 12h12"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 12h12M12 6v12"/></symbol>
+  <symbol id="car" viewBox="0 0 340 140">
+    <rect width="340" height="140" fill="#0b1220"/>
+    <circle cx="292" cy="26" r="64" fill="#111c30"/>
+    <line x1="0" y1="116" x2="340" y2="116" stroke="#24324a" stroke-width="1.5"/>
+    <path d="M44 98 L54 74 Q58 60 76 56 L118 46 Q150 36 184 38 L224 46 Q242 50 254 64 L270 76 Q292 80 294 94 L294 102 Q294 106 288 106 L52 106 Q44 106 44 98 Z" fill="#cbd5e1"/>
+    <path d="M82 58 L120 49 Q148 41 176 43 L210 51 L198 68 L88 68 Z" fill="#0b1220" opacity=".78"/>
+    <rect x="146" y="40" width="6" height="30" fill="#cbd5e1"/>
+    <circle cx="102" cy="106" r="18" fill="#0f172a" stroke="#94a3b8" stroke-width="4.5"/>
+    <circle cx="102" cy="106" r="6" fill="#64748b"/>
+    <circle cx="248" cy="106" r="18" fill="#0f172a" stroke="#94a3b8" stroke-width="4.5"/>
+    <circle cx="248" cy="106" r="6" fill="#64748b"/>
+    <circle cx="86" cy="88" r="10" fill="none" stroke="#fb923c" stroke-width="2.2" stroke-dasharray="4 3"/>
+    <circle cx="196" cy="90" r="10" fill="none" stroke="#fb923c" stroke-width="2.2" stroke-dasharray="4 3"/>
+    <circle cx="264" cy="90" r="10" fill="none" stroke="#fb923c" stroke-width="2.2" stroke-dasharray="4 3"/>
+    <path d="M96 88 L186 90 M206 90 L254 90" stroke="#fb923c" stroke-width="1" stroke-dasharray="2 4" opacity=".75"/>
+  </symbol>
+</svg>
+
+<header class="top-nav">
+  <div class="brand"><i></i>漆账本 · 设计稿</div>
+  <nav>
+    <a href="#s1">01 列表模式</a>
+    <a href="#s2">02 对照照片</a>
+    <a href="#s3">03 重排对比</a>
+    <a href="#s4">04 改动清单</a>
+  </nav>
+  <span class="nav-date">2026-12-25 · H5 375px 基准</span>
+</header>
+
+<main class="wrap">
+  <section class="hero">
+    <h1>H5「添加部位」选择器 · 优化设计稿 <span class="ver">v2</span></h1>
+    <p>在已落地的空间重构（93dvh 弹层、搜索与已选固定、磁贴独立滚动、照片可收起）基础上，针对评审发现的 3 个交互问题与 3 个空间 / 效率问题，给出优化后的界面方案。<b>本稿为静态高保真设计图，尚未改代码</b>；手机框按 375px 宽绘制，蓝色圆标 1–9 对应文末改动清单。</p>
+    <div class="tags">
+      <span class="tag orange">P0 点选不重排</span>
+      <span class="tag orange">P0 展开明细真展开</span>
+      <span class="tag orange">P0 已选与磁贴同序</span>
+      <span class="tag">P1 照片模式自动收起明细</span>
+      <span class="tag">P1 触控热区 ≥40px</span>
+      <span class="tag">P1 清空已选 / 文案</span>
+      <span class="tag gray">改动集中在 AddPartPicker.vue</span>
+    </div>
+    <div class="legend">
+      <span><i class="lg blue"></i>已选部位（原位变蓝 + ×N 角标）</span>
+      <span><i class="lg orange"></i>含新件（橙框橙底 + 新件 N）</span>
+      <span><i class="lg mkdot">1</i>优化点标注（对应文末改动清单）</span>
+    </div>
+  </section>
+
+  <!-- ================= 01 列表模式 ================= -->
+  <section class="sec" id="s1">
+    <div class="sec-head">
+      <span class="sec-no">01</span>
+      <div>
+        <h2>主状态 · 列表模式（已选 8 项，明细展开）</h2>
+        <p>默认入口。网格固定按本店常用排序、点选不重排；「展开明细」放宽到 min(30dvh, 240px)，选 10+ 个部位时能一次看到约 5–6 行。</p>
+      </div>
+    </div>
+    <div class="grid">
+      <div class="shot-card">
+        <div class="shot-title">图 1 · 优化后 · 列表挑选 <span class="chip-mini">375 × 812</span></div>
+        <div class="phone">
+          <div class="p-screen">
+            <!-- 底层工单详情 -->
+            <div class="bg-status"><span>14:19</span><span class="bg-sys"><i></i><i></i><i></i></span></div>
+            <div class="bg-nav"><span class="bk">‹</span><b>工单详情</b><span class="save">保存</span></div>
+            <div class="bg-body">
+              <div class="bg-ticket">
+                <div class="row1"><span class="bg-plate">粤B·8K521</span><span class="bg-tag">待审核</span></div>
+                <div class="bg-sub">喷漆工单 · 张师傅 · 12-25 14:06</div>
+              </div>
+              <div class="bg-item"><span>前保险杠</span><span>2.0 幅</span></div>
+              <div class="bg-item"><span>前机盖</span><span>1.5 幅</span></div>
+              <div class="bg-item"><span>前门（左）</span><span>1.0 幅</span></div>
+            </div>
+
+            <!-- 添加部位弹层 -->
+            <div class="pk-overlay">
+              <div class="pk-sheet">
+                <div class="pk-grab"></div>
+                <div class="pk-head">
+                  <h3>添加部位</h3>
+                  <span class="pk-head-count">已选 8</span>
+                  <span class="pk-head-sp"></span>
+                  <button class="pk-close"><svg class="ico" style="width:18px;height:18px"><use href="#i-close"/></svg></button>
+                </div>
+                <div class="pk-seg">
+                  <button class="on">列表挑选</button>
+                  <button>对照照片</button>
+                </div>
+                <div class="pk-panel">
+                  <div class="pk-top">
+                    <div class="pk-search">
+                      <svg class="ico"><use href="#i-search"/></svg>
+                      搜索部位名 / 别名，如 前杠、机盖
+                    </div>
+                    <div class="pk-dock">
+                      <div class="pk-bar">
+                        <span class="pk-bar-label">本次已选</span>
+                        <span class="pk-bar-count">8</span>
+                        <span class="pk-bar-new">新件 2</span>
+                        <span class="pk-bar-sp"></span>
+                        <button class="pk-clear">清空</button>
+                        <button class="pk-toggle">收起明细<svg class="ico"><use href="#i-up"/></svg></button>
+                      </div>
+                      <div class="pk-list">
+                        <div class="pk-row is-new">
+                          <span class="pk-name">前保险杠</span>
+                          <span class="pk-step"><button><svg class="ico"><use href="#i-minus"/></svg></button><b>1</b><button><svg class="ico"><use href="#i-plus"/></svg></button></span>
+                          <span class="pk-picknew"><em>新件</em><span class="pk-step"><button><svg class="ico"><use href="#i-minus"/></svg></button><b>1</b><button><svg class="ico"><use href="#i-plus"/></svg></button></span></span>
+                          <button class="pk-del"><svg class="ico" style="width:14px;height:14px"><use href="#i-close"/></svg></button>
+                        </div>
+                        <div class="pk-row">
+                          <span class="pk-name">前门（左）</span>
+                          <span class="pk-step"><button><svg class="ico"><use href="#i-minus"/></svg></button><b>1</b><button><svg class="ico"><use href="#i-plus"/></svg></button></span>
+                          <span class="pk-newchip">＋新件<i>+0.5</i></span>
+                          <button class="pk-del"><svg class="ico" style="width:14px;height:14px"><use href="#i-close"/></svg></button>
+                        </div>
+                        <div class="pk-row is-new">
+                          <span class="pk-name">前门（右）</span>
+                          <span class="pk-step"><button><svg class="ico"><use href="#i-minus"/></svg></button><b>1</b><button><svg class="ico"><use href="#i-plus"/></svg></button></span>
+                          <span class="pk-picknew"><em>新件</em><span class="pk-step"><button><svg class="ico"><use href="#i-minus"/></svg></button><b>1</b><button><svg class="ico"><use href="#i-plus"/></svg></button></span></span>
+                          <button class="pk-del"><svg class="ico" style="width:14px;height:14px"><use href="#i-close"/></svg></button>
+                        </div>
+                        <div class="pk-row">
+                          <span class="pk-name">后保险杠</span>
+                          <span class="pk-step"><button><svg class="ico"><use href="#i-minus"/></svg></button><b>1</b><button><svg class="ico"><use href="#i-plus"/></svg></button></span>
+                          <button class="pk-del"><svg class="ico" style="width:14px;height:14px"><use href="#i-close"/></svg></button>
+                        </div>
+                        <div class="pk-row">
+                          <span class="pk-name">前翼子板（右）</span>
+                          <span class="pk-step"><button><svg class="ico"><use href="#i-minus"/></svg></button><b>1</b><button><svg class="ico"><use href="#i-plus"/></svg></button></span>
+                          <button class="pk-del"><svg class="ico" style="width:14px;height:14px"><use href="#i-close"/></svg></button>
+                        </div>
+                        <div class="pk-row">
+                          <span class="pk-name">后翼子板（左）</span>
+                          <span class="pk-step"><button><svg class="ico"><use href="#i-minus"/></svg></button><b>1</b><button><svg class="ico"><use href="#i-plus"/></svg></button></span>
+                          <button class="pk-del"><svg class="ico" style="width:14px;height:14px"><use href="#i-close"/></svg></button>
+                        </div>
+                        <div class="pk-row">
+                          <span class="pk-name">后备箱盖</span>
+                          <span class="pk-step"><button><svg class="ico"><use href="#i-minus"/></svg></button><b>1</b><button><svg class="ico"><use href="#i-plus"/></svg></button></span>
+                          <button class="pk-del"><svg class="ico" style="width:14px;height:14px"><use href="#i-close"/></svg></button>
+                        </div>
+                        <div class="pk-row">
+                          <span class="pk-name">车顶</span>
+                          <span class="pk-step"><button><svg class="ico"><use href="#i-minus"/></svg></button><b>1</b><button><svg class="ico"><use href="#i-plus"/></svg></button></span>
+                          <button class="pk-del"><svg class="ico" style="width:14px;height:14px"><use href="#i-close"/></svg></button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="pk-entry">
+                    <div class="pk-listhead">
+                      <span>全部部位 · 24</span>
+                      <span>按本店常用 · 可重复选用</span>
+                    </div>
+                    <div class="pk-grid">
+                      <button class="pk-tile is-new">
+                        <span class="pk-ttop"><span class="pk-tname">前保险杠</span><span class="pk-tflags"><span class="pk-tcount">×1</span></span></span>
+                        <span class="pk-tmeta"><span class="pk-coef"><b>1.5</b> 幅</span><span class="pk-tnew on">新件 1</span></span>
+                      </button>
+                      <button class="pk-tile">
+                        <span class="pk-ttop"><span class="pk-tname">前机盖</span></span>
+                        <span class="pk-tmeta"><span class="pk-coef"><b>1.5</b> 幅</span></span>
+                      </button>
+                      <button class="pk-tile picked">
+                        <span class="pk-ttop"><span class="pk-tname">前门（左）</span><span class="pk-tflags"><span class="pk-tcount">×1</span></span></span>
+                        <span class="pk-tmeta"><span class="pk-coef"><b>1.0</b> 幅</span><span class="pk-tnew">新件 +0.5</span></span>
+                      </button>
+                      <button class="pk-tile">
+                        <span class="pk-ttop"><span class="pk-tname">前翼子板（左）</span></span>
+                        <span class="pk-tmeta"><span class="pk-coef"><b>1.0</b> 幅</span></span>
+                      </button>
+                      <button class="pk-tile is-new">
+                        <span class="pk-ttop"><span class="pk-tname">前门（右）</span><span class="pk-tflags"><span class="pk-tcount">×1</span></span></span>
+                        <span class="pk-tmeta"><span class="pk-coef"><b>1.0</b> 幅</span><span class="pk-tnew on">新件 1</span></span>
+                      </button>
+                      <button class="pk-tile picked">
+                        <span class="pk-ttop"><span class="pk-tname">后保险杠</span><span class="pk-tflags"><span class="pk-tcount">×1</span></span></span>
+                        <span class="pk-tmeta"><span class="pk-coef"><b>1.2</b> 幅</span></span>
+                      </button>
+                      <button class="pk-tile picked">
+                        <span class="pk-ttop"><span class="pk-tname">前翼子板（右）</span><span class="pk-tflags"><span class="pk-tcount">×1</span></span></span>
+                        <span class="pk-tmeta"><span class="pk-coef"><b>1.0</b> 幅</span></span>
+                      </button>
+                      <button class="pk-tile picked">
+                        <span class="pk-ttop"><span class="pk-tname">后翼子板（左）</span><span class="pk-tflags"><span class="pk-tcount">×1</span></span></span>
+                        <span class="pk-tmeta"><span class="pk-coef"><b>1.0</b> 幅</span></span>
+                      </button>
+                    </div>
+                  </div>
+                  <div class="pk-foot">
+                    <button class="pk-cancel">取消</button>
+                    <div class="pk-sum">
+                      <span class="main">合计 <b>9.5</b> 幅</span>
+                      <span class="sub">已选 8 项 · <em class="new">新件 2 件</em></span>
+                    </div>
+                    <button class="pk-ok">确定添加 8 项</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 标注 -->
+            <span class="mk" style="top:521px;right:6px">1</span>
+            <span class="mk" style="top:196px;right:36px">2</span>
+            <span class="mk" style="top:250px;left:2px">3</span>
+            <span class="mk" style="top:196px;right:100px">4</span>
+            <span class="mk" style="top:384px;right:140px">5</span>
+            <span class="mk" style="top:722px;right:4px">6</span>
+          </div>
+        </div>
+        <p class="shot-cap">已选 8 项：前保险杠（新件 1）、前门（左）、前门（右）（新件 1）、后保险杠、前翼子板（右）、后翼子板（左）、后备箱盖、车顶。明细展开态 240px（约 5.5 行），磁贴仍可见近 3 行。</p>
+      </div>
+
+      <div class="notes">
+        <h3>图 1 优化点</h3>
+        <ol class="note-list">
+          <li class="orange"><b>点选不再置顶重排</b>　网格固定按本店常用（无频次时模板顺序）排序；点「前门（左）」后它仍在原位，只变蓝并出现 ×1。连续选 10+ 个不会因磁贴位移点错；搜索时命中顺序也不再被打乱。提示文案去掉「已选在前」，改为「按本店常用 · 可重复选用」。</li>
+          <li class="orange"><b>「展开明细」真展开</b>　展开态 <code>.pick-list</code> 高度 <code>min(30dvh, 240px)</code>（图 1 即 240px，约 5.5 行，一次能看到 5 项半）；收起态仍为 128px（约 3 行）。选 12+ 项时不再在 128px 小窗里滚 4 屏。</li>
+          <li class="orange"><b>已选列表与磁贴同序</b>　已选区按 <code>standards</code> 顺序（门店频次）排列，不再按点击先后；删掉重选不会跳到最后。已选行顺序 = 磁贴顺序，扫一眼就能对上。</li>
+          <li><b>已选条加「清空」</b>　选错一批时一键清空（建议已选 ≥3 项时显示，点击二次确认）。放在收起/展开左侧，避免误触。</li>
+          <li><b>触控热区放大</b>　步进器按钮 24 → 28px、删除 × 热区 30 → 40px（伪元素外扩，不占布局）；翻页 / 收起 / 放大按钮热区 ≥40px，视觉尺寸不变。</li>
+          <li><b>底栏文案</b>　「加入工单」改为「确定添加 8 项」：明确只是并入当前编辑态，仍需保存工单才落库；按钮宽度随数量自适应（108px 起）。</li>
+        </ol>
+        <p class="note-extra"><b>附带：磁贴角标精简</b>　已选含新件时，右上角只留 <b>×N</b>，新件数改为 meta 行的实心橙标「新件 1」（替换原来的「新件 +0.5」）；否则「前翼子板（左）」这类 6 字以上的长名 + 双角标会被截成「前翼子板…」。图 2 / 图 3 即精简后的效果。</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= 02 对照照片 ================= -->
+  <section class="sec" id="s2">
+    <div class="sec-head">
+      <span class="sec-no">02</span>
+      <div>
+        <h2>对照照片模式 · 小屏自动收起明细 + 照片可收起</h2>
+        <p>照片占 152px 时不再叠一个展开的已选明细：进入照片模式自动收起为 30px 汇总条，磁贴在小屏上仍留 2 行+；照片可一键收起为 40px 窄条，把空间还给列表。</p>
+      </div>
+    </div>
+    <div class="grid">
+      <div class="shot-card">
+        <div class="shot-title">图 2 · 对照照片 · 小屏（已选 14 项，明细自动收起） <span class="chip-mini">375 × 667</span></div>
+        <div class="phone se">
+          <div class="p-screen">
+            <div class="bg-status"><span>14:19</span><span class="bg-sys"><i></i><i></i><i></i></span></div>
+            <div class="bg-nav"><span class="bk">‹</span><b>工单详情</b><span class="save">保存</span></div>
+            <div class="bg-body">
+              <div class="bg-ticket">
+                <div class="row1"><span class="bg-plate">粤B·8K521</span><span class="bg-tag">待审核</span></div>
+                <div class="bg-sub">喷漆工单 · 张师傅 · 12-25 14:06</div>
+              </div>
+              <div class="bg-item"><span>前保险杠</span><span>2.0 幅</span></div>
+            </div>
+
+            <div class="pk-overlay">
+              <div class="pk-sheet">
+                <div class="pk-grab"></div>
+                <div class="pk-head">
+                  <h3>添加部位</h3>
+                  <span class="pk-head-count">已选 14</span>
+                  <span class="pk-head-sp"></span>
+                  <button class="pk-close"><svg class="ico" style="width:18px;height:18px"><use href="#i-close"/></svg></button>
+                </div>
+                <div class="pk-seg">
+                  <button>列表挑选</button>
+                  <button class="on">对照照片</button>
+                </div>
+                <div class="pk-ref">
+                  <div class="pk-refview">
+                    <svg viewBox="0 0 340 140" preserveAspectRatio="xMidYMid meet"><use href="#car"/></svg>
+                  </div>
+                  <div class="pk-reftop">
+                    <div class="pk-pill">
+                      <button class="pg"><svg class="ico"><use href="#i-left"/></svg></button>
+                      <span class="ref-title">1 / 3</span>
+                      <button class="pg"><svg class="ico"><use href="#i-right"/></svg></button>
+                    </div>
+                    <span class="sp"></span>
+                    <button class="pk-rbtn"><svg class="ico"><use href="#i-up"/></svg>收起</button>
+                    <button class="pk-rbtn"><svg class="ico"><use href="#i-photo"/></svg>放大看图</button>
+                  </div>
+                  <div class="pk-film">
+                    <button class="pk-thumb on"><svg viewBox="0 0 340 140" preserveAspectRatio="xMidYMid slice"><use href="#car"/></svg></button>
+                    <button class="pk-thumb"><svg viewBox="0 0 340 140" preserveAspectRatio="xMidYMid slice"><use href="#car"/></svg></button>
+                    <button class="pk-thumb"><svg viewBox="0 0 340 140" preserveAspectRatio="xMidYMid slice"><use href="#car"/></svg></button>
+                  </div>
+                </div>
+                <div class="pk-panel">
+                  <div class="pk-top">
+                    <div class="pk-search">
+                      <svg class="ico"><use href="#i-search"/></svg>
+                      搜索部位名 / 别名，如 前杠、机盖
+                    </div>
+                    <div class="pk-dock">
+                      <div class="pk-bar">
+                        <span class="pk-bar-label">本次已选</span>
+                        <span class="pk-bar-count">14</span>
+                        <span class="pk-bar-new">新件 3</span>
+                        <span class="pk-bar-sp"></span>
+                        <button class="pk-clear">清空</button>
+                        <button class="pk-toggle">展开明细<svg class="ico"><use href="#i-down"/></svg></button>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="pk-entry">
+                    <div class="pk-listhead">
+                      <span>全部部位 · 24</span>
+                      <span>按本店常用 · 可重复选用</span>
+                    </div>
+                    <div class="pk-grid">
+                      <button class="pk-tile is-new">
+                        <span class="pk-ttop"><span class="pk-tname">前保险杠</span><span class="pk-tflags"><span class="pk-tcount">×2</span></span></span>
+                        <span class="pk-tmeta"><span class="pk-coef"><b>1.5</b> 幅</span><span class="pk-tnew on">新件 1</span></span>
+                      </button>
+                      <button class="pk-tile picked">
+                        <span class="pk-ttop"><span class="pk-tname">前机盖</span><span class="pk-tflags"><span class="pk-tcount">×1</span></span></span>
+                        <span class="pk-tmeta"><span class="pk-coef"><b>1.5</b> 幅</span></span>
+                      </button>
+                      <button class="pk-tile picked">
+                        <span class="pk-ttop"><span class="pk-tname">前门（左）</span><span class="pk-tflags"><span class="pk-tcount">×1</span></span></span>
+                        <span class="pk-tmeta"><span class="pk-coef"><b>1.0</b> 幅</span><span class="pk-tnew">新件 +0.5</span></span>
+                      </button>
+                      <button class="pk-tile is-new">
+                        <span class="pk-ttop"><span class="pk-tname">前翼子板（左）</span><span class="pk-tflags"><span class="pk-tcount">×1</span></span></span>
+                        <span class="pk-tmeta"><span class="pk-coef"><b>1.0</b> 幅</span><span class="pk-tnew on">新件 1</span></span>
+                      </button>
+                    </div>
+                  </div>
+                  <div class="pk-foot">
+                    <button class="pk-cancel">取消</button>
+                    <div class="pk-sum">
+                      <span class="main">合计 <b>18.6</b> 幅</span>
+                      <span class="sub">已选 14 项 · <em class="new">新件 3 件</em></span>
+                    </div>
+                    <button class="pk-ok">确定添加 14 项</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <span class="mk" style="top:337px;right:36px">7</span>
+            <span class="mk" style="top:190px;left:8px">8</span>
+          </div>
+        </div>
+        <p class="shot-cap">375 × 667 小屏：照片 152px + 头部 / 分段 / 搜索 / 汇总条 + 底栏后，磁贴仍可见 2 行+（约 144px）；汇总条一行放下「本次已选 14 · 新件 3 · 清空 · 展开明细」。</p>
+      </div>
+
+      <div class="shot-card">
+        <div class="shot-title">图 3 · 照片收起为窄条 + 明细展开 <span class="chip-mini">375 × 812</span></div>
+        <div class="phone">
+          <div class="p-screen">
+            <div class="bg-status"><span>14:19</span><span class="bg-sys"><i></i><i></i><i></i></span></div>
+            <div class="bg-nav"><span class="bk">‹</span><b>工单详情</b><span class="save">保存</span></div>
+            <div class="bg-body">
+              <div class="bg-ticket">
+                <div class="row1"><span class="bg-plate">粤B·8K521</span><span class="bg-tag">待审核</span></div>
+                <div class="bg-sub">喷漆工单 · 张师傅 · 12-25 14:06</div>
+              </div>
+              <div class="bg-item"><span>前保险杠</span><span>2.0 幅</span></div>
+            </div>
+
+            <div class="pk-overlay">
+              <div class="pk-sheet">
+                <div class="pk-grab"></div>
+                <div class="pk-head">
+                  <h3>添加部位</h3>
+                  <span class="pk-head-count">已选 14</span>
+                  <span class="pk-head-sp"></span>
+                  <button class="pk-close"><svg class="ico" style="width:18px;height:18px"><use href="#i-close"/></svg></button>
+                </div>
+                <div class="pk-seg">
+                  <button>列表挑选</button>
+                  <button class="on">对照照片</button>
+                </div>
+                <button class="pk-refbar">
+                  <svg class="ico" style="width:15px;height:15px"><use href="#i-photo"/></svg>
+                  <span class="txt">照片 1/3 · 展开</span>
+                  <svg class="ico" style="width:14px;height:14px"><use href="#i-down"/></svg>
+                </button>
+                <div class="pk-panel">
+                  <div class="pk-top">
+                    <div class="pk-search">
+                      <svg class="ico"><use href="#i-search"/></svg>
+                      搜索部位名 / 别名，如 前杠、机盖
+                    </div>
+                    <div class="pk-dock">
+                      <div class="pk-bar">
+                        <span class="pk-bar-label">本次已选</span>
+                        <span class="pk-bar-count">14</span>
+                        <span class="pk-bar-new">新件 3</span>
+                        <span class="pk-bar-sp"></span>
+                        <button class="pk-clear">清空</button>
+                        <button class="pk-toggle">收起明细<svg class="ico"><use href="#i-up"/></svg></button>
+                      </div>
+                      <div class="pk-list">
+                        <div class="pk-row is-new">
+                          <span class="pk-name">前保险杠</span>
+                          <span class="pk-step"><button><svg class="ico"><use href="#i-minus"/></svg></button><b>2</b><button><svg class="ico"><use href="#i-plus"/></svg></button></span>
+                          <span class="pk-picknew"><em>新件</em><span class="pk-step"><button><svg class="ico"><use href="#i-minus"/></svg></button><b>1</b><button><svg class="ico"><use href="#i-plus"/></svg></button></span></span>
+                          <button class="pk-del"><svg class="ico" style="width:14px;height:14px"><use href="#i-close"/></svg></button>
+                        </div>
+                        <div class="pk-row">
+                          <span class="pk-name">前门（左）</span>
+                          <span class="pk-step"><button><svg class="ico"><use href="#i-minus"/></svg></button><b>1</b><button><svg class="ico"><use href="#i-plus"/></svg></button></span>
+                          <span class="pk-newchip">＋新件<i>+0.5</i></span>
+                          <button class="pk-del"><svg class="ico" style="width:14px;height:14px"><use href="#i-close"/></svg></button>
+                        </div>
+                        <div class="pk-row is-new">
+                          <span class="pk-name">前门（右）</span>
+                          <span class="pk-step"><button><svg class="ico"><use href="#i-minus"/></svg></button><b>1</b><button><svg class="ico"><use href="#i-plus"/></svg></button></span>
+                          <span class="pk-picknew"><em>新件</em><span class="pk-step"><button><svg class="ico"><use href="#i-minus"/></svg></button><b>1</b><button><svg class="ico"><use href="#i-plus"/></svg></button></span></span>
+                          <button class="pk-del"><svg class="ico" style="width:14px;height:14px"><use href="#i-close"/></svg></button>
+                        </div>
+                        <div class="pk-row">
+                          <span class="pk-name">后保险杠</span>
+                          <span class="pk-step"><button><svg class="ico"><use href="#i-minus"/></svg></button><b>1</b><button><svg class="ico"><use href="#i-plus"/></svg></button></span>
+                          <button class="pk-del"><svg class="ico" style="width:14px;height:14px"><use href="#i-close"/></svg></button>
+                        </div>
+                        <div class="pk-row">
+                          <span class="pk-name">前翼子板（右）</span>
+                          <span class="pk-step"><button><svg class="ico"><use href="#i-minus"/></svg></button><b>1</b><button><svg class="ico"><use href="#i-plus"/></svg></button></span>
+                          <button class="pk-del"><svg class="ico" style="width:14px;height:14px"><use href="#i-close"/></svg></button>
+                        </div>
+                        <div class="pk-row">
+                          <span class="pk-name">后翼子板（左）</span>
+                          <span class="pk-step"><button><svg class="ico"><use href="#i-minus"/></svg></button><b>1</b><button><svg class="ico"><use href="#i-plus"/></svg></button></span>
+                          <button class="pk-del"><svg class="ico" style="width:14px;height:14px"><use href="#i-close"/></svg></button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="pk-entry">
+                    <div class="pk-listhead">
+                      <span>全部部位 · 24</span>
+                      <span>按本店常用 · 可重复选用</span>
+                    </div>
+                    <div class="pk-grid">
+                      <button class="pk-tile is-new">
+                        <span class="pk-ttop"><span class="pk-tname">前保险杠</span><span class="pk-tflags"><span class="pk-tcount">×2</span></span></span>
+                        <span class="pk-tmeta"><span class="pk-coef"><b>1.5</b> 幅</span><span class="pk-tnew on">新件 1</span></span>
+                      </button>
+                      <button class="pk-tile picked">
+                        <span class="pk-ttop"><span class="pk-tname">前机盖</span><span class="pk-tflags"><span class="pk-tcount">×1</span></span></span>
+                        <span class="pk-tmeta"><span class="pk-coef"><b>1.5</b> 幅</span></span>
+                      </button>
+                      <button class="pk-tile picked">
+                        <span class="pk-ttop"><span class="pk-tname">前门（左）</span><span class="pk-tflags"><span class="pk-tcount">×1</span></span></span>
+                        <span class="pk-tmeta"><span class="pk-coef"><b>1.0</b> 幅</span><span class="pk-tnew">新件 +0.5</span></span>
+                      </button>
+                      <button class="pk-tile is-new">
+                        <span class="pk-ttop"><span class="pk-tname">前翼子板（左）</span><span class="pk-tflags"><span class="pk-tcount">×1</span></span></span>
+                        <span class="pk-tmeta"><span class="pk-coef"><b>1.0</b> 幅</span><span class="pk-tnew on">新件 1</span></span>
+                      </button>
+                    </div>
+                  </div>
+                  <div class="pk-foot">
+                    <button class="pk-cancel">取消</button>
+                    <div class="pk-sum">
+                      <span class="main">合计 <b>18.6</b> 幅</span>
+                      <span class="sub">已选 14 项 · <em class="new">新件 3 件</em></span>
+                    </div>
+                    <button class="pk-ok">确定添加 14 项</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <span class="mk" style="top:164px;right:34px">9</span>
+          </div>
+        </div>
+        <p class="shot-cap">照片收起后让出 112px 给已选列表：14 项时可看 5 行多，磁贴仍留 2 行+；收起条文案缩短为「照片 1/3 · 展开」。</p>
+      </div>
+
+      <div class="notes">
+        <h3>图 2 / 图 3 优化点</h3>
+        <ol class="note-list">
+          <li class="orange"><b>进入照片模式自动收起明细</b>　<code>switchMode('image')</code> 时置 <code>pickedCollapsed = true</code>，只留 30px 汇总条。图 2（375×667）里照片 152 + 头部 / 分段 / 搜索 / 汇总条 + 底栏之后，磁贴仍可见 2 行+（约 144px），不再出现「照片 + 展开明细把磁贴挤到一条缝」。</li>
+          <li><b>照片保持 152px，可收起为 40px 窄条</b>　图 3 展示收起后的状态：照片让出的 112px 给到已选列表（14 项可看 5 行多），磁贴仍留 2 行+ 可滚。收起 / 展开状态保持到本次弹层关闭。</li>
+          <li><b>窄条文案缩短</b>　「照片 1/3 · 展开」；现文案「对照照片已收起（第 1/3 张）· 点这里展开」在 375px 会被省略号截断，且「点这里」是无效信息（整条都可点）。</li>
+        </ol>
+        <p style="margin-top:14px;padding-top:12px;border-top:1px dashed var(--color-border)">保留现状：放大看图全屏时按钮恢复 40px 高、缩略图横滑、双击放大 / 双指缩放 / 拖拽平移。</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= 03 重排对比 ================= -->
+  <section class="sec" id="s3">
+    <div class="sec-head">
+      <span class="sec-no">03</span>
+      <div>
+        <h2>关键改动：点选不再重排网格（现状 vs 优化）</h2>
+        <p>同样是点一下「前门（左）」。左图是现在的行为，右图是优化后的行为。</p>
+      </div>
+    </div>
+    <div class="grid">
+      <div class="cmp-card">
+        <div class="cmp-head"><span class="cmp-ver v1">v1 现状</span><b>点选后置顶重排</b></div>
+        <p class="cmp-sub">点击前顺序：前保险杠 · 前机盖 · 前翼子板（左）· 前门（左）· 前门（右）· 后保险杠</p>
+        <div class="cmp-gridwrap">
+          <div class="pk-grid">
+            <button class="pk-tile picked">
+              <span class="cmp-tag red">跳到第 1 位</span>
+              <span class="pk-ttop"><span class="pk-tname">前门（左）</span><span class="pk-tflags"><span class="pk-tcount">×1</span></span></span>
+              <span class="pk-tmeta"><span class="pk-coef"><b>1.0</b> 幅</span><span class="pk-tnew">新件 +0.5</span></span>
+            </button>
+            <button class="pk-tile">
+              <span class="pk-ttop"><span class="pk-tname">前保险杠</span></span>
+              <span class="pk-tmeta"><span class="pk-coef"><b>1.5</b> 幅</span><span class="pk-tnew">新件 +0.5</span></span>
+            </button>
+            <button class="pk-tile">
+              <span class="pk-ttop"><span class="pk-tname">前机盖</span></span>
+              <span class="pk-tmeta"><span class="pk-coef"><b>1.5</b> 幅</span></span>
+            </button>
+            <button class="pk-tile">
+              <span class="pk-ttop"><span class="pk-tname">前翼子板（左）</span></span>
+              <span class="pk-tmeta"><span class="pk-coef"><b>1.0</b> 幅</span></span>
+            </button>
+            <button class="pk-tile">
+              <span class="pk-ttop"><span class="pk-tname">前门（右）</span></span>
+              <span class="pk-tmeta"><span class="pk-coef"><b>1.0</b> 幅</span><span class="pk-tnew">新件 +0.5</span></span>
+            </button>
+            <button class="pk-tile">
+              <span class="pk-ttop"><span class="pk-tname">后保险杠</span></span>
+              <span class="pk-tmeta"><span class="pk-coef"><b>1.2</b> 幅</span></span>
+            </button>
+          </div>
+        </div>
+        <p class="cmp-cap red">点选「前门（左）」后它跳到第 1 位，其余 5 个全部下移一位。用户第二下若想再点「前翼子板（左）」，手指落下时那里已经是「前门（右）」。搜索时同样会打乱命中顺序。</p>
+      </div>
+
+      <div class="cmp-card">
+        <div class="cmp-head"><span class="cmp-ver v2">v2 优化</span><b>原位变色，不重排</b></div>
+        <p class="cmp-sub">点击前顺序：前保险杠 · 前机盖 · 前翼子板（左）· 前门（左）· 前门（右）· 后保险杠</p>
+        <div class="cmp-gridwrap">
+          <div class="pk-grid">
+            <button class="pk-tile">
+              <span class="pk-ttop"><span class="pk-tname">前保险杠</span></span>
+              <span class="pk-tmeta"><span class="pk-coef"><b>1.5</b> 幅</span><span class="pk-tnew">新件 +0.5</span></span>
+            </button>
+            <button class="pk-tile">
+              <span class="pk-ttop"><span class="pk-tname">前机盖</span></span>
+              <span class="pk-tmeta"><span class="pk-coef"><b>1.5</b> 幅</span></span>
+            </button>
+            <button class="pk-tile">
+              <span class="pk-ttop"><span class="pk-tname">前翼子板（左）</span></span>
+              <span class="pk-tmeta"><span class="pk-coef"><b>1.0</b> 幅</span></span>
+            </button>
+            <button class="pk-tile picked">
+              <span class="cmp-tag green">原位不动</span>
+              <span class="pk-ttop"><span class="pk-tname">前门（左）</span><span class="pk-tflags"><span class="pk-tcount">×1</span></span></span>
+              <span class="pk-tmeta"><span class="pk-coef"><b>1.0</b> 幅</span><span class="pk-tnew">新件 +0.5</span></span>
+            </button>
+            <button class="pk-tile">
+              <span class="pk-ttop"><span class="pk-tname">前门（右）</span></span>
+              <span class="pk-tmeta"><span class="pk-coef"><b>1.0</b> 幅</span><span class="pk-tnew">新件 +0.5</span></span>
+            </button>
+            <button class="pk-tile">
+              <span class="pk-ttop"><span class="pk-tname">后保险杠</span></span>
+              <span class="pk-tmeta"><span class="pk-coef"><b>1.2</b> 幅</span></span>
+            </button>
+          </div>
+        </div>
+        <p class="cmp-cap green">同一个点击：网格顺序完全不变，「前门（左）」留在第 2 行第 1 列，只在本位变蓝并出现 ×1。想连点同一个部位继续累加数量，位置也一直不变；已选状态靠角标 + 上方已选区确认。</p>
+      </div>
+
+      <div class="notes">
+        <h3>为什么这是最该改的一条</h3>
+        <p>一次添加 10+ 个部位时，现在每点一次网格就重排一次，从第 2 下开始都是「盲点」：刚记住的第 2 个位置已经被别的磁贴占了，连点同一个部位累加数量也会点空。</p>
+        <p>搜索场景同样受影响：搜「前」时，已选中的「前保险杠」会被提到结果最前，命中顺序不再稳定。</p>
+        <p>改动很小：<code>filteredStandards</code> 去掉 <code>pickedFirst / rest</code> 置顶（约 10 行），<code>manualSortHint</code> 去掉「已选在前」。其余交互（角标、新件橙框、已选区）全部保留。</p>
+        <p style="margin-bottom:0;color:var(--text-secondary)">取舍说明：已选磁贴不再置顶后，回头改数量要回到上方已选区；但已选区固定可见，且展开后可看 5–6 行，比「每点一次全网格跳一下」更稳。</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= 04 改动清单 ================= -->
+  <section class="sec" id="s4">
+    <div class="sec-head">
+      <span class="sec-no">04</span>
+      <div>
+        <h2>改动清单（确认后按此实施）</h2>
+        <p>①–⑦、⑨ 均在 <code>mobile-h5/src/components/AddPartPicker.vue</code> 内；⑧ 在 <code>detail.vue</code> 几行。完成后跑 H5 eslint / typecheck，并用 375px 真实组件截图回归。</p>
+      </div>
+    </div>
+    <div class="tbl-wrap">
+      <table class="tbl">
+        <thead>
+          <tr>
+            <th style="width:52px">编号</th>
+            <th style="width:74px">优先级</th>
+            <th style="width:200px">问题</th>
+            <th>改法</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td class="no">1</td>
+            <td class="pri"><span class="badge p0">P0</span></td>
+            <td>点选后磁贴置顶重排，连续点选易误点；搜索顺序被打乱</td>
+            <td><code>filteredStandards</code> 去掉 <code>pickedFirst / rest</code> 置顶；<code>manualSortHint</code> 去掉「已选在前」，改为「按本店常用 · 可重复选用」。</td>
+          </tr>
+          <tr>
+            <td class="no">2</td>
+            <td class="pri"><span class="badge p0">P0</span></td>
+            <td>「展开明细」仍限高 128px，名不副实</td>
+            <td><code>pickedCollapsed</code> 展开态 <code>.pick-list</code> 高度 <code>min(30dvh, 240px)</code>；收起态保持 128px。</td>
+          </tr>
+          <tr>
+            <td class="no">3</td>
+            <td class="pri"><span class="badge p0">P0</span></td>
+            <td>已选列表按点击先后，与磁贴频次顺序不一致；删了重选会跑到末尾</td>
+            <td><code>pickedList</code> 改为按 <code>props.standards</code> 顺序（过滤 <code>selectedIds</code> 后）稳定排序，与磁贴同序。</td>
+          </tr>
+          <tr>
+            <td class="no">4</td>
+            <td class="pri"><span class="badge p1">P1</span></td>
+            <td>选错一批只能逐个点 ×</td>
+            <td><code>picked-bar</code> 在「收起 / 展开」左侧加「清空」文字按钮（<code>pickedCount &gt;= 3</code> 时显示，点击二次确认）。</td>
+          </tr>
+          <tr>
+            <td class="no">5</td>
+            <td class="pri"><span class="badge p1">P1</span></td>
+            <td>步进器 24px、删除 30px、翻页 / 收起 28–30px，热区偏小</td>
+            <td>步进器 <code>button-size</code> 24 → 28px；<code>.picked-del</code> 伪元素扩到 40px 热区；<code>.pager-btn / .ref-btn / .picked-toggle</code> 热区 ≥40px（视觉尺寸不变）。</td>
+          </tr>
+          <tr>
+            <td class="no">6</td>
+            <td class="pri"><span class="badge p1">P1</span></td>
+            <td>底栏「加入工单」易误解为已提交；搜索空态无清空入口</td>
+            <td>底栏主按钮改「确定添加 N 项」；搜索空态加「清空搜索」按钮；照片收起条改「照片 1/3 · 展开」。</td>
+          </tr>
+          <tr>
+            <td class="no">7</td>
+            <td class="pri"><span class="badge p1">P1</span></td>
+            <td>照片模式 + 展开明细在 667 小屏把磁贴挤到不足 2 行</td>
+            <td><code>switchMode('image')</code> 时置 <code>pickedCollapsed = true</code>（进入自动收起）；<code>.ref-pane</code> 保持 152px，收起窄条保持 40px。</td>
+          </tr>
+          <tr>
+            <td class="no">8</td>
+            <td class="pri"><span class="badge p2">P2</span></td>
+            <td>加入后新增行在编辑列表底部，需手动滑下去确认</td>
+            <td><code>detail.vue</code> 的 <code>onCategoryMultiConfirm</code> 后 <code>nextTick</code> 滚动到首个新增项目卡并短暂高亮（约 600ms）。</td>
+          </tr>
+          <tr>
+            <td class="no">9</td>
+            <td class="pri"><span class="badge p2">P2</span></td>
+            <td>长名 + 双角标（新件 N、×N）在磁贴右上被截断，如「前翼子板…」</td>
+            <td>已选含新件时右上只留 <code>×N</code>；meta 行「新件 +0.5」替换为实心橙标「新件 N」（<code>.tile-new.on</code>）。见图 2 / 图 3。</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="keep">
+      <h3>保持不改（属于合理取舍）</h3>
+      <ul>
+        <li><b>2 列磁贴不改 3 列</b>：375px 下每列约 108px，名称 + 系数 + 新件标会挤爆，触控更小。</li>
+        <li><b>打开弹层不自动聚焦搜索</b>：移动端会弹键盘挡住半屏。</li>
+        <li><b>步进器 min 保持 1</b>：防止减到 0 误删，移除统一走 ×（热区已放大到 40px）。</li>
+        <li><b>Web 端布局不照搬</b>：桌面高度充足，<code>PartPickerModal</code> 已同步默认列表与新件高亮，不套 93dvh / 收起逻辑。</li>
+      </ul>
+    </div>
+
+    <p class="foot-note">本稿为静态设计图（HTML/CSS 高保真，非真实组件截图）；确认方向后实施并补充 375px 真实组件回归截图。</p>
+  </section>
+</main>
+</body>
+</html>

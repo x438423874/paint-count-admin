@@ -44,7 +44,6 @@ import {
 } from './detail-helpers'
 import { describeUploadError, fetchImageAsFile, uploadCompressed } from '@/composables/useImageUpload'
 import AddPartPicker from '@/components/AddPartPicker.vue'
-import QuickPartPicker from '@/components/QuickPartPicker.vue'
 import AppActionBar from '@/components/AppActionBar.vue'
 import AppSheet from '@/components/AppSheet.vue'
 import AppPhotoStrip from '@/components/AppPhotoStrip.vue'
@@ -291,9 +290,16 @@ const specialPaints = ref<PaintSpecialPaint[]>([])
 const editTotalPaintCount = computed(() => computeTotalPaintCount(editForm.items, editStandards.value, specialPaints.value))
 const showCategoryPicker = ref(false)
 const editingItemIndex = ref(-1)
-// 添加部位：左「选择部位」直接选（无图）/ 右「看图添加」OCR + 手动工作台
+/** 添加部位后短暂高亮的项目卡下标（滚动定位用） */
+const justAddedItemIndex = ref(-1)
+let justAddedTimer: ReturnType<typeof setTimeout> | null = null
+// 添加部位：统一弹层（内部切换「列表挑选 / 对照照片」，纯手动选择）
 const showAddPartPicker = ref(false)
-const showQuickPartPicker = ref(false)
+// 乐观锁 409 冲突保护状态
+const showConflictSheet = ref(false)
+const conflictBanner = ref(false)
+const conflictProbeTime = ref('')
+const conflictHandling = ref(false)
 /** L3 门店历史频次：categoryId -> 出现次数，打开选择器时加载 */
 const partFrequencies = ref<Record<string, number>>({})
 const categoryColumns = computed(() => {
@@ -821,6 +827,8 @@ async function cancelEdit() {
     clearPendingQueues()
     imageFailures.value = []
   }
+  conflictBanner.value = false
+  showConflictSheet.value = false
   isEditing.value = false
   ocrCorrectionMode.value = false
   editLoading.value = false
@@ -988,6 +996,8 @@ async function runImageTasks(scope: 'all' | 'failed'): Promise<ImageTaskFailure[
 /** 全部保存完成：退出编辑、清空队列、刷新详情并提示新合计 */
 function finishSaveSuccess() {
   const totalText = formatAutoPaintCount(editTotalPaintCount.value, editForm.items.some(i => i.specialPaintId))
+  conflictBanner.value = false
+  showConflictSheet.value = false
   const wasOcr = ocrCorrectionMode.value
   isEditing.value = false
   ocrCorrectionMode.value = false
@@ -1037,6 +1047,8 @@ function deferImageTasks() {
   isEditing.value = false
   ocrCorrectionMode.value = false
   editLoading.value = false
+  conflictBanner.value = false
+  showConflictSheet.value = false
   showNotify({ type: 'warning', message: `工单信息已保存，${pendingTaskCount.value} 张图片待重试` })
 }
 
@@ -1051,6 +1063,112 @@ async function scrollToField(field: string, focus = true) {
     return
   const input = el.matches('input, textarea') ? el : el.querySelector<HTMLElement>('input, textarea')
   input?.focus({ preventScroll: true })
+}
+
+// ==================== 乐观锁 409 冲突保护（不丢草稿） ====================
+function isConflictError(e: any): boolean {
+  return Number(e?.response?.status) === 409
+}
+
+function formatConflictClock(iso?: string | null): string {
+  if (!iso)
+    return ''
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime()))
+    return ''
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+}
+
+async function probeConflictLatest() {
+  if (!order.value)
+    return
+  const targetId = order.value.id
+  try {
+    const fresh = await getWorkOrderDetail(targetId) as any as PaintWorkOrder
+    if (order.value?.id === targetId && conflictBanner.value)
+      conflictProbeTime.value = formatConflictClock(fresh?.updatedAt)
+  }
+  catch {
+    // 探测失败不影响草稿保留；用户仍可执行加载或覆盖动作
+  }
+}
+
+/** 409：加载最新版本（二次确认后替换表单并重置脏检查基线） */
+async function loadLatestForConflict() {
+  if (!order.value || conflictHandling.value || saving.value)
+    return
+  try {
+    await confirmAction({
+      title: '放弃本地修改并加载最新版本？',
+      message: '将放弃当前未保存的字段、项目修改和待上传图片，重新加载同事刚保存的内容。',
+      confirmButtonText: '加载最新版本',
+    })
+  }
+  catch {
+    return
+  }
+  conflictHandling.value = true
+  editLoading.value = true
+  const targetId = order.value.id
+  try {
+    const fresh = await getWorkOrderDetail(targetId) as any as PaintWorkOrder
+    order.value = fresh
+    reworkRemarkInput.value = fresh.reworkRemark || ''
+    clearPendingQueues()
+    imageFailures.value = []
+    orderSaveSucceeded.value = false
+    const lookupPromise = initEditForm(fresh)
+    if (!ocrCorrectionMode.value)
+      await Promise.all([lookupPromise, loadEditStandards()])
+    else
+      await lookupPromise
+    baseline.value = formSignature()
+    showConflictSheet.value = false
+    conflictBanner.value = false
+    void loadOrderLogs(targetId)
+    showNotify({ type: 'success', message: '已加载最新版本' })
+  }
+  catch (e: any) {
+    showNotify({ type: 'danger', message: e?.message || '加载最新版本失败，请重试' })
+  }
+  finally {
+    conflictHandling.value = false
+    editLoading.value = false
+  }
+}
+
+/** 409：保留我的修改并覆盖（先取最新 updatedAt 同步版本号，不动草稿，再重试保存一次） */
+async function overwriteWithMyChanges() {
+  if (!order.value || conflictHandling.value || saving.value)
+    return
+  try {
+    await confirmAction({
+      title: '保留我的修改并覆盖？',
+      message: '将保留你的全部表单与图片修改，覆盖同事刚保存的内容。覆盖后对方如需保留其修改，会同样收到冲突提示。',
+      danger: true,
+      confirmButtonText: '确认覆盖保存',
+    })
+  }
+  catch {
+    return
+  }
+  conflictHandling.value = true
+  try {
+    const fresh = await getWorkOrderDetail(order.value.id) as any as PaintWorkOrder
+    if (!order.value)
+      return
+    // 只同步乐观锁版本号，不覆盖用户正在编辑的任何字段与图片队列
+    order.value.updatedAt = fresh.updatedAt
+    showConflictSheet.value = false
+    await saveEdit()
+  }
+  catch (e: any) {
+    showNotify({ type: 'danger', message: e?.message || '同步最新版本失败，请稍后重试' })
+  }
+  finally {
+    conflictHandling.value = false
+  }
 }
 
 async function saveEdit() {
@@ -1173,7 +1291,15 @@ async function saveEdit() {
   }
   catch (e: any) {
     saving.value = false
-    showNotify({ type: 'danger', message: e?.message || '工单保存失败，请检查后重试' })
+    if (isConflictError(e)) {
+      conflictProbeTime.value = ''
+      conflictBanner.value = true
+      showConflictSheet.value = true
+      void probeConflictLatest()
+    }
+    else {
+      showNotify({ type: 'danger', message: e?.message || '工单保存失败，请检查后重试' })
+    }
     return
   }
 
@@ -1262,16 +1388,8 @@ function ensureAddItemReady(): boolean {
   return true
 }
 
-/** 添加部位 · 左：不带图片，直接选择部位 */
-function openQuickPart() {
-  if (!ensureAddItemReady())
-    return
-  void loadPartFrequencies(order.value?.shopId)
-  showQuickPartPicker.value = true
-}
-
-/** 添加部位 · 右：看图 + 手动选择（带参照图选择器） */
-function openImagePart() {
+/** 添加部位：统一入口（内部按是否有照片默认「对照照片 / 列表挑选」） */
+function openAddPart() {
   if (!ensureAddItemReady())
     return
   void loadPartFrequencies(order.value?.shopId)
@@ -1291,12 +1409,16 @@ async function loadPartFrequencies(shopId?: string) {
 }
 
 function onCategoryMultiConfirm(selections: Array<{ id: string, quantity: number, newPartQuantity?: number }>) {
+  let firstIndex = -1
   for (const { id: categoryId, quantity, newPartQuantity } of selections) {
     // 同一部位可重复选用：数量合并到已有项，而不是跳过丢掉
-    const existing = editForm.items.find(i => i.categoryId === categoryId)
-    if (existing) {
+    const existingIndex = editForm.items.findIndex(i => i.categoryId === categoryId)
+    if (existingIndex >= 0) {
+      const existing = editForm.items[existingIndex]
       existing.quantity = Math.min(99, existing.quantity + quantity)
       existing.newPartQuantity = Math.max(existing.newPartQuantity || 0, Number(newPartQuantity) || 0)
+      if (firstIndex < 0)
+        firstIndex = existingIndex
       continue
     }
     editForm.items.push({
@@ -1304,7 +1426,26 @@ function onCategoryMultiConfirm(selections: Array<{ id: string, quantity: number
       quantity,
       newPartQuantity: Math.min(quantity, Math.max(0, Number(newPartQuantity) || 0)),
     })
+    if (firstIndex < 0)
+      firstIndex = editForm.items.length - 1
   }
+  if (firstIndex >= 0)
+    focusEditItem(firstIndex)
+}
+
+/** 添加部位后滚到首个新增/合并的项目卡并短暂高亮，避免用户还要自己往下翻 */
+function focusEditItem(index: number) {
+  nextTick(() => {
+    const el = document.querySelector(`[data-field="item-${index}"]`) as HTMLElement | null
+    el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  })
+  justAddedItemIndex.value = index
+  if (justAddedTimer)
+    clearTimeout(justAddedTimer)
+  justAddedTimer = setTimeout(() => {
+    justAddedItemIndex.value = -1
+    justAddedTimer = null
+  }, 1600)
 }
 
 function openCategoryPicker(index: number) {
@@ -1674,6 +1815,14 @@ onMounted(async () => {
       <div v-if="loading" class="top-progress" />
 
       <div class="detail-content" :class="{ 'is-editing': isEditing }">
+        <!-- 409 内联警示条：关闭弹层后仍常驻提示，直到保存成功或退出编辑 -->
+        <div v-if="isEditing && conflictBanner" class="conflict-strip" role="alert">
+          <van-icon name="warning-o" size="16" />
+          <span class="conflict-strip-text">工单刚被他人更新，本次修改尚未保存，你的草稿已保留。</span>
+          <button type="button" class="conflict-strip-btn" :disabled="saving || conflictHandling" @click="showConflictSheet = true">
+            处理
+          </button>
+        </div>
         <!-- 主单已保存但图片未全部完成：可见的重试入口 -->
         <button
           v-if="!isEditing && hasPendingImageTasks"
@@ -1894,7 +2043,7 @@ onMounted(async () => {
                 <span class="v-item-name">{{ item.category?.name || item.categoryName || item.categoryId }}</span>
                 <span class="v-item-meta">
                   <span>数量 {{ item.quantity }}</span>
-                  <span v-if="item.newPartQuantity">新件 {{ item.newPartQuantity }}</span>
+                  <span v-if="item.newPartQuantity" class="v-new-tag">新件 {{ item.newPartQuantity }}</span>
                   <span v-if="item.specialPaint?.name" class="sp">{{ viewSpecialPaintText(item) }}</span>
                 </span>
               </div>
@@ -1911,16 +2060,13 @@ onMounted(async () => {
               喷漆项目<span class="cnt">{{ editForm.items.length }}</span>
               <span class="sec-sum">合计 {{ formatAutoPaintCount(editTotalPaintCount, editForm.items.some(i => i.specialPaintId)) }} 幅</span>
             </h2>
-            <button type="button" class="sec-add" aria-label="选择部位添加" @click="openQuickPart">
-              <van-icon name="plus" size="12" /> 添加
-            </button>
           </div>
           <div v-if="editForm.items.length" class="edit-items">
             <div
               v-for="(item, index) in editForm.items"
               :key="index"
               class="cc-card edit-item"
-              :class="{ 'is-override': isPaintOverridden(item) }"
+              :class="{ 'is-override': isPaintOverridden(item), 'is-new-part': item.newPartQuantity > 0, 'is-just-added': justAddedItemIndex === index }"
               :data-field="`item-${index}`"
             >
               <div class="ei-head">
@@ -1929,6 +2075,7 @@ onMounted(async () => {
                   <span>{{ getEditItemName(index) }}</span>
                   <van-icon name="arrow-down" size="12" />
                 </button>
+                <span v-if="item.newPartQuantity > 0" class="ei-new-badge">新件 ×{{ item.newPartQuantity }}</span>
                 <div class="ei-paint">
                   <van-stepper
                     v-if="isPaintOverridden(item)"
@@ -2013,14 +2160,11 @@ onMounted(async () => {
             </div>
           </div>
           <div v-else class="cc-card items-empty">
-            还没有喷漆项目，点击下方「选择部位」开始。
+            还没有喷漆项目，点击下方「添加部位」开始。
           </div>
-          <div class="add-item-row">
-            <button type="button" class="add-entry primary" @click="openQuickPart">
-              <van-icon name="apps-o" size="15" /> 选择部位
-            </button>
-            <button type="button" class="add-entry" @click="openImagePart">
-              <van-icon name="photograph" size="15" /> 看图添加
+          <div class="add-item-row is-single">
+            <button type="button" class="add-entry primary" @click="openAddPart">
+              <van-icon name="plus" size="16" /> 添加部位
             </button>
           </div>
         </template>
@@ -2250,6 +2394,7 @@ onMounted(async () => {
               {{ logActionLabel(log.action) }}
             </span>
             <span class="log-text">
+              <span v-if="log.orderNo && order && log.orderNo !== order.orderNo" class="log-src-tag">原单 {{ log.orderNo }}</span>
               <template v-if="log.detail && log.detail !== logActionLabel(log.action)">{{ log.detail }} · </template>
               <template v-if="log.username">{{ log.username }}</template>
             </span>
@@ -2318,16 +2463,7 @@ onMounted(async () => {
         @confirm="onCategoryConfirm"
       />
 
-      <!-- 添加部位 · 左：不带图片，直接选择部位 -->
-      <QuickPartPicker
-        v-model:show="showQuickPartPicker"
-        :standards="editStandards"
-        :selected-ids="editSelectedCategoryIds"
-        :frequencies="partFrequencies"
-        @confirm="onCategoryMultiConfirm"
-      />
-
-      <!-- 添加部位 · 右：看图 + 手动选择（带参照图） -->
+      <!-- 添加部位：统一弹层（默认列表挑选，有照片时可内切对照照片） -->
       <AddPartPicker
         v-model:show="showAddPartPicker"
         :standards="editStandards"
@@ -2336,6 +2472,29 @@ onMounted(async () => {
         :frequencies="partFrequencies"
         @confirm="onCategoryMultiConfirm"
       />
+
+      <!-- 409 并发修改冲突处理弹层（草稿全程保留） -->
+      <AppSheet v-model:show="showConflictSheet" title="工单刚被他人修改" :close-on-click-overlay="!(saving || conflictHandling)">
+        <div class="conflict-sheet-body">
+          <p class="conflict-desc">
+            同事于 <b class="conflict-clock">{{ conflictProbeTime || '刚刚' }}</b> 保存了这个工单，系统已拦下本次保存，避免互相覆盖。
+          </p>
+          <div class="conflict-draft-box">
+            你当前的表单修改与待处理图片均已保留，关闭此窗口也不会丢失。
+          </div>
+          <div class="conflict-actions">
+            <button type="button" class="cc-btn conflict-primary" :disabled="conflictHandling || saving" @click="loadLatestForConflict">
+              {{ conflictHandling ? '处理中…' : '查看并加载最新版本（推荐）' }}
+            </button>
+            <button type="button" class="conflict-cover-btn" :disabled="conflictHandling || saving" @click="overwriteWithMyChanges">
+              保留我的修改并覆盖
+            </button>
+            <button type="button" class="conflict-keep-btn" :disabled="conflictHandling || saving" @click="showConflictSheet = false">
+              暂不处理，继续编辑草稿
+            </button>
+          </div>
+        </div>
+      </AppSheet>
 
       <!-- 特殊车漆选择器（编辑模式） -->
       <PopupPicker
@@ -2973,38 +3132,6 @@ onMounted(async () => {
   white-space: nowrap;
 }
 
-.sec-add {
-  flex: none;
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  height: 32px;
-  padding: 0 11px;
-  border: 1px solid var(--signal-action-border);
-  border-radius: 99px;
-  background: var(--signal-action-bg);
-  color: var(--signal-action-press);
-  font-family: inherit;
-  font-size: 12.5px;
-  font-weight: 600;
-  line-height: 1;
-  cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
-
-  &::after {
-    content: '';
-    position: absolute;
-    inset: -6px;
-  }
-
-  &:active {
-    border-color: var(--signal-action);
-    background: var(--signal-action);
-    color: var(--text-invert);
-  }
-}
-
 .more-btn-text {
   display: inline-flex;
   align-items: center;
@@ -3077,6 +3204,14 @@ onMounted(async () => {
     color: var(--tag-neutral-text);
     font-weight: 500;
   }
+
+  .v-new-tag {
+    padding: 1px 6px;
+    border-radius: 5px;
+    background: var(--signal-pending);
+    color: var(--text-invert);
+    font-weight: 700;
+  }
 }
 
 .v-item-count {
@@ -3126,6 +3261,38 @@ onMounted(async () => {
   &.is-override {
     border-color: var(--signal-action-border);
   }
+  &.is-new-part {
+    border-color: var(--signal-pending-border);
+  }
+  /* 刚添加的部位：短暂蓝色描边脉冲，帮用户定位新增行 */
+  &.is-just-added {
+    border-color: var(--signal-action);
+    animation: edit-item-flash 1.6s ease-out;
+  }
+}
+
+@keyframes edit-item-flash {
+  0% {
+    box-shadow: 0 0 0 4px rgba(21, 94, 239, 0.26);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(21, 94, 239, 0);
+  }
+}
+
+.ei-new-badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 7px;
+  background: var(--signal-pending);
+  color: var(--text-invert);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
 }
 
 .ei-head {
@@ -3484,6 +3651,25 @@ onMounted(async () => {
   gap: 8px;
   margin-top: 8px;
 
+  &.is-single {
+    grid-template-columns: 1fr;
+
+    .add-entry.primary {
+      border-color: var(--signal-action);
+      background: var(--signal-action);
+      color: var(--text-invert);
+      height: 48px;
+
+      .van-icon {
+        color: var(--text-invert);
+      }
+
+      &:active {
+        background: var(--signal-action-press);
+      }
+    }
+  }
+
   .add-entry {
     display: inline-flex;
     align-items: center;
@@ -3823,6 +4009,121 @@ onMounted(async () => {
   }
 }
 
+.conflict-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--signal-pending-border);
+  border-radius: 12px;
+  background: var(--signal-pending-bg);
+  color: var(--signal-pending-text);
+  font-size: 12.5px;
+  line-height: 1.5;
+
+  > .van-icon {
+    flex: none;
+  }
+
+  .conflict-strip-text {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .conflict-strip-btn {
+    flex: none;
+    height: 36px;
+    padding: 0 12px;
+    border: 1px solid var(--signal-pending-border);
+    border-radius: 9px;
+    background: var(--color-surface);
+    color: var(--signal-pending-text);
+    font-family: inherit;
+    font-size: 12.5px;
+    font-weight: 700;
+
+    &:active {
+      background: var(--signal-pending-bg);
+    }
+  }
+}
+
+.conflict-sheet-body {
+  padding-bottom: 6px;
+
+  .conflict-desc {
+    margin: 0 0 12px;
+    font-size: 13.5px;
+    color: var(--text-regular);
+    line-height: 1.7;
+
+    b {
+      color: var(--text-primary);
+      font-family: var(--font-number);
+    }
+  }
+
+  .conflict-draft-box {
+    padding: 10px 12px;
+    border: 1px solid var(--signal-pending-border);
+    border-radius: 12px;
+    background: var(--signal-pending-bg);
+    color: var(--signal-pending-text);
+    font-size: 12.5px;
+    line-height: 1.6;
+  }
+
+  .conflict-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-top: 16px;
+  }
+
+  .conflict-primary {
+    width: 100%;
+    height: 50px;
+    font-size: 15px;
+  }
+
+  .conflict-cover-btn {
+    width: 100%;
+    height: 50px;
+    border: 1px solid var(--signal-pending-border);
+    border-radius: 14px;
+    background: var(--signal-pending-bg);
+    color: var(--signal-pending-text);
+    font-family: inherit;
+    font-size: 15px;
+    font-weight: 700;
+
+    &:disabled {
+      opacity: 0.5;
+    }
+  }
+
+  .conflict-keep-btn {
+    width: 100%;
+    height: 44px;
+    border: 0;
+    border-radius: 10px;
+    background: transparent;
+    color: var(--text-secondary);
+    font-family: inherit;
+    font-size: 13.5px;
+    font-weight: 600;
+
+    &:active {
+      background: var(--neutral-100);
+    }
+  }
+
+  .conflict-primary:disabled {
+    opacity: 0.5;
+  }
+}
+
 .log-action {
   flex: none;
   padding: 2px 7px;
@@ -3845,6 +4146,20 @@ onMounted(async () => {
   color: var(--text-regular);
   line-height: 1.45;
   word-break: break-all;
+}
+
+.log-src-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 6px;
+  margin: 0 6px 2px 0;
+  border-radius: 5px;
+  background: var(--signal-pending-bg);
+  color: var(--signal-pending-text);
+  font-size: 11px;
+  font-weight: 600;
+  vertical-align: middle;
 }
 
 .log-time {

@@ -4,9 +4,9 @@ import { NButton, NInput, NModal } from 'naive-ui';
 import SvgIcon from '@/components/custom/svg-icon.vue';
 
 /**
- * 选择部位（桌面版，无图片）
+ * 添加部位（桌面版，弹层内可切换「直接挑选 / 对照图片」）
  *
- * 左侧搜索 + 可添加部位磁贴（按本店常用排序），右侧本次已选（数量 / 新件）， 底部实时合计。工单已有部位不重复展示，改数量回项目表格即可。 口径与 H5 QuickPartPicker 一致：系数×数量 + 新件数×新件加成。
+ * 左侧搜索 + 可添加部位磁贴（按本店常用排序），右侧本次已选（数量 / 新件）， 底部实时合计。工单已有部位不重复展示，改数量回项目表格即可。 口径与 H5 AddPartPicker 一致：系数×数量 + 新件数×新件加成。
  */
 defineOptions({ name: 'WorkOrderPartPickerModal' });
 
@@ -53,7 +53,16 @@ const props = withDefaults(
   }
 );
 
-const isImageMode = computed(() => props.mode === 'image');
+/** 弹层内部模式：父组件传入默认模式，打开后可在「直接挑选 / 对照图片」之间自由切换 */
+const innerMode = ref<'plain' | 'image'>(props.mode);
+const isImageMode = computed(() => innerMode.value === 'image');
+
+function switchMode(next: 'plain' | 'image') {
+  if (next === 'image' && (props.images || []).length === 0) return;
+  if (innerMode.value === next) return;
+  innerMode.value = next;
+  resetViewer();
+}
 
 const modalStyle = computed(() => ({
   width: isImageMode.value ? '1200px' : '880px',
@@ -148,6 +157,11 @@ function newPartAdditionOf(id: string) {
 
 function pickedQtyOf(id: string) {
   return picked.value[id]?.quantity || 0;
+}
+
+/** 该部位本次已选中的新件数量（用于磁贴高亮） */
+function pickedNewOf(id: string) {
+  return picked.value[id]?.newPartQuantity || 0;
 }
 
 /** 单条幅数：系数×数量 + 新件数×新件加成 */
@@ -278,6 +292,7 @@ watch(
 );
 
 function reset() {
+  innerMode.value = props.mode === 'image' && props.images.length > 0 ? 'image' : 'plain';
   search.value = '';
   picked.value = {};
   activeImageIndex.value = 0;
@@ -352,12 +367,30 @@ function onConfirm() {
   >
     <template #header>
       <div class="pp-head">
-        <span class="pp-head-title">{{ isImageMode ? '看图选择' : '选择部位' }}</span>
+        <span class="pp-head-title">添加部位</span>
         <span v-if="pickedCount" class="cc-mark cc-mark--blue">已选 {{ pickedCount }}</span>
+        <div v-if="imageList.length > 0" class="pp-mode-seg" role="tablist" aria-label="选择方式">
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="!isImageMode"
+            :class="{ on: !isImageMode }"
+            @click="switchMode('plain')"
+          >
+            直接挑选
+          </button>
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="isImageMode"
+            :class="{ on: isImageMode }"
+            @click="switchMode('image')"
+          >
+            对照图片
+          </button>
+        </div>
         <span class="pp-head-sub">
-          {{
-            isImageMode ? '对照工单图片挑选部位，工单已有部位不重复显示' : '工单已有部位不重复显示，改数量请回项目表格'
-          }}
+          {{ isImageMode ? '对照工单图片挑选，已有部位不重复显示' : '已有部位不重复显示，改数量回项目表格' }}
         </span>
       </div>
     </template>
@@ -467,12 +500,15 @@ function onConfirm() {
             :key="c.id"
             type="button"
             class="pp-tile"
-            :class="{ picked: pickedQtyOf(c.id) > 0 }"
+            :class="{ picked: pickedQtyOf(c.id) > 0, 'is-new': pickedNewOf(c.id) > 0 }"
             @click="pick(c)"
           >
             <span class="pp-tile-top">
               <span class="pp-tile-name" :title="c.name">{{ c.name }}</span>
-              <span v-if="pickedQtyOf(c.id) > 0" class="pp-tile-qty">{{ pickedQtyOf(c.id) }}</span>
+              <span class="pp-tile-flags">
+                <span v-if="pickedNewOf(c.id) > 0" class="pp-tile-new">新件 {{ pickedNewOf(c.id) }}</span>
+                <span v-if="pickedQtyOf(c.id) > 0" class="pp-tile-qty">{{ pickedQtyOf(c.id) }}</span>
+              </span>
             </span>
             <span class="pp-tile-meta">
               <span class="pp-coef">{{ formatCount(c.paintCount) }} 幅</span>
@@ -584,7 +620,7 @@ function onConfirm() {
           <span class="pp-foot-u">幅</span>
           <span class="pp-foot-sub">
             已选 {{ pickedCount }} 项
-            <template v-if="pickedNewPartCount">· 新件 {{ pickedNewPartCount }} 件</template>
+            <b v-if="pickedNewPartCount" class="pp-foot-new">新件 {{ pickedNewPartCount }} 件</b>
           </span>
         </div>
         <div class="pp-foot-actions">
@@ -614,6 +650,40 @@ function onConfirm() {
   color: var(--w-ink);
   font-size: 16px;
   font-weight: 700;
+}
+
+.pp-mode-seg {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  height: 32px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--w-tag-bg);
+  margin-left: 8px;
+}
+
+.pp-mode-seg button {
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  outline: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--w-ink3);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.pp-mode-seg button:focus-visible {
+  box-shadow: 0 0 0 2px rgba(21, 94, 239, 0.35);
+}
+
+.pp-mode-seg button.on {
+  background: var(--w-surf);
+  color: var(--w-blue-d);
+  box-shadow: 0 1px 2px rgba(11, 21, 38, 0.08);
 }
 
 .pp-head-sub {
@@ -950,6 +1020,42 @@ function onConfirm() {
       color: var(--w-blue-d);
     }
   }
+  /* 已选且含新件：整块磁贴橙色高亮，与普通已选一眼区分 */
+  &.is-new {
+    border-color: var(--w-orange);
+    background: var(--w-orange-50);
+
+    .pp-tile-name,
+    .pp-coef {
+      color: var(--w-orange-t);
+    }
+
+    .pp-tile-qty {
+      background: var(--w-orange);
+    }
+  }
+}
+
+.pp-tile-flags {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 4px;
+}
+
+.pp-tile-new {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 6px;
+  background: var(--w-orange);
+  color: var(--w-on-blue);
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
 }
 
 .pp-tile-top {
@@ -1102,6 +1208,7 @@ function onConfirm() {
     padding: 9px 8px 8px;
     border-radius: 9px;
     background: var(--w-orange-50);
+    box-shadow: inset 3px 0 0 var(--w-orange);
   }
 }
 
@@ -1250,15 +1357,16 @@ function onConfirm() {
   em {
     display: inline-flex;
     align-items: center;
-    height: 22px;
-    padding: 0 6px;
-    border-radius: 6px;
+    height: 24px;
+    padding: 0 7px;
+    border-radius: 7px;
     background: var(--w-orange);
     color: var(--w-on-blue);
-    font-size: 11px;
+    font-size: 11.5px;
     font-style: normal;
     font-weight: 700;
     line-height: 1;
+    letter-spacing: 0.02em;
     white-space: nowrap;
   }
 }
@@ -1301,6 +1409,18 @@ function onConfirm() {
   color: var(--w-ink4);
   font-size: 12px;
   white-space: nowrap;
+}
+
+.pp-foot-new {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--w-orange);
+  color: var(--w-on-blue);
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.5;
 }
 
 .pp-foot-actions {

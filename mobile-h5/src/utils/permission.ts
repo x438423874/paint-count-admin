@@ -269,7 +269,7 @@ export function canBatchOcr(): boolean {
 
 /**
  * 是否可使用 OCR 识别（与 Web 同口径，复用 paint:work-order:batch-ocr）
- * 编辑页「OCR 识别填充」、新建页 OCR 入口、部位工作台「识别部位」页签、批量 OCR 四处统一调用。
+ * 编辑页「OCR 填充」、新建页 OCR 入口、批量 OCR 统一调用（仅基础资料识别，不含部位识别）。
  */
 export function canOcr(): boolean {
   if (permReady())

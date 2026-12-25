@@ -1,0 +1,547 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>漆账本 · UI 交互收口补充设计稿（清漆体系）</title>
+<style>
+  :root {
+    --signal-action: #155eef;
+    --signal-action-press: #0f4ad0;
+    --signal-action-bg: #ebf2ff;
+    --signal-action-border: #c9daff;
+    --signal-pending: #ea580c;
+    --signal-pending-text: #c2410c;
+    --signal-pending-bg: #fff4ea;
+    --signal-pending-border: #fbd5a5;
+    --signal-done: #0e9f6e;
+    --signal-done-text: #0a7a54;
+    --signal-done-bg: #e7f7f0;
+    --signal-danger: #dc2626;
+    --signal-danger-text: #b42318;
+    --signal-danger-bg: #fdeded;
+    --color-bg: #f2f5f9;
+    --color-surface: #ffffff;
+    --color-surface-alt: #f7f9fc;
+    --color-border: #e4eaf2;
+    --color-border-strong: #cbd5e1;
+    --tag-neutral-bg: #eef2f7;
+    --tag-neutral-text: #475569;
+    --plate-bg: #edf3ff;
+    --plate-border: #d6e4ff;
+    --plate-text: #1240b5;
+    --text-primary: #0b1526;
+    --text-regular: #334155;
+    --text-secondary: #5b6b82;
+    --text-tertiary: #8a98ad;
+    --radius-sm: 10px;
+    --radius-md: 14px;
+    --radius-lg: 20px;
+    --radius-xl: 24px;
+    --font-sans: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+    --font-num: 'DIN Alternate', 'SF Pro Display', 'Helvetica Neue', Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: var(--font-sans); background: var(--color-bg); color: var(--text-primary); -webkit-font-smoothing: antialiased; }
+  button { font-family: inherit; cursor: pointer; }
+  .num { font-family: var(--font-num); font-variant-numeric: tabular-nums; }
+
+  /* 文档外壳 */
+  .top-nav { position: sticky; top: 0; z-index: 50; height: 56px; background: rgba(255,255,255,.96); border-bottom: 1px solid var(--color-border); display: flex; align-items: center; gap: 20px; padding: 0 28px; }
+  .brand { font-weight: 800; font-size: 15px; display: flex; align-items: center; gap: 8px; }
+  .brand i { width: 22px; height: 22px; border-radius: 7px; background: var(--signal-action); display: inline-block; }
+  .top-nav a { color: var(--text-regular); text-decoration: none; font-size: 13px; font-weight: 600; padding: 8px 10px; border-radius: 8px; }
+  .top-nav a:hover { background: var(--signal-action-bg); color: var(--signal-action); }
+  .wrap { max-width: 1280px; margin: 0 auto; padding: 28px 24px 80px; }
+  .hero { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-lg); padding: 26px 28px; margin-bottom: 24px; }
+  .hero h1 { margin: 0 0 10px; font-size: 24px; font-weight: 800; letter-spacing: -.02em; }
+  .hero p { margin: 0 0 14px; color: var(--text-regular); font-size: 14px; line-height: 1.7; max-width: 980px; }
+  .tags { display: flex; flex-wrap: wrap; gap: 8px; }
+  .tag { display: inline-flex; align-items: center; height: 26px; padding: 0 10px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--signal-action-bg); color: var(--signal-action-press); }
+  .tag.orange { background: var(--signal-pending-bg); color: var(--signal-pending-text); }
+  .tag.gray { background: var(--tag-neutral-bg); color: var(--tag-neutral-text); }
+
+  .sec { margin-top: 36px; }
+  .sec-head { display: flex; align-items: flex-start; gap: 14px; margin-bottom: 16px; }
+  .sec-no { font-family: var(--font-num); font-size: 22px; font-weight: 800; color: var(--signal-action); background: var(--signal-action-bg); border-radius: 12px; padding: 6px 12px; }
+  .sec-head h2 { margin: 2px 0 6px; font-size: 20px; font-weight: 800; }
+  .sec-head p { margin: 0; font-size: 13px; color: var(--text-secondary); line-height: 1.6; }
+
+  .grid { display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; }
+  .shot-card { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-lg); padding: 20px; }
+  .shot-title { font-size: 14px; font-weight: 700; margin-bottom: 12px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .shot-cap { font-size: 12px; color: var(--text-secondary); margin-top: 12px; line-height: 1.7; max-width: 380px; }
+  .notes { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-lg); padding: 20px 22px; flex: 1; min-width: 280px; }
+  .notes h3 { margin: 0 0 12px; font-size: 15px; }
+  .notes ul { margin: 0; padding-left: 18px; font-size: 13px; color: var(--text-regular); line-height: 1.8; }
+  .notes li + li { margin-top: 6px; }
+  .pill-do { color: var(--signal-done-text); font-weight: 700; }
+  .pill-no { color: var(--signal-danger-text); font-weight: 700; }
+
+  /* 手机壳 */
+  .phone { width: 375px; height: 812px; background: #0f172a; border-radius: 48px; padding: 9px; position: relative; box-shadow: 0 14px 34px rgba(15,23,42,.14); flex: none; }
+  .p-screen { width: 100%; height: 100%; background: var(--color-bg); border-radius: 39px; overflow: hidden; position: relative; display: flex; flex-direction: column; }
+  .statusbar { height: 38px; padding: 0 24px; display: flex; align-items: center; justify-content: space-between; font-size: 12px; font-weight: 700; background: var(--color-surface); flex: none; }
+  .nav-bar { height: 48px; padding: 0 8px; display: flex; align-items: center; justify-content: space-between; background: var(--color-surface); border-bottom: 1px solid var(--color-border); flex: none; }
+  .nav-bar b { font-size: 16px; }
+  .icon-btn { width: 44px; height: 44px; border: 0; background: transparent; color: var(--text-primary); font-size: 20px; border-radius: 12px; display: inline-flex; align-items: center; justify-content: center; }
+  .icon-btn:active { background: var(--tag-neutral-bg); }
+  .bg-page { flex: 1; overflow: hidden; padding: 12px 16px; position: relative; }
+  .ticket { background: var(--color-surface); border-radius: 16px; border: 1px solid var(--color-border); border-left: 4px solid var(--signal-pending); padding: 14px; margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; }
+  .plate { display: inline-flex; align-items: center; height: 28px; padding: 0 9px; border-radius: 8px; background: var(--plate-bg); border: 1px solid var(--plate-border); color: var(--plate-text); font-weight: 700; font-size: 16px; font-family: var(--font-num); }
+  .pill { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--signal-pending-bg); color: var(--signal-pending-text); }
+  .cc-tag { display: inline-flex; align-items: center; height: 22px; padding: 0 7px; border-radius: 6px; background: var(--tag-neutral-bg); color: var(--tag-neutral-text); font-size: 12px; font-weight: 500; }
+  .part-card { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: 14px; padding: 12px; margin-bottom: 8px; font-size: 14px; display: flex; justify-content: space-between; align-items: center; }
+
+  /* 底部弹层 AppSheet 复刻 */
+  .overlay { position: absolute; inset: 0; background: rgba(11,21,38,.44); display: flex; flex-direction: column; justify-content: flex-end; }
+  .sheet { background: var(--color-surface); border-radius: 24px 24px 0 0; max-height: 86%; display: flex; flex-direction: column; padding-bottom: 10px; }
+  .grab { width: 36px; height: 4px; border-radius: 2px; background: var(--color-border-strong); margin: 8px auto 4px; flex: none; }
+  .sheet-head { height: 48px; padding: 0 8px 0 20px; display: flex; align-items: center; justify-content: space-between; flex: none; }
+  .sheet-head h3 { margin: 0; font-size: 17px; font-weight: 700; }
+  .sheet-body { padding: 0 16px; overflow-y: auto; }
+  .sheet-foot { padding: 10px 16px 4px; border-top: 1px solid var(--color-border); display: flex; align-items: center; justify-content: space-between; gap: 10px; flex: none; }
+
+  .seg { display: flex; background: var(--neutral-100, #f1f4f9); background: #f1f4f9; border-radius: 12px; padding: 3px; height: 48px; margin-bottom: 12px; }
+  .seg button { flex: 1; border: 0; background: transparent; border-radius: 10px; font-size: 14px; font-weight: 600; color: var(--text-secondary); }
+  .seg button.on { background: var(--color-surface); color: var(--signal-action); box-shadow: 0 1px 3px rgba(11,21,38,.08); }
+
+  .search { height: 44px; border: 1px solid var(--color-border-strong); border-radius: 12px; background: var(--color-surface-alt); padding: 0 12px; display: flex; align-items: center; gap: 8px; color: var(--text-tertiary); font-size: 13px; margin-bottom: 10px; }
+  .chips { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 10px; scrollbar-width: none; }
+  .chips::-webkit-scrollbar { display: none; }
+  .chip-btn { height: 36px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--color-border); background: var(--color-surface); font-size: 13px; color: var(--text-regular); white-space: nowrap; }
+
+  .cat-row { border: 1px solid var(--color-border); border-radius: 12px; padding: 10px 12px; margin-bottom: 8px; background: var(--color-surface); display: flex; align-items: center; justify-content: space-between; min-height: 60px; }
+  .cat-row.picked { border-color: var(--signal-action-border); background: var(--signal-action-bg); }
+  .cat-name { font-size: 15px; font-weight: 700; }
+  .cat-sub { font-size: 12px; color: var(--text-secondary); margin-top: 3px; }
+  .add-circle { width: 36px; height: 36px; border-radius: 10px; border: 1px solid var(--signal-action-border); background: var(--color-surface); color: var(--signal-action); font-size: 20px; font-weight: 600; }
+  .stepper { display: inline-flex; align-items: center; background: var(--color-surface); border: 1px solid var(--signal-action-border); border-radius: 10px; overflow: hidden; }
+  .stepper button { width: 34px; height: 38px; border: 0; background: transparent; font-size: 18px; color: var(--signal-action); }
+  .stepper b { min-width: 24px; text-align: center; font-size: 14px; font-family: var(--font-num); }
+
+  .btn { border: 0; border-radius: 14px; height: 50px; padding: 0 18px; font-size: 15px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
+  .btn-pri { background: var(--signal-action); color: #fff; flex: 1; }
+  .btn-pri:active { background: var(--signal-action-press); }
+  .btn-sec { background: var(--color-surface); border: 1px solid var(--color-border-strong); color: var(--text-primary); }
+  .btn-warn { background: var(--signal-pending-bg); color: var(--signal-pending-text); border: 1px solid var(--signal-pending-border); }
+  .btn-text { border: 0; background: transparent; color: var(--text-secondary); width: 100%; height: 44px; font-size: 13px; font-weight: 600; border-radius: 10px; }
+  .btn-col { display: flex; flex-direction: column; gap: 10px; margin-top: 14px; }
+
+  .banner-warn { background: var(--signal-pending-bg); border: 1px solid var(--signal-pending-border); border-radius: 12px; padding: 10px 12px; font-size: 12px; color: var(--signal-pending-text); line-height: 1.6; margin-bottom: 12px; display: flex; gap: 8px; }
+  .photo-box { height: 148px; border-radius: 12px; background: #e8edf4; border: 1px solid var(--color-border); position: relative; overflow: hidden; margin-bottom: 8px; display: flex; align-items: center; justify-content: center; }
+  .photo-paper { width: 128px; height: 132px; background: #fffdf8; border: 1px solid #d8d0c0; border-radius: 4px; padding: 10px; box-shadow: 0 2px 6px rgba(0,0,0,.06); transform: rotate(-2deg); }
+  .paper-line { height: 5px; border-radius: 3px; background: #e3ddd0; margin-bottom: 7px; }
+  .photo-bar { position: absolute; left: 8px; bottom: 8px; background: rgba(11,21,38,.72); color: #fff; font-size: 11px; padding: 3px 8px; border-radius: 6px; }
+  .thumb-row { display: flex; gap: 8px; margin-bottom: 10px; align-items: center; }
+  .thumb-mini { width: 44px; height: 44px; border-radius: 10px; border: 2px solid transparent; background: #e2e8f0; display: flex; align-items: center; justify-content: center; font-size: 12px; color: var(--text-secondary); }
+  .thumb-mini.on { border-color: var(--signal-action); background: var(--signal-action-bg); color: var(--signal-action); font-weight: 700; }
+
+  /* Web 桌面模拟 */
+  .desk { width: 960px; max-width: 100%; background: var(--color-bg); border: 1px solid var(--color-border); border-radius: 16px; overflow: hidden; position: relative; }
+  .desk-bar { height: 44px; background: #fff; border-bottom: 1px solid var(--color-border); display: flex; align-items: center; padding: 0 18px; font-size: 13px; font-weight: 700; gap: 10px; }
+  .desk-body { padding: 16px 18px 22px; }
+  .w-card { background: #fff; border: 1px solid var(--color-border); border-radius: 12px; padding: 14px 16px; margin-bottom: 12px; }
+  .w-btn { height: 34px; padding: 0 14px; border-radius: 8px; font-size: 13px; font-weight: 600; border: 1px solid var(--color-border-strong); background: #fff; color: var(--text-regular); }
+  .w-btn.pri { background: var(--signal-action); border-color: var(--signal-action); color: #fff; }
+  .w-btn.warn { background: #fff; border-color: var(--signal-pending-border); color: var(--signal-pending-text); }
+  .w-modal-wrap { background: rgba(11,21,38,.36); padding: 28px; border-radius: 0 0 16px 16px; }
+  .w-modal { max-width: 520px; margin: 0 auto; background: #fff; border-radius: 14px; overflow: hidden; box-shadow: 0 16px 40px rgba(11,21,38,.18); }
+  .w-modal-h { padding: 16px 20px 0; font-size: 16px; font-weight: 800; display: flex; justify-content: space-between; align-items: center; }
+  .w-modal-b { padding: 14px 20px 20px; font-size: 13px; color: var(--text-regular); line-height: 1.65; }
+  .w-modal-f { padding: 12px 20px; border-top: 1px solid var(--color-border); display: flex; justify-content: flex-end; gap: 10px; }
+
+  .log-row { display: flex; align-items: flex-start; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--color-border); font-size: 12px; }
+  .log-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--signal-action); margin-top: 5px; flex: none; }
+  .log-dot.merge { background: var(--signal-done); }
+
+  .toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%) translateY(20px); background: #0b1526; color: #fff; padding: 11px 18px; border-radius: 12px; font-size: 13px; opacity: 0; pointer-events: none; transition: all .2s; z-index: 100; max-width: 88vw; }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+  table.cmp { width: 100%; border-collapse: collapse; font-size: 13px; background: #fff; border-radius: 12px; overflow: hidden; }
+  table.cmp th, table.cmp td { text-align: left; padding: 11px 12px; border-bottom: 1px solid var(--color-border); vertical-align: top; line-height: 1.6; }
+  table.cmp th { background: var(--color-surface-alt); color: var(--text-secondary); font-weight: 700; font-size: 12px; }
+</style>
+</head>
+<body>
+
+<nav class="top-nav">
+  <div class="brand"><i></i>漆账本 · 交互收口补充稿</div>
+  <a href="#part">01 统一添加部位</a>
+  <a href="#conflict">02 409 冲突保护</a>
+  <a href="#misc">03 日志溯源与残留清理</a>
+  <span style="flex:1"></span>
+  <span class="tag gray">沿用清漆 CLEARCOAT 令牌 · 非新皮肤</span>
+</nav>
+
+<div class="wrap">
+  <header class="hero">
+    <h1>UI 优化补充设计稿：只收口交互，不换设计语言</h1>
+    <p>本稿补齐现有「清漆 CLEARCOAT（H5）/ 清漆·工位台 CLEARCOAT DESK（Web）」方案里没有画、或与最新业务决策冲突的部分。颜色、圆角、字号、触控热区全部取自 <code>mobile-h5/src/styles/var.less</code> 与 Web <code>clearcoat.css</code>（钴蓝 <code>#155EEF</code>、待处理橙 <code>#EA580C</code>、0 渐变、0 毛玻璃、触控 ≥ 44px）。</p>
+    <div class="tags">
+      <span class="tag">可直接交互点击</span>
+      <span class="tag orange">已剔除部位 OCR 旧稿内容</span>
+      <span class="tag gray">不动后端业务规则与数据库结构</span>
+    </div>
+  </header>
+
+  <!-- ================= 01 统一添加部位 ================= -->
+  <section class="sec" id="part">
+    <div class="sec-head">
+      <div class="sec-no">01</div>
+      <div>
+        <h2>H5 添加部位：两套选择器合并为一个弹层</h2>
+        <p>对应正式稿「清漆 04 编辑工单」底部唯一的「添加部位」主入口；下方左边演示「列表挑选」态，右边演示「对照照片」态（内部可切换分段控件）。</p>
+      </div>
+    </div>
+
+    <div class="grid">
+      <!-- 态 A -->
+      <div class="shot-card">
+        <div class="shot-title">态 A · 列表挑选（默认）<span class="cc-tag">无图时自动只显此态</span></div>
+        <div class="phone"><div class="p-screen">
+          <div class="statusbar"><span>9:41</span><span>5G</span></div>
+          <div class="nav-bar"><button class="icon-btn">‹</button><b>编辑工单</b><span style="width:44px"></span></div>
+          <div class="bg-page">
+            <div class="part-card"><b>前保险杠</b><span class="num">3.5 幅</span></div>
+            <div class="part-card"><b>右前叶子板</b><span class="num">3.0 幅</span></div>
+            <div class="overlay">
+              <div class="sheet" style="max-height:86%">
+                <div class="grab"></div>
+                <div class="sheet-head"><h3>添加部位</h3><button class="icon-btn" data-toast="关闭弹层，已选但尚未加入的部位不写入工单">×</button></div>
+                <div class="sheet-body">
+                  <div class="seg" data-seg>
+                    <button class="on">列表挑选</button>
+                    <button data-toast="切换到「对照照片」即右侧态 B 布局">对照照片</button>
+                  </div>
+                  <div class="search">⌕ 搜索部位名称或别名，如「杠」「叶子板」</div>
+                  <div class="cat-row picked" data-row data-base="1.2">
+                    <div><div class="cat-name">前保险杠</div><div class="cat-sub">系数 1.2 · 本店常用 210 次</div></div>
+                    <div class="stepper"><button data-step="-1">−</button><b data-q>1</b><button data-step="1">+</button></div>
+                  </div>
+                  <div class="cat-row picked" data-row data-base="0.8">
+                    <div><div class="cat-name">左前叶子板</div><div class="cat-sub">系数 0.8 · 新件另计加成</div></div>
+                    <div class="stepper"><button data-step="-1">−</button><b data-q>2</b><button data-step="1">+</button></div>
+                  </div>
+                  <div class="cat-row" data-row data-base="1.5">
+                    <div><div class="cat-name">机盖</div><div class="cat-sub">系数 1.5</div></div>
+                    <button class="add-circle" data-step="1">+</button>
+                  </div>
+                  <div class="cat-row" data-row data-base="1.0">
+                    <div><div class="cat-name">后盖</div><div class="cat-sub">系数 1.0</div></div>
+                    <button class="add-circle" data-step="1">+</button>
+                  </div>
+                  <div class="cat-row" data-row data-base="0.6">
+                    <div><div class="cat-name">左前门</div><div class="cat-sub">系数 0.6</div></div>
+                    <button class="add-circle" data-step="1">+</button>
+                  </div>
+                </div>
+                <div class="sheet-foot">
+                  <div style="font-size:12px;color:var(--text-secondary)">已选 <b class="num" data-cnt style="color:var(--text-primary)">2</b> 项<br><b class="num" data-sum style="color:var(--text-primary);font-size:15px">+2.8</b> 幅</div>
+                  <button class="btn btn-pri" style="flex:0 0 168px" data-confirm-parts>加入工单</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div></div>
+        <p class="shot-cap">一个弹层只维护一份「已选列表 + 数量步进」。已选部位不重复添加，提示回主列表改数量；负幅数调整行不在此选择器内。</p>
+      </div>
+
+      <!-- 态 B -->
+      <div class="shot-card">
+        <div class="shot-title">态 B · 对照照片 <span class="cc-tag">无 OCR 标签</span></div>
+        <div class="phone"><div class="p-screen">
+          <div class="statusbar"><span>9:41</span><span>5G</span></div>
+          <div class="nav-bar"><button class="icon-btn">‹</button><b>编辑工单</b><span style="width:44px"></span></div>
+          <div class="bg-page">
+            <div class="part-card"><b>前保险杠</b><span class="num">3.5 幅</span></div>
+            <div class="overlay">
+              <div class="sheet" style="max-height:90%">
+                <div class="grab"></div>
+                <div class="sheet-head"><h3>添加部位</h3><button class="icon-btn" data-toast="关闭弹层">×</button></div>
+                <div class="sheet-body">
+                  <div class="seg" data-seg>
+                    <button data-toast="切回「列表挑选」即收起照片区，只保留搜索 + 部位列表">列表挑选</button>
+                    <button class="on">对照照片</button>
+                  </div>
+                  <div class="photo-box" id="demoPhoto">
+                    <div class="photo-paper">
+                      <div class="paper-line" style="width:70%"></div>
+                      <div class="paper-line"></div><div class="paper-line"></div>
+                      <div class="paper-line" style="width:50%;background:#c9daff"></div>
+                      <div class="paper-line"></div><div class="paper-line" style="width:60%"></div>
+                    </div>
+                    <span class="photo-bar">双击 2.5× · 双指缩放 · 不画部位标签</span>
+                  </div>
+                  <div class="thumb-row">
+                    <div class="thumb-mini on">1</div>
+                    <div class="thumb-mini">2</div>
+                    <div class="thumb-mini">3</div>
+                    <span style="font-size:12px;color:var(--text-secondary);margin-left:auto" id="zoomReset" data-toast="缩放与平移在组件内自管，纯看图无识别请求">1 / 3 · 复位缩放</span>
+                  </div>
+                  <div class="search">⌕ 对照工单图，手动点选对应部位</div>
+                  <div class="cat-row" data-row data-base="1.2">
+                    <div><div class="cat-name">前保险杠</div><div class="cat-sub">系数 1.2</div></div>
+                    <button class="add-circle" data-step="1">+</button>
+                  </div>
+                  <div class="cat-row" data-row data-base="0.8">
+                    <div><div class="cat-name">左前叶子板</div><div class="cat-sub">系数 0.8</div></div>
+                    <button class="add-circle" data-step="1">+</button>
+                  </div>
+                </div>
+                <div class="sheet-foot">
+                  <div style="font-size:12px;color:var(--text-secondary)">已选 <b class="num" data-cnt style="color:var(--text-primary)">0</b> 项<br><b class="num" data-sum style="color:var(--text-primary);font-size:15px">0.0</b> 幅</div>
+                  <button class="btn btn-pri" style="flex:0 0 168px" data-confirm-parts>加入工单</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div></div>
+        <p class="shot-cap">照片区高度压到约 180px（含缩略图），下方仍能露出 3–4 行部位；图片纯作参照，不带 OCR 框、不显示召回率提示、不加 backdrop-filter。</p>
+      </div>
+
+      <div class="notes">
+        <h3>落地口径（对照现有代码）</h3>
+        <ul>
+          <li><b>合并组件</b>：保留看图手势缩放（双指/双击）能力更强的 <code>AddPartPicker.vue</code> 为底，吸收 <code>QuickPartPicker.vue</code> 的轻量列表；删除 <code>QuickPartPicker</code>（885 行）后两个入口共用一套确认逻辑。</li>
+          <li><b>入口收敛</b>：详情/编辑页去掉小节右上角的 <code>.sec-add</code> 小圆钮和底部「选择部位 / 看图添加」双按钮，只留清漆 04 稿中的并排一行：<b>「+ 添加部位」</b>（主）+「OCR 识别填充」（仅基础资料，且按 <code>canOcr()</code> 显隐）。</li>
+          <li><b>默认模式</b>：默认进「列表挑选」（有照片时也可在弹层内切到「对照照片」）；不保留常用快捷标签行（2026-12-25 反馈调整）。</li>
+          <li><b>业务红线保持</b>：确认只改本地 <code>editForm.items</code>，仍由底部「保存修改」统一提交；数量为 0 不影响已有负调整行；不触发任何部位识别接口。</li>
+          <li><b>Web 端同步收敛</b>：<code>PartPickerModal</code> 已是 plain / image 双模式复用同一弹层，只需收敛 <code>work-order-operate-drawer.vue</code> 顶部的双大按钮 + 表格内搜索行 +「手动加一行」的多入口表述，保留一个主「+ 添加部位」+ 一个次「手动加一行」。</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= 02 409 冲突保护 ================= -->
+  <section class="sec" id="conflict">
+    <div class="sec-head">
+      <div class="sec-no">02</div>
+      <div>
+        <h2>409 并发修改冲突：不丢草稿，给两条明确出路</h2>
+        <p>现有所有设计稿都未覆盖乐观锁 409。下面左为 H5 底部弹层（AppSheet 风格），右为 Web 桌面弹窗 + 编辑器内联警示条（点击按钮可体验行为说明）。</p>
+      </div>
+    </div>
+
+    <div class="grid">
+      <div class="shot-card">
+        <div class="shot-title">H5 · 保存返回 409 时弹出（不用 Toast 一闪而过）</div>
+        <div class="phone"><div class="p-screen">
+          <div class="statusbar"><span>9:41</span><span>5G</span></div>
+          <div class="nav-bar"><button class="icon-btn">‹</button><b>编辑工单</b><span style="width:44px"></span></div>
+          <div class="bg-page">
+            <div class="ticket"><div><span class="plate">粤E·D12345</span></div><span class="pill">待审核</span></div>
+            <div class="banner-warn">⚠ 保存未成功：工单刚被其他同事更新。你本机的修改仍保留在表单中，尚未覆盖任何人。</div>
+            <div class="part-card"><b>前保险杠</b><span class="num">3.8 幅（已改）</span></div>
+            <div class="overlay">
+              <div class="sheet">
+                <div class="grab"></div>
+                <div class="sheet-head"><h3 style="color:var(--signal-pending-text)">工单刚被他人修改</h3><button class="icon-btn" data-toast="关闭弹层，继续保留本地草稿编辑（不自动重试保存）">×</button></div>
+                <div class="sheet-body">
+                  <p style="margin:0 0 10px;font-size:13px;color:var(--text-regular);line-height:1.7">
+                    同事于 <b class="num">12:18:42</b> 保存了这个工单（你上次读取的是 12:05:10）。为避免互相覆盖，本次保存已被系统拦下。
+                  </p>
+                  <div class="banner-warn" style="margin-bottom:0;display:block">
+                    你当前有未保存修改：<b>前保险杠 3.5 → 3.8 幅</b>、新增 1 张照片。草稿不会因刷新而丢失。
+                  </div>
+                  <div class="btn-col">
+                    <button class="btn btn-pri" style="width:100%;flex:none" data-toast="二次确认「放弃本地 2 处修改并加载最新版本？」→ 确认后拉取最新工单覆盖表单并关闭弹层">查看并加载最新版本（推荐）</button>
+                    <button class="btn btn-warn" style="width:100%" data-toast="二次确认「保留你的全部修改，覆盖同事 12:18 的改动？」→ 确认后先拉最新 updatedAt 再提交本地表单">保留我的修改并覆盖</button>
+                    <button class="btn-text" data-toast="关闭弹层；表单保持原样，可继续手动调整，也可点右上角重新同步">暂不处理，继续编辑草稿</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div></div>
+      </div>
+
+      <div style="flex:1;min-width:560px;display:flex;flex-direction:column;gap:16px">
+        <div class="shot-card" style="padding:0;overflow:hidden">
+          <div style="padding:16px 20px 0"><div class="shot-title">Web · 编辑器顶部内联警示条 + 冲突对话框</div></div>
+          <div class="desk" style="border:0;border-radius:0;width:100%">
+            <div class="desk-bar">编辑工单 · WO20261205001 <span class="cc-tag">未保存 · 3 处改动</span></div>
+            <div class="desk-body">
+              <div style="background:var(--signal-pending-bg);border:1px solid var(--signal-pending-border);border-radius:8px;padding:9px 12px;font-size:12px;color:var(--signal-pending-text);display:flex;align-items:center;gap:10px;margin-bottom:14px">
+                <span style="flex:1">保存冲突：该工单在 12:18:42 已被他人更新，你的表单内容已保留。</span>
+                <button class="w-btn warn" data-toast="展开冲突处理弹窗（右侧下）">处理冲突</button>
+              </div>
+              <div class="w-card" style="font-size:12px;color:var(--text-secondary)">基本信息表单 / 喷漆项目表（草稿原样保留）…</div>
+            </div>
+            <div class="w-modal-wrap">
+              <div class="w-modal">
+                <div class="w-modal-h">工单已被他人修改 <button class="icon-btn" style="width:32px;height:32px;font-size:16px" data-toast="关闭对话框，不丢失草稿">×</button></div>
+                <div class="w-modal-b">
+                  <div style="background:var(--signal-pending-bg);border-radius:8px;padding:10px 12px;color:var(--signal-pending-text);margin-bottom:12px">
+                    最后保存：同事于 <b class="num">12:18:42</b> 提交。系统已阻止覆盖保存。
+                  </div>
+                  本地未保存改动共 <b>3 处</b>（前保险杠幅数、右前叶子板新件、新增 1 张照片）。请选择处理方式：
+                </div>
+                <div class="w-modal-f" style="flex-wrap:wrap">
+                  <button class="w-btn" data-toast="仅关闭对话框，表单保持编辑中">继续编辑草稿</button>
+                  <button class="w-btn warn" data-toast="二次确认后拉取最新 updatedAt 并提交当前表单，完成后提示已覆盖">保留我的修改并覆盖</button>
+                  <button class="w-btn pri" data-toast="二次确认放弃 3 处本地改动后，重新拉取工单并重置脏检查基线">加载最新版本</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="notes">
+          <h3>实现机制（复用现有接口，不改后端）</h3>
+          <ul>
+            <li><b>「加载最新版本」</b>：二次确认（列出本地改动项数）后重新调详情接口拉最新数据，替换表单并重置未保存基线（H5 脏检查基线同步更新，不会误弹离开提醒）。</li>
+            <li><b>「保留我的修改并覆盖」</b>：先调详情接口<strong>只取最新 <code>updatedAt</code></strong>（不动用户当前编辑的任何字段和图片队列），更新本地 <code>expectedUpdatedAt</code> 后自动重试一次 <code>updateWorkOrder</code>。若期间又有第三人保存，再次触发同一弹窗，绝不无限自动重试。</li>
+            <li><b>草稿保护</b>：409 时不调用清空表单、不关闭页面、不重置图片队列；用户选择「暂不处理」后，内联警示条持续挂在顶部，直到下次保存成功或手动关闭。</li>
+            <li><b>防误触</b>：两个会改变数据的按钮都走 <code>dialog.confirm</code> 二次确认，文案明确写出「将放弃 N 处本地修改」或「将覆盖同事 xx:xx 的修改」。</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= 03 日志溯源与残留清理 ================= -->
+  <section class="sec" id="misc">
+    <div class="sec-head">
+      <div class="sec-no">03</div>
+      <div>
+        <h2>合并日志来源标记 + 旧稿与代码残留清理</h2>
+        <p>纯表现层与文案收口，不改数据库、不恢复任何已下线的部位 OCR 能力。</p>
+      </div>
+    </div>
+
+    <div class="grid">
+      <div class="shot-card" style="width:420px">
+        <div class="shot-title">工单日志 · 合并后的来源识别（可切换对比）</div>
+        <div style="margin-bottom:10px">
+          <button class="w-btn pri" id="logModeOn" style="height:32px">优化后（带原单标记）</button>
+          <button class="w-btn" id="logModeOff" style="height:32px">现状（全部混在一起）</button>
+        </div>
+        <div id="logList">
+          <div class="log-row"><span class="log-dot merge"></span><div style="flex:1"><b>合并工单到本单</b> <span class="cc-tag">管理员</span><div style="color:var(--text-secondary);margin-top:3px">合入源单 WO20261205019 · 2 个项目已保留并重算幅数</div></div><span class="num" style="color:var(--text-tertiary)">12-24 18:20</span></div>
+          <div class="log-row" data-src="WO20261205019"><span class="log-dot"></span><div style="flex:1"><b>修改项目幅数</b> <span class="tag-src"></span><div style="color:var(--text-secondary);margin-top:3px">前保险杠 1.2 → 1.5</div></div><span class="num" style="color:var(--text-tertiary)">12-24 15:02</span></div>
+          <div class="log-row" data-src="WO20261205019"><span class="log-dot"></span><div style="flex:1"><b>新建工单</b> <span class="tag-src"></span><div style="color:var(--text-secondary);margin-top:3px">创建工单，2 个项目</div></div><span class="num" style="color:var(--text-tertiary)">12-24 10:11</span></div>
+          <div class="log-row" data-src="SELF"><span class="log-dot"></span><div style="flex:1"><b>修改备注</b> <span class="tag-src"></span><div style="color:var(--text-secondary);margin-top:3px">备注：客户要求年前交车</div></div><span class="num" style="color:var(--text-tertiary)">12-23 17:40</span></div>
+        </div>
+        <p class="shot-cap" style="max-width:none">规则：<code>log.orderNo !== 当前工单.orderNo</code> 时显示中性标签「原单 xxx」。数据已在表里，无需迁移。</p>
+      </div>
+
+      <div class="notes">
+        <h3>旧设计稿中「不能照搬」的部分（核对结论）</h3>
+        <div style="overflow-x:auto">
+          <table class="cmp">
+            <thead><tr><th style="width:28%">文件 / 位置</th><th>结论</th></tr></thead>
+            <tbody>
+              <tr><td><code>h5-ui-clearcoat-proposal.html</code><br>04 编辑工单</td><td><span class="pill-do">沿用骨架</span> 单个「添加部位」入口、顶部照片条、底部合计 + 保存均沿用。其中「部位工作台沿用 AddPartPicker OCR 辅助」的文字作废，改为本稿 01 的纯手动双态选择器。</td></tr>
+              <tr><td><code>web-ui-clearcoat-desk-proposal.html</code><br>04 整页编辑</td><td><span class="pill-do">沿用骨架</span> 左表单 + 部位表 + 右照片栏布局沿用。<span class="pill-no">不画/已过时</span>：页面中央的「前杠→前保险杠 部位 OCR 候选卡」、右侧「部位匹配提示」、左侧菜单「OCR 部位映射」名称（现菜单已改为「OCR 配置」，只配基础字段映射与样式规则）。</td></tr>
+              <tr><td><code>web-wo-items-list-proposal.html</code></td><td><span class="pill-do">沿用行内交互</span> 48px 单行、悬停看算式、点幅数手输与 ↺ 恢复。顶部「选择部位 / 看图选择」两个大页签收敛为一个主按钮。</td></tr>
+              <tr><td><code>h5-work-order-visual-mockup.html</code><br><code>operation-ui-redesign.html</code></td><td><span class="pill-no">仅作历史参考</span> 核心内容建立在「部位 OCR 候选、图上标签点选、PaintOcrCategoryAlias 学习库、召回率 17–35%」之上，均与当前「只做基础信息 OCR」决策冲突，不再按其实施，只保留「图片不被遮挡、一次一个决策」的思路。</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <ul style="margin-top:14px">
+          <li><b>代码残留清理</b>：去掉 <code>AddPartPicker.vue</code> 的 <code>backdrop-filter: blur(8px)</code>；清理 <code>detail.vue</code>、<code>permission.ts</code> 中「OCR + 手动工作台 / 识别部位页签」注释。</li>
+          <li><b>文档头更新</b>：将两份清漆 md 的状态从「尚未修改任何业务源码」改为「P0–P2 已落地」，并在 §7 红线中同步删除部位 OCR 相关条款，防止后续维护误恢复。</li>
+          <li><b>顺带复核</b>：清漆提案 HTML 的 03 详情屏底部「合计 + 编辑 + 审核通过 + ⋯」在手机框右缘出现裁切；实施时检查线上 <code>AppActionBar</code> 在 320px / 375px 下按钮是否超宽（必要时 ⋯ 固定 44px 不收缩）。</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+</div>
+
+<div class="toast" id="toast"></div>
+<script>
+  const toastEl = document.getElementById('toast');
+  let toastTimer = null;
+  function toast(msg) {
+    toastEl.textContent = msg;
+    toastEl.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2800);
+  }
+  document.addEventListener('click', e => {
+    const t = e.target.closest('[data-toast]');
+    if (t) toast(t.dataset.toast);
+  });
+
+  // 选择部位步进演示（每个弹层独立计算）
+  document.querySelectorAll('.sheet').forEach(sheet => {
+    const rows = [...sheet.querySelectorAll('[data-row]')];
+    const cntEl = sheet.querySelector('[data-cnt]');
+    const sumEl = sheet.querySelector('[data-sum]');
+    function recalc() {
+      let cnt = 0, sum = 0;
+      rows.forEach(r => {
+        const qEl = r.querySelector('[data-q]');
+        const q = qEl ? Number(qEl.textContent) : 0;
+        if (q > 0) {
+          cnt += 1;
+          sum += q * Number(r.dataset.base);
+        }
+      });
+      if (cntEl) cntEl.textContent = String(cnt);
+      if (sumEl) sumEl.textContent = '+' + sum.toFixed(1);
+    }
+    rows.forEach(r => {
+      const plus = r.querySelector('[data-step]');
+      const minus = r.querySelector('[data-step="-1"]');
+      if (plus) plus.addEventListener('click', () => {
+        const q = r.querySelector('[data-q]');
+        if (q) { q.textContent = String(Number(q.textContent) + 1); }
+        else {
+          const sp = document.createElement('div');
+          sp.className = 'stepper';
+          sp.innerHTML = '<button data-local="-1">−</button><b data-q>1</b><button data-local="1">+</button>';
+          plus.replaceWith(sp);
+          sp.addEventListener('click', ev => {
+            const b = ev.target.closest('[data-local]');
+            if (!b) return;
+            const qe = sp.querySelector('[data-q]');
+            const nq = Math.max(0, Number(qe.textContent) + Number(b.dataset.local));
+            qe.textContent = String(nq);
+            if (nq === 0) {
+              const back = document.createElement('button');
+              back.className = 'add-circle';
+              back.dataset.step = '1';
+              back.textContent = '+';
+              sp.replaceWith(back);
+              back.addEventListener('click', () => location.reload());
+            }
+            recalc();
+          });
+        }
+        recalc();
+      });
+      if (minus) minus.addEventListener('click', () => {
+        const q = r.querySelector('[data-q]');
+        const nq = Math.max(1, Number(q.textContent) - 1);
+        q.textContent = String(nq);
+        recalc();
+      });
+    });
+    sheet.querySelector('[data-confirm-parts]')?.addEventListener('click', () => {
+      toast('已确认加入本地表单（演示）：仅修改 editForm.items，由「保存修改」统一提交后端');
+    });
+  });
+
+  // 日志来源标记切换
+  const onBtn = document.getElementById('logModeOn');
+  const offBtn = document.getElementById('logModeOff');
+  function renderLog(on) {
+    document.querySelectorAll('#logList .log-row').forEach(r => {
+      const slot = r.querySelector('.tag-src');
+      if (!slot) return;
+      const src = r.dataset.src;
+      slot.innerHTML = on && src && src !== 'SELF'
+        ? '<span class="cc-tag" style="margin-left:4px">原单 ' + src + '</span>'
+        : '';
+    });
+    onBtn.className = on ? 'w-btn pri' : 'w-btn';
+    offBtn.className = on ? 'w-btn' : 'w-btn pri';
+  }
+  onBtn.addEventListener('click', () => renderLog(true));
+  offBtn.addEventListener('click', () => renderLog(false));
+  renderLog(true);
+</script>
+</body>
+</html>

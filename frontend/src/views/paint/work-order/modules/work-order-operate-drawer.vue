@@ -9,6 +9,7 @@ import {
   fetchShopCategoriesWithStandard,
   fetchSpecialPaintList,
   fetchVehicleByPlate,
+  fetchWorkOrderById,
   removeWorkOrderImage,
   updateWorkOrder,
   uploadWorkOrderImage
@@ -74,6 +75,15 @@ const ocrVinCorrectionMsg = ref('');
 
 /** 保存中状态（防重复提交，按钮文案「保存中…」） */
 const saving = ref(false);
+/** 乐观锁版本号：编辑期间由本地维护（冲突后可先取最新 updatedAt 再重试，不污染 props） */
+const currentUpdatedAt = ref('');
+// 409 并发修改冲突保护状态
+const conflictVisible = ref(false);
+const conflictBanner = ref(false);
+const conflictServerTime = ref('');
+const conflictHandling = ref(false);
+const conflictModalStyle = { width: '520px', maxWidth: '94vw' };
+const fullWidthStyle = { width: '100%' };
 /** 门店部位历史频次：categoryId -> 出现次数（部位下拉按使用量排序） */
 const frequencies = ref<Record<string, number>>({});
 
@@ -176,6 +186,31 @@ const rules: Record<RuleKey, App.Global.FormRule> = {
   }
 };
 
+/** 按车辆主数据仅填充空字段（车型以更完整的主数据为准），返回已填充字段标签 */
+function applyVehicleFields(data: any): string[] {
+  const fieldMap: Array<{ key: keyof FormModel; vehicleKey: string; label: string }> = [
+    { key: 'vin', vehicleKey: 'vin', label: '车架号' },
+    { key: 'carModel', vehicleKey: 'carModel', label: '车型' },
+    { key: 'brand', vehicleKey: 'brand', label: '品牌' },
+    { key: 'customerName', vehicleKey: 'customerName', label: '客户名称' },
+    { key: 'phone', vehicleKey: 'phone', label: '电话' },
+    { key: 'contactPerson', vehicleKey: 'contactPerson', label: '联系人' }
+  ];
+  const filled: string[] = [];
+  for (const { key, vehicleKey, label } of fieldMap) {
+    const currentValue = ((model[key] as string) || '').trim();
+    const vehicleValue = (((data as any)[vehicleKey] as string) || '').trim();
+    // 车型以车辆主数据为准：主数据更完整（更长）或表单为空时覆盖，避免"宋"不更新为"宋PLUS DM-i"
+    // 其余字段（车架号/客户/电话等）仅填空，避免误覆盖用户已填值
+    const canFill = key === 'carModel' ? !currentValue || vehicleValue.length > currentValue.length : !currentValue;
+    if (vehicleValue && canFill) {
+      (model as any)[key] = vehicleValue;
+      filled.push(label);
+    }
+  }
+  return filled;
+}
+
 const orderNoValidation = computed(() => {
   if (!model.orderNo || orderNoRules.value.length === 0)
     return { valid: true, message: '', candidates: [] as string[] };
@@ -185,7 +220,7 @@ const orderNoValidation = computed(() => {
       const regex = new RegExp(`^${rule.pattern}$`);
       if (regex.test(upper)) return { valid: true, message: '', candidates: [] as string[] };
     } catch {
-      continue;
+      // 跳过非法正则规则，继续校验下一条
     }
   }
   const candidates = generateOrderNoCandidates(upper, orderNoRules.value);
@@ -335,33 +370,7 @@ async function lookupVehicle(plate: string) {
     const { data, error } = await fetchVehicleByPlate(plate);
     if (!error && data) {
       vehicleFound.value = data;
-      // 仅填充表单中为空的字段，不覆盖用户已填值（与 OCR 策略一致）
-      const fieldMap: Array<{ key: keyof FormModel; vehicleKey: string; label: string }> = [
-        { key: 'vin', vehicleKey: 'vin', label: '车架号' },
-        { key: 'carModel', vehicleKey: 'carModel', label: '车型' },
-        { key: 'brand', vehicleKey: 'brand', label: '品牌' },
-        { key: 'customerName', vehicleKey: 'customerName', label: '客户名称' },
-        { key: 'phone', vehicleKey: 'phone', label: '电话' },
-        { key: 'contactPerson', vehicleKey: 'contactPerson', label: '联系人' }
-      ];
-      const filled: string[] = [];
-      for (const { key, vehicleKey, label } of fieldMap) {
-        const currentValue = ((model[key] as string) || '').trim();
-        const vehicleValue = (((data as any)[vehicleKey] as string) || '').trim();
-        if (!vehicleValue) continue;
-        if (key === 'carModel') {
-          // 车型以车辆主数据为准：主数据更完整（更长）或表单为空时覆盖，避免"宋"不更新为"宋PLUS DM-i"
-          if (!currentValue || vehicleValue.length > currentValue.length) {
-            (model as any)[key] = vehicleValue;
-            filled.push(label);
-          }
-        } else if (!currentValue) {
-          // 其余字段（车架号/客户/电话等）仅填空，避免误覆盖用户已填值
-          (model as any)[key] = vehicleValue;
-          filled.push(label);
-        }
-      }
-      vehicleMatchedFields.value = filled;
+      vehicleMatchedFields.value = applyVehicleFields(data);
     } else {
       vehicleFound.value = null;
       vehicleMatchedFields.value = [];
@@ -442,12 +451,7 @@ async function onShopChange(shopId: string, isInit = false) {
       // 如果它与自动计算值一致，则不需要覆盖标记）
       model.items.forEach(item => {
         if (item.overridePaintCount !== undefined && item.overridePaintCount !== null && item.categoryId) {
-          const autoCount = getCategoryPaintCount(
-            item.categoryId,
-            item.newPartQuantity,
-            item.quantity,
-            item.specialPaintId
-          );
+          const autoCount = getCategoryPaintCount(item);
           if (Math.abs(item.overridePaintCount - autoCount) < 0.01) {
             item.overridePaintCount = undefined;
           }
@@ -463,12 +467,12 @@ async function onShopChange(shopId: string, isInit = false) {
 }
 
 function addItem(count = 1) {
-  for (let i = 0; i < count; i++) {
+  for (let i = 0; i < count; i += 1) {
     model.items.push({ categoryId: '', quantity: 1, newPartQuantity: 0, specialPaintId: '' });
   }
 }
 
-// 添加部位：两种入口复用同一弹层（plain 直接挑选 / image 对照工单图片挑选）
+// 添加部位：单一入口打开同一弹层，弹层内可切换 plain（直接挑选）/ image（对照图片）
 const showPartPicker = ref(false);
 const partPickerMode = ref<'plain' | 'image'>('plain');
 const selectedCategoryIds = computed(() => model.items.map(i => i.categoryId).filter(Boolean) as string[]);
@@ -488,18 +492,6 @@ function ensurePartPickerReady() {
     return false;
   }
   return true;
-}
-
-function openPartPicker() {
-  if (!ensurePartPickerReady()) return;
-  partPickerMode.value = 'plain';
-  showPartPicker.value = true;
-}
-
-function openImagePartPicker() {
-  if (!ensurePartPickerReady()) return;
-  partPickerMode.value = 'image';
-  showPartPicker.value = true;
 }
 
 function onPartPickerConfirm(selections: PickerSelection[]) {
@@ -581,7 +573,11 @@ function isOverride(item: OrderItem) {
 
 /** 当前行按模板自动计算的幅数（不含手动覆盖） */
 function getItemAutoCount(item: OrderItem) {
-  return getCategoryPaintCount(item.categoryId, item.newPartQuantity || 0, item.quantity || 0, item.specialPaintId);
+  return getCategoryPaintCount({
+    ...item,
+    newPartQuantity: item.newPartQuantity || 0,
+    quantity: item.quantity || 0
+  });
 }
 
 /** 幅数算式明细（悬停幅数时展示） */
@@ -646,21 +642,18 @@ function getCategoryName(categoryId: string) {
 }
 
 function getCategoryPaintCount(
-  categoryId: string,
-  newPartQuantity: number,
-  totalQuantity: number,
-  specialPaintId?: string
+  item: Pick<OrderItem, 'categoryId' | 'newPartQuantity' | 'quantity' | 'specialPaintId'>
 ) {
-  const cat = categories.value.find(c => c.id === categoryId);
+  const cat = categories.value.find(c => c.id === item.categoryId);
   if (!cat) return 0;
   const base = Number.isNaN(cat.paintCount) ? 0 : cat.paintCount;
   const addition = Number.isNaN(cat.newPartAddition) ? 0 : cat.newPartAddition;
   // 非新件幅数 + 新件幅数
-  const oldCount = totalQuantity - newPartQuantity;
-  let result = base * oldCount + (base + addition) * newPartQuantity;
+  const oldCount = item.quantity - item.newPartQuantity;
+  let result = base * oldCount + (base + addition) * item.newPartQuantity;
   // 特殊车漆倍数
-  if (specialPaintId) {
-    const sp = specialPaints.value.find(s => s.id === specialPaintId);
+  if (item.specialPaintId) {
+    const sp = specialPaints.value.find(s => s.id === item.specialPaintId);
     if (sp) result *= sp.multiplier;
   }
   return result;
@@ -673,7 +666,7 @@ const totalPaintCount = computed(() => {
     if (item.overridePaintCount !== undefined && item.overridePaintCount !== null) {
       return sum + item.overridePaintCount;
     }
-    const count = getCategoryPaintCount(item.categoryId, item.newPartQuantity, item.quantity, item.specialPaintId);
+    const count = getCategoryPaintCount(item);
     return sum + count;
   }, 0);
 });
@@ -690,6 +683,13 @@ interface ImageItem {
 
 const images = ref<ImageItem[]>([]);
 const uploadingImage = ref(false);
+
+function openPartPicker() {
+  if (!ensurePartPickerReady()) return;
+  // 默认直接挑选，有工单图片时可在弹层内切到「对照图片」
+  partPickerMode.value = 'plain';
+  showPartPicker.value = true;
+}
 
 // OCR 相关状态（画布交互与识别调用已抽至 ocr-canvas-modal 子组件）
 const showOcrModal = ref(false);
@@ -783,51 +783,62 @@ function applyOcrResult(result: Record<string, any>) {
   }
 }
 
-function handleInitModel() {
+function mapRowItem(it: any): OrderItem {
+  const item: OrderItem = {
+    categoryId: it.categoryId || it.category?.id || '',
+    categoryName: it.category?.name || it.categoryName || '',
+    quantity: it.quantity || 1,
+    newPartQuantity: it.newPartQuantity || 0,
+    specialPaintId: it.specialPaintId || ''
+  };
+  // 如果已有的 paintCount 与自动计算值不同，标记为手动覆盖
+  // 注意：这里无法立即检测，因为 categories 可能还没加载
+  // 将 paintCount 暂存到 overridePaintCount，等 categories 加载后对比
+  if (it.paintCount !== undefined && it.paintCount !== null) {
+    item.overridePaintCount = Number(it.paintCount);
+  }
+  return item;
+}
+
+function mapRowImage(img: any) {
+  return {
+    id: img.id,
+    url: img.url,
+    thumbnailUrl: img.thumbnailUrl,
+    imageType: img.imageType || 'BEFORE',
+    status: 'finished' as const
+  };
+}
+
+function fillModelFromRow(row: any) {
+  Object.assign(model, {
+    orderNo: row.orderNo || '',
+    shopId: row.shopId || row.shop?.id || '',
+    orderDate: row.orderDate ? new Date(row.orderDate).toISOString().split('T')[0] : '',
+    carModel: row.carModel || '',
+    plateNumber: row.plateNumber || '',
+    vin: row.vin || '',
+    brand: row.brand || '',
+    customerName: row.customerName || '',
+    phone: row.phone || '',
+    contactPerson: row.contactPerson || '',
+    description: row.description || '',
+    remark: row.remark || '',
+    status: row.status || 'PENDING',
+    settlementMonth: row.settlementMonth || '',
+    items: (row.items || []).map(mapRowItem)
+  });
+}
+
+function handleInitModel(source?: any) {
+  const row = source || props.rowData;
   Object.assign(model, createDefaultModel());
   images.value = [];
+  currentUpdatedAt.value = row?.updatedAt || '';
 
-  if (props.operateType === 'edit' && props.rowData) {
-    Object.assign(model, {
-      orderNo: props.rowData.orderNo || '',
-      shopId: props.rowData.shopId || props.rowData.shop?.id || '',
-      orderDate: props.rowData.orderDate ? new Date(props.rowData.orderDate).toISOString().split('T')[0] : '',
-      carModel: props.rowData.carModel || '',
-      plateNumber: props.rowData.plateNumber || '',
-      vin: props.rowData.vin || '',
-      brand: props.rowData.brand || '',
-      customerName: props.rowData.customerName || '',
-      phone: props.rowData.phone || '',
-      contactPerson: props.rowData.contactPerson || '',
-      description: props.rowData.description || '',
-      remark: props.rowData.remark || '',
-      status: props.rowData.status || 'PENDING',
-      settlementMonth: props.rowData.settlementMonth || '',
-      items: (props.rowData.items || []).map((it: any) => {
-        const item: OrderItem = {
-          categoryId: it.categoryId || it.category?.id || '',
-          categoryName: it.category?.name || it.categoryName || '',
-          quantity: it.quantity || 1,
-          newPartQuantity: it.newPartQuantity || 0,
-          specialPaintId: it.specialPaintId || ''
-        };
-        // 如果已有的 paintCount 与自动计算值不同，标记为手动覆盖
-        // 注意：这里无法立即检测，因为 categories 可能还没加载
-        // 将 paintCount 暂存到 overridePaintCount，等 categories 加载后对比
-        if (it.paintCount !== undefined && it.paintCount !== null) {
-          item.overridePaintCount = Number(it.paintCount);
-        }
-        return item;
-      })
-    });
-    // 加载已有图片
-    images.value = (props.rowData.images || []).map((img: any) => ({
-      id: img.id,
-      url: img.url,
-      thumbnailUrl: img.thumbnailUrl,
-      imageType: img.imageType || 'BEFORE',
-      status: 'finished' as const
-    }));
+  if (props.operateType === 'edit' && row) {
+    fillModelFromRow(row);
+    images.value = (row.images || []).map(mapRowImage);
     if (model.shopId) {
       onShopChange(model.shopId, true);
     }
@@ -983,6 +994,67 @@ onBeforeUnmount(() => {
   window.removeEventListener('beforeunload', handleBeforeUnload);
 });
 
+function buildCreateOrderPayload() {
+  return {
+    orderNo: model.orderNo || undefined,
+    shopId: model.shopId,
+    orderDate: model.orderDate,
+    settlementMonth: model.settlementMonth || undefined,
+    carModel: model.carModel,
+    plateNumber: model.plateNumber,
+    vin: model.vin || undefined,
+    brand: model.brand || undefined,
+    customerName: model.customerName,
+    phone: model.phone || undefined,
+    contactPerson: model.contactPerson || undefined,
+    description: model.description || undefined,
+    remark: model.remark || undefined,
+    items: buildItemsData()
+  };
+}
+
+function buildUpdateOrderPayload() {
+  return {
+    id: props.rowData.id,
+    updatedAt: currentUpdatedAt.value || undefined,
+    orderNo: model.orderNo || undefined,
+    orderDate: model.orderDate || undefined,
+    carModel: model.carModel,
+    plateNumber: model.plateNumber,
+    vin: model.vin || undefined,
+    brand: model.brand || undefined,
+    customerName: model.customerName,
+    phone: model.phone || undefined,
+    settlementMonth: model.settlementMonth || undefined,
+    remark: model.remark || undefined,
+    items: buildItemsData()
+  };
+}
+
+async function uploadPendingImages(orderId: string) {
+  const pending = images.value.filter(img => img.file);
+  await Promise.all(
+    pending.map(async img => {
+      const { hd, thumbnail } = await compressDualImage(img.file!);
+      const formData = new FormData();
+      formData.append('imageType', img.imageType || 'BEFORE');
+      formData.append('file', hd);
+      formData.append('thumbnail', thumbnail);
+      await uploadWorkOrderImage(orderId, formData);
+    })
+  );
+}
+
+function handleUpdateError(error: any, response?: { status?: number }) {
+  if (response?.status === 409 || error?.response?.status === 409) {
+    conflictBanner.value = true;
+    conflictVisible.value = true;
+    probeConflictServerTime();
+    return;
+  }
+  window.$message?.error(error.message || '更新失败');
+}
+
 async function handleSubmit() {
   if (!allowSave.value) {
     window.$message?.warning(props.operateType === 'edit' ? '无权限编辑工单' : '无权限新建工单');
@@ -1000,60 +1072,20 @@ async function handleSubmit() {
   saving.value = true;
   try {
     if (props.operateType === 'add') {
-      const { data: orderData, error } = await createWorkOrder({
-        orderNo: model.orderNo || undefined,
-        shopId: model.shopId,
-        orderDate: model.orderDate,
-        settlementMonth: model.settlementMonth || undefined,
-        carModel: model.carModel,
-        plateNumber: model.plateNumber,
-        vin: model.vin || undefined,
-        brand: model.brand || undefined,
-        customerName: model.customerName,
-        phone: model.phone || undefined,
-        contactPerson: model.contactPerson || undefined,
-        description: model.description || undefined,
-        remark: model.remark || undefined,
-        items: buildItemsData()
-      });
+      const { data: orderData, error } = await createWorkOrder(buildCreateOrderPayload());
       if (error) return;
 
       // 创建工单成功后上传图片
-      const orderId = orderData?.id;
-      if (orderId && images.value.length > 0) {
-        for (const img of images.value) {
-          if (img.file) {
-            const { hd, thumbnail } = await compressDualImage(img.file);
-            const formData = new FormData();
-            formData.append('imageType', img.imageType || 'BEFORE');
-            formData.append('file', hd);
-            formData.append('thumbnail', thumbnail);
-            await uploadWorkOrderImage(orderId, formData);
-          }
-        }
-      }
-
+      if (orderData?.id) await uploadPendingImages(orderData.id);
       window.$message?.success('已保存，工单进入待审核');
     } else {
-      const { error } = await updateWorkOrder({
-        id: props.rowData.id,
-        updatedAt: props.rowData?.updatedAt || undefined,
-        orderNo: model.orderNo || undefined,
-        orderDate: model.orderDate || undefined,
-        carModel: model.carModel,
-        plateNumber: model.plateNumber,
-        vin: model.vin || undefined,
-        brand: model.brand || undefined,
-        customerName: model.customerName,
-        phone: model.phone || undefined,
-        settlementMonth: model.settlementMonth || undefined,
-        remark: model.remark || undefined,
-        items: buildItemsData()
-      });
+      const { error, response } = await updateWorkOrder(buildUpdateOrderPayload());
       if (error) {
-        window.$message?.error(error.message || '更新失败');
+        handleUpdateError(error, response);
         return;
       }
+      conflictBanner.value = false;
+      conflictVisible.value = false;
       window.$message?.success('已保存工单修改');
     }
     // 已保存：刷新基线后再关闭，避免触发未保存确认
@@ -1063,6 +1095,92 @@ async function handleSubmit() {
   } finally {
     saving.value = false;
   }
+}
+
+function formatConflictClock(iso?: string | null): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+async function probeConflictServerTime() {
+  if (!props.rowData?.id) return;
+  const { data, error } = await fetchWorkOrderById(props.rowData.id);
+  if (!error && data && conflictBanner.value) {
+    conflictServerTime.value = formatConflictClock((data as any).updatedAt);
+  }
+}
+
+/** 409：加载最新版本（二次确认后拉取详情重置表单、图片与脏检查基线） */
+function loadLatestConflictVersion() {
+  if (!props.rowData?.id || conflictHandling.value) return;
+  const run = async () => {
+    conflictHandling.value = true;
+    try {
+      const { data, error } = await fetchWorkOrderById(props.rowData.id);
+      if (error || !data) {
+        window.$message?.error('加载最新版本失败，请稍后重试');
+        return false;
+      }
+      handleInitModel(data);
+      conflictVisible.value = false;
+      conflictBanner.value = false;
+      window.$message?.success('已加载最新版本');
+      return true;
+    } finally {
+      conflictHandling.value = false;
+    }
+  };
+
+  if (!window.$dialog) {
+    run();
+    return;
+  }
+  window.$dialog.warning({
+    title: '放弃本地修改并加载最新版本？',
+    content: '将放弃当前未保存的字段、项目修改和新选图片，重新加载他人刚保存的内容。',
+    positiveText: '加载最新版本',
+    negativeText: '继续编辑草稿',
+    maskClosable: false,
+    onPositiveClick: run
+  });
+}
+
+/** 409：保留我的修改并覆盖（只同步最新 updatedAt，不触碰当前表单与图片） */
+function overwriteConflictVersion() {
+  if (!props.rowData?.id || conflictHandling.value) return;
+  const run = async () => {
+    conflictHandling.value = true;
+    try {
+      const { data, error } = await fetchWorkOrderById(props.rowData.id);
+      if (error || !data) {
+        window.$message?.error('同步最新版本失败，请稍后重试');
+        return false;
+      }
+      currentUpdatedAt.value = (data as any).updatedAt || currentUpdatedAt.value;
+      conflictVisible.value = false;
+      // 关闭二次确认弹窗后再走完整表单校验与保存；若再次冲突会重新弹出本窗口
+      await handleSubmit();
+      return true;
+    } finally {
+      conflictHandling.value = false;
+    }
+  };
+
+  if (!window.$dialog) {
+    run();
+    return;
+  }
+  window.$dialog.warning({
+    title: '保留我的修改并覆盖？',
+    content: '将保留你的全部表单与项目修改，覆盖他人刚保存的内容。对方若再次修改，系统仍会拦下并提示。',
+    positiveText: '确认覆盖保存',
+    negativeText: '取消',
+    maskClosable: false,
+    onPositiveClick: run
+  });
 }
 
 watch(
@@ -1115,6 +1233,21 @@ watch(
         </NButton>
       </div>
     </div>
+
+    <NAlert v-if="operateType === 'edit' && conflictBanner" type="warning" :bordered="false" class="wo-conflict-alert">
+      <div class="wo-conflict-alert__inner">
+        <span>工单刚被他人修改，本次保存已被拦下；你的表单内容已保留，尚未丢失。</span>
+        <NButton
+          size="small"
+          type="warning"
+          secondary
+          :disabled="saving || conflictHandling"
+          @click="conflictVisible = true"
+        >
+          处理冲突
+        </NButton>
+      </div>
+    </NAlert>
 
     <div class="wo-editor__body">
       <!-- 左：表单 -->
@@ -1197,7 +1330,7 @@ watch(
                   :formatted-value="model.orderDate || undefined"
                   type="date"
                   value-format="yyyy-MM-dd"
-                  style="width: 100%"
+                  :style="fullWidthStyle"
                   clearable
                   @update:formatted-value="(val: string | undefined) => (model.orderDate = val || '')"
                 />
@@ -1208,7 +1341,7 @@ watch(
                   :formatted-value="model.settlementMonth || undefined"
                   type="month"
                   value-format="yyyy-MM"
-                  style="width: 100%"
+                  :style="fullWidthStyle"
                   clearable
                   @update:formatted-value="(val: string | undefined) => (model.settlementMonth = val || '')"
                 />
@@ -1298,36 +1431,20 @@ watch(
             </div>
 
             <div class="wo-items-toolbar">
-              <div class="wo-add-entries">
-                <button
-                  type="button"
-                  class="is-primary wo-add-entry"
-                  :disabled="!model.shopId || loadingCategories"
-                  @click="openPartPicker"
-                >
-                  <span class="wo-add-entry__ico">
-                    <SvgIcon icon="mdi:format-list-bulleted" />
-                  </span>
-                  <span class="wo-add-entry__txt">
-                    <b>选择部位</b>
-                    <small>直接挑选，不带图片</small>
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  class="wo-add-entry"
-                  :disabled="!model.shopId || loadingCategories"
-                  @click="openImagePartPicker"
-                >
-                  <span class="wo-add-entry__ico">
-                    <SvgIcon icon="mdi:image-outline" />
-                  </span>
-                  <span class="wo-add-entry__txt">
-                    <b>看图选择</b>
-                    <small>对照工单图片挑选</small>
-                  </span>
-                </button>
-              </div>
+              <button
+                type="button"
+                class="is-primary wo-add-entry wo-add-single"
+                :disabled="!model.shopId || loadingCategories"
+                @click="openPartPicker"
+              >
+                <span class="wo-add-entry__ico">
+                  <SvgIcon icon="mdi:plus" />
+                </span>
+                <span class="wo-add-entry__txt">
+                  <b>添加部位</b>
+                  <small>弹层内可切换「直接挑选 / 对照图片」</small>
+                </span>
+              </button>
               <button type="button" class="wo-add-manual" :disabled="!model.shopId" @click="addItem(1)">
                 手动加一行
               </button>
@@ -1521,7 +1638,7 @@ watch(
             <EmptyState
               v-else-if="model.shopId"
               title="暂未添加喷漆项目"
-              description="点击「选择部位」直接挑选，或「看图选择」对照工单图片添加"
+              description="点击「添加部位」挑选（可切换对照图片），或点击「手动加一行」录入"
               icon="mdi:format-list-bulleted"
             />
             <div v-else class="wo-items-empty-hint">选择门店后即可添加喷漆项目</div>
@@ -1646,6 +1763,53 @@ watch(
       :auto-recognize="ocrAutoRecognize"
       @recognized="applyOcrResult"
     />
+
+    <!-- 409 并发修改冲突处理弹窗（草稿全程保留） -->
+    <NModal
+      :show="conflictVisible"
+      preset="card"
+      title="工单已被他人修改"
+      class="wo-conflict-modal"
+      :style="conflictModalStyle"
+      :closable="!(saving || conflictHandling)"
+      :mask-closable="false"
+      @update:show="
+        (v: boolean) => {
+          conflictVisible = v;
+        }
+      "
+    >
+      <div class="wo-conflict-body">
+        <p>
+          同事于
+          <b>{{ conflictServerTime || '刚刚' }}</b>
+          保存了这个工单（你上次读取的是
+          {{ formatConflictClock(currentUpdatedAt) || '初次打开' }}）。为避免互相覆盖，本次保存已被系统拦下。
+        </p>
+        <div class="wo-conflict-box">
+          本地未保存改动共
+          <b>{{ model.items.length }}</b>
+          个项目及当前表单内容。无论选择哪项，系统都不会静默清空你的草稿。
+        </div>
+      </div>
+      <template #footer>
+        <div class="wo-conflict-footer">
+          <NButton :disabled="saving || conflictHandling" @click="conflictVisible = false">继续编辑草稿</NButton>
+          <NButton
+            type="warning"
+            secondary
+            :loading="conflictHandling"
+            :disabled="saving"
+            @click="overwriteConflictVersion"
+          >
+            保留我的修改并覆盖
+          </NButton>
+          <NButton type="primary" :loading="conflictHandling" :disabled="saving" @click="loadLatestConflictVersion">
+            加载最新版本（推荐）
+          </NButton>
+        </div>
+      </template>
+    </NModal>
   </div>
 </template>
 
@@ -1828,10 +1992,46 @@ watch(
   margin-bottom: 12px;
 }
 
-.wo-add-entries {
+.wo-add-single {
+  box-shadow: none !important;
+}
+
+.wo-conflict-alert {
+  flex-shrink: 0;
+  margin-bottom: 12px;
+}
+
+.wo-conflict-alert__inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  font-size: 13px;
+}
+
+.wo-conflict-body {
+  color: var(--w-ink2);
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.wo-conflict-body p {
+  margin: 0 0 12px;
+}
+
+.wo-conflict-box {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--w-orange-50);
+  color: var(--w-orange-t);
+}
+
+.wo-conflict-footer {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  justify-content: flex-end;
+  gap: 10px;
 }
 
 .wo-add-entry {

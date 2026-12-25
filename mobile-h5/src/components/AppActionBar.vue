@@ -98,7 +98,15 @@ withDefaults(defineProps<{
 
   :deep(.cc-btn.grow) {
     flex: 1;
+    min-width: 0;
     padding: 0 10px;
+  }
+
+  :deep(.cc-icon-btn) {
+    flex: none;
+    width: 44px;
+    min-width: 44px;
+    padding: 0;
   }
 }
 </style>

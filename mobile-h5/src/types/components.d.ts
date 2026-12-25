@@ -23,7 +23,6 @@ declare module 'vue' {
     NavBar: typeof import('./../components/NavBar.vue')['default']
     OrderStatusTag: typeof import('./../components/OrderStatusTag.vue')['default']
     PopupPicker: typeof import('./../components/PopupPicker.vue')['default']
-    QuickPartPicker: typeof import('./../components/QuickPartPicker.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
     ShopPicker: typeof import('./../components/ShopPicker.vue')['default']
