@@ -441,7 +441,8 @@ export class PaintVehicleService {
   async normalizeLegacyPlateNumbers(): Promise<number> {
     const affected = await this.prisma.$executeRaw`
       UPDATE paint_work_order
-      SET plate_number = UPPER(REGEXP_REPLACE(TRIM(plate_number), '[[:space:]·•・-]', ''))
+      SET plate_number = UPPER(REGEXP_REPLACE(TRIM(plate_number), '[[:space:]·•・-]', '')),
+          updated_at = NOW(3)
       WHERE plate_number IS NOT NULL
         AND plate_number <> ''
         AND plate_number <> UPPER(REGEXP_REPLACE(TRIM(plate_number), '[[:space:]·•・-]', ''))

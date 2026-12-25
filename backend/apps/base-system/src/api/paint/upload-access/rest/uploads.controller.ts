@@ -1,4 +1,4 @@
-import { createReadStream, existsSync, statSync } from 'node:fs';
+import { createReadStream, promises as fsPromises } from 'node:fs';
 import path from 'node:path';
 
 import {
@@ -49,8 +49,6 @@ const MIME: Record<string, string> = {
 @ApiTags('Paint - Uploads')
 @Controller('uploads')
 export class UploadsController {
-  /** 门店编码 → shopId 缓存（门店极少变更，5 分钟过期） */
-  private readonly shopCodeCache = new Map<string, { shopId: string | null; at: number }>();
   private readonly jwtService: JwtService;
 
   constructor(
@@ -96,26 +94,32 @@ export class UploadsController {
       expires,
       sig,
     );
+    const shopId = await this.resolveShopId(shopCode);
     if (!signedOk) {
       const bearerUid = await this.verifyBearerToken(request.headers.authorization);
       if (!bearerUid) {
         throw new UnauthorizedException('图片链接签名无效或已过期，请重新加载');
       }
-      const shopIdForAuth = await this.resolveShopId(shopCode);
-      if (shopIdForAuth) {
-        await this.userShopService.assertShopAccess(bearerUid, shopIdForAuth);
+      if (shopId) {
+        // Bearer 方式与续签、工单查询保持同一任期口径（校验目录月份或关联工单归属月份是否在任期内）
+        await this.userShopService.assertShopImageAccess(
+          bearerUid,
+          shopId,
+          month,
+          `/${relative}`,
+        );
       }
     }
 
-    if (!existsSync(absolute) || !statSync(absolute).isFile()) {
+    // 合并为一次异步 stat（替代原 existsSync + 两次同步 statSync），降低图片并发读取时的事件循环阻塞
+    const stat = await fsPromises.stat(absolute).catch(() => null);
+    if (!stat || !stat.isFile()) {
       throw new NotFoundException('图片不存在或已被删除');
     }
-    const shopId = await this.resolveShopId(shopCode);
     if (!shopId) {
       throw new NotFoundException('图片所属门店不存在');
     }
 
-    const stat = statSync(absolute);
     reply
       .type(MIME[path.extname(absolute).toLowerCase()] || 'application/octet-stream')
       .header('Cache-Control', 'private, max-age=1800')
@@ -146,15 +150,6 @@ export class UploadsController {
   }
 
   private async resolveShopId(shopCode: string): Promise<string | null> {
-    const hit = this.shopCodeCache.get(shopCode);
-    if (hit && Date.now() - hit.at < 5 * 60_000) {
-      return hit.shopId;
-    }
-    const shop = await this.prisma.paintShop.findUnique({
-      where: { code: shopCode },
-      select: { id: true },
-    });
-    this.shopCodeCache.set(shopCode, { shopId: shop?.id || null, at: Date.now() });
-    return shop?.id || null;
+    return this.userShopService.resolveShopIdByCode(shopCode);
   }
 }

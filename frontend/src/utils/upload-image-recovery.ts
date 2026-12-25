@@ -4,10 +4,17 @@
  * 原理：捕获阶段监听 <img> 的 error 事件（error 不冒泡但可捕获），若失败地址属于 /uploads/paint/， 调用后端需登录态的重签接口换取新 30 分钟签名 URL 并替换 img.src。
  *
  * - 同一图片元素最多重试 maxRetries 次，图片成功加载后计数清零；
- * - 同一路径并发 401 合并为一次重签请求，并对新签名缓存 25 分钟避免重复请求。
+ * - 同一路径并发失败合并为一次请求，并对新签名缓存 25 分钟避免重复请求；
+ * - 提供批量 fetcher 时，50ms 窗口内多张不同图片的失败合并为一次批量续签请求（每批最多 50 张）。
  */
 
 export type SignFetcher = (uploadRelativePath: string) => Promise<string | null>;
+export type BatchSignFetcher = (uploadRelativePaths: string[]) => Promise<Record<string, string | null>>;
+
+/** 与后端单次续签上限保持一致 */
+const MAX_RESIGN_BATCH = 50;
+/** 多图同时过期时的聚合窗口（毫秒） */
+const BATCH_WINDOW_MS = 50;
 
 export interface RecoverableImage {
   currentSrc?: string;
@@ -32,16 +39,68 @@ export function buildResignedImageSrc(originalSrc: string, signedPath: string, c
   }
 }
 
-export function createUploadImageRecovery(fetchSigned: SignFetcher, maxRetries = 2) {
+export function createUploadImageRecovery(
+  fetchSigned: SignFetcher,
+  options: { maxRetries?: number; fetchBatchSigned?: BatchSignFetcher } = {}
+) {
+  const { maxRetries = 2, fetchBatchSigned } = options;
   const attempts = new WeakMap<object, number>();
   const inflight = new Map<string, Promise<string | null>>();
   const cache = new Map<string, { url: string; expireAt: number }>();
+  const batchSettle = new Map<string, (url: string | null) => void>();
+  let batchPaths = new Set<string>();
+  let batchTimer: ReturnType<typeof setTimeout> | null = null;
+
+  async function runBatchChunk(slice: string[]): Promise<void> {
+    let map: Record<string, string | null> = {};
+    try {
+      map = (await fetchBatchSigned?.(slice)) || {};
+    } catch {
+      map = {};
+    }
+    for (const key of slice) {
+      const url = map[key] || null;
+      if (url) cache.set(key, { url, expireAt: Date.now() + 25 * 60_000 });
+      batchSettle.get(key)?.(url);
+      batchSettle.delete(key);
+      inflight.delete(key);
+    }
+  }
+
+  async function flushBatch(): Promise<void> {
+    if (batchTimer) {
+      clearTimeout(batchTimer);
+      batchTimer = null;
+    }
+    const keys = [...batchPaths];
+    batchPaths = new Set();
+    const chunks: string[][] = [];
+    for (let i = 0; i < keys.length; i += MAX_RESIGN_BATCH) {
+      chunks.push(keys.slice(i, i + MAX_RESIGN_BATCH));
+    }
+    await Promise.all(chunks.map(chunk => runBatchChunk(chunk)));
+  }
 
   function getSigned(relPath: string): Promise<string | null> {
     const hit = cache.get(relPath);
     if (hit && hit.expireAt > Date.now()) return Promise.resolve(hit.url);
     const pending = inflight.get(relPath);
     if (pending) return pending;
+
+    if (fetchBatchSigned) {
+      const shared = new Promise<string | null>(resolve => {
+        batchSettle.set(relPath, resolve);
+      });
+      inflight.set(relPath, shared);
+      batchPaths.add(relPath);
+      if (!batchTimer) {
+        batchTimer = setTimeout(() => {
+          flushBatch().catch(() => undefined);
+        }, BATCH_WINDOW_MS);
+      }
+      return shared;
+    }
+
     const p = fetchSigned(relPath)
       .then(url => {
         if (url) cache.set(relPath, { url, expireAt: Date.now() + 25 * 60_000 });
@@ -75,9 +134,9 @@ export function createUploadImageRecovery(fetchSigned: SignFetcher, maxRetries =
   return { handleImageError, resetAttempts };
 }
 
-export function installUploadImageRecovery(fetchSigned: SignFetcher): void {
+export function installUploadImageRecovery(fetchSigned: SignFetcher, fetchBatchSigned?: BatchSignFetcher): void {
   if (typeof window === 'undefined') return;
-  const recovery = createUploadImageRecovery(fetchSigned);
+  const recovery = createUploadImageRecovery(fetchSigned, { maxRetries: 2, fetchBatchSigned });
   window.addEventListener(
     'error',
     ev => {

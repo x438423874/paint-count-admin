@@ -35,7 +35,32 @@ export class UserShopService {
   private static readonly PERM_CACHE_TTL_MS = 30_000;
   private static permCache = new Map<string, { perms: string[]; expires: number }>();
 
+  /** 门店编码 → shopId 共享缓存（门店极少变更，5 分钟过期；供图片读取/续签两个控制器复用） */
+  private readonly shopCodeCache = new Map<string, { shopId: string | null; at: number }>();
+
   constructor(private readonly prisma: PrismaService) {}
+
+  /**
+   * 按门店编码解析 shopId（带 5 分钟缓存；门店不存在也缓存 null 防穿透）
+   */
+  async resolveShopIdByCode(code: string): Promise<string | null> {
+    const now = Date.now();
+    const hit = this.shopCodeCache.get(code);
+    if (hit && now - hit.at < 5 * 60_000) {
+      return hit.shopId;
+    }
+    const shop = await this.prisma.paintShop.findUnique({
+      where: { code },
+      select: { id: true },
+    });
+    if (this.shopCodeCache.size >= 500) {
+      for (const [key, entry] of this.shopCodeCache) {
+        if (now - entry.at >= 5 * 60_000) this.shopCodeCache.delete(key);
+      }
+    }
+    this.shopCodeCache.set(code, { shopId: shop?.id || null, at: now });
+    return shop?.id || null;
+  }
 
   /**
    * 获取用户绑定的门店任期列表（含离岗留痕行）
@@ -415,25 +440,106 @@ export class UserShopService {
   }
 
   /**
+   * 纯内存判断：给定已预取的访问范围，是否有权查看某工单（与 assertWorkOrderAccess 同口径）
+   */
+  scopeCoversOrder(
+    scope: OrderAccessScope,
+    order: { shopId: string; settlementMonth?: string | null; createdAt?: Date | string | null },
+  ): boolean {
+    if (scope.kind === 'all') return true;
+    if (scope.kind === 'none') return false;
+    return scope.tenures.some(
+      t => t.shopId === order.shopId && tenureCoversOrder(t, order),
+    );
+  }
+
+  /**
+   * 纯内存判断：给定已预取的访问范围，是否有权访问门店某 YYYY-MM 结算月份目录
+   */
+  scopeCoversShopMonth(scope: OrderAccessScope, shopId: string, month: string): boolean {
+    return this.scopeCoversOrder(scope, { shopId, settlementMonth: month });
+  }
+
+  /**
+   * 批量过滤当前用户有权读取的图片（供续签/读图复用同一次权限范围，避免每张图重复查角色与任期）：
+   * - 超管/财务（scope=all）：全部放行
+   * - 目录名为 YYYY-MM：任一月任期内即可（含离岗当月只读留痕，口径与工单列表一致）
+   * - 非 YYYY-MM（如「未结算」目录）：批量按图片 URL 反查一次关联工单，按工单实际归属月份判定；
+   *   查不到工单记录时仅当前在岗人员放行
+   * @returns 与 items 下标一一对应的布尔数组
+   */
+  async filterAccessibleShopImages<T extends { shopId: string; month: string; relativeUrl: string }>(
+    userId: string,
+    items: T[],
+  ): Promise<boolean[]> {
+    if (!items.length) return [];
+    const scope = await this.getOrderAccessScope(userId);
+    const result = new Array<boolean>(items.length).fill(false);
+    const pendingUnassigned: Array<{ index: number; item: T }> = [];
+    const relUrls = new Set<string>();
+
+    items.forEach((item, index) => {
+      if (/^\d{4}-\d{2}$/.test(item.month)) {
+        result[index] = this.scopeCoversShopMonth(scope, item.shopId, item.month);
+      } else {
+        pendingUnassigned.push({ index, item });
+        relUrls.add(item.relativeUrl);
+      }
+    });
+
+    if (pendingUnassigned.length) {
+      const images = await this.prisma.paintWorkOrderImage.findMany({
+        where: { url: { in: [...relUrls] } },
+        select: {
+          url: true,
+          order: { select: { shopId: true, settlementMonth: true, createdAt: true } },
+        },
+      });
+      const orderByUrl = new Map<string, { shopId: string; settlementMonth: string | null; createdAt: Date }>();
+      for (const img of images) {
+        if (img.order) orderByUrl.set(img.url, img.order);
+      }
+      for (const { index, item } of pendingUnassigned) {
+        const order = orderByUrl.get(item.relativeUrl);
+        if (order) {
+          result[index] = order.shopId === item.shopId && this.scopeCoversOrder(scope, order);
+        } else {
+          // 未关联到工单记录（如极端时序下的孤立文件）：仅超管/财务或当前在岗人员可读
+          result[index] =
+            scope.kind === 'all' ||
+            (scope.kind === 'tenure' && scope.tenures.some(t => t.shopId === item.shopId && !t.endAt));
+        }
+      }
+    }
+    return result;
+  }
+
+  /**
+   * 校验用户是否有权读取指定门店某月份目录下的图片（与工单任期口径一致）
+   */
+  async assertShopImageAccess(userId: string, shopId: string, month: string, relativeUrl: string): Promise<void> {
+    const [allowed] = await this.filterAccessibleShopImages(userId, [{ shopId, month, relativeUrl }]);
+    if (!allowed) {
+      throw new ForbiddenException('无权访问该门店该月份的图片（不在您的在岗任期内）');
+    }
+  }
+
+  /**
    * 校验用户是否有权操作指定工单（按工单所属门店 + 归属月份是否在任期内判断）
    * 归属月份：结算月份优先，未结算按录入时间年月
    * 超管/财务自动通过
    */
   async assertWorkOrderAccess(userId: string, orderId: string): Promise<void> {
-    if (await this.isBypassUser(userId)) return;
     const order = await this.prisma.paintWorkOrder.findUnique({
       where: { id: orderId },
       select: { shopId: true, settlementMonth: true, createdAt: true },
     });
     if (!order) return; // 工单不存在时交给业务层抛 NotFoundException
-    const tenures = (await this.getBoundShopRows(userId)).filter(
-      (r) => r.shopId === order.shopId,
-    );
-    if (tenures.length === 0) {
-      throw new ForbiddenException('无权访问该门店数据');
-    }
-    const covered = tenures.some((t) => tenureCoversOrder(t, order));
-    if (!covered) {
+    const scope = await this.getOrderAccessScope(userId);
+    if (!this.scopeCoversOrder(scope, order)) {
+      if (scope.kind === 'tenure' && !scope.tenures.some(t => t.shopId === order.shopId)) {
+        throw new ForbiddenException('无权访问该门店数据');
+      }
       throw new ForbiddenException('该工单不在您的在岗期间内，无权操作');
     }
   }

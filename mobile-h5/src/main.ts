@@ -33,15 +33,30 @@ app.use(router)
 app.use(pinia)
 app.use(i18n)
 
-// 签名图片 30 分钟过期后自动续签（覆盖缩略图与 Vant ImagePreview 大图）
-installUploadImageRecovery(async (path) => {
-  try {
-    const res = await request.post<{ url?: string }>('/paint/uploads/resign', { path })
-    return res?.url || null
-  }
-  catch {
-    return null
-  }
-})
+// 签名图片 30 分钟过期后自动续签（覆盖缩略图与 Vant ImagePreview 大图；50ms 内多图合并批量续签）
+installUploadImageRecovery(
+  async (path) => {
+    try {
+      const res = await request.post<{ url?: string }>('/paint/uploads/resign', { path })
+      return res?.url || null
+    }
+    catch {
+      return null
+    }
+  },
+  async (paths) => {
+    try {
+      const res = await request.post<{ results?: Array<{ path: string, url?: string }> }>('/paint/uploads/resign', { paths })
+      const map: Record<string, string | null> = {}
+      for (const item of res?.results || []) {
+        map[item.path] = item.url || null
+      }
+      return map
+    }
+    catch {
+      return {}
+    }
+  },
+)
 
 app.mount('#app')

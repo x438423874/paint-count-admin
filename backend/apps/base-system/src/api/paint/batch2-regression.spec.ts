@@ -183,7 +183,11 @@ describe('Batch 2: 图片 URL 短期签名鉴权', () => {
     expect(found).toBeTruthy();
 
     const prisma = { paintShop: { findUnique: jest.fn().mockResolvedValue({ id: 'shop-1' }) } };
-    const userShop = { assertShopAccess: jest.fn().mockResolvedValue(undefined) };
+    const userShop = {
+      assertShopAccess: jest.fn().mockResolvedValue(undefined),
+      resolveShopIdByCode: jest.fn().mockResolvedValue('shop-1'),
+      assertShopImageAccess: jest.fn().mockResolvedValue(undefined),
+    };
     const ctrl = new UploadsController(prisma as any, userShop as any, { jwtSecret: SECRET } as any);
 
     const makeReply = () => {
