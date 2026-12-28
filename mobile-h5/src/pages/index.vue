@@ -439,6 +439,8 @@ onMounted(async () => {
             :key="order.id"
             :order="order"
             :meta="orderMeta(order)"
+            :duplicate-count="order._isDuplicate ? (order._duplicateCount || 2) : 0"
+            :can-merge="false"
             @click="goToOrderDetail(order.id)"
           />
           <button

@@ -155,12 +155,13 @@ function onCardClick() {
   }
 
   /* 同号重复：浅橙底 + 橙色描边，扫视即可辨认；左侧状态色条保持原状态语义 */
+  /* 注意：不用 color-mix()，微信 X5/XWeb 等旧内核不支持会导致底色回退成白色 */
   &.is-duplicate {
-    background: color-mix(in srgb, var(--signal-pending-bg) 45%, var(--color-surface));
+    background: var(--signal-pending-bg);
     border-color: var(--signal-pending);
 
     &.clickable:active {
-      background: color-mix(in srgb, var(--signal-pending-bg) 70%, var(--color-surface));
+      background: var(--signal-pending-border);
     }
   }
 
