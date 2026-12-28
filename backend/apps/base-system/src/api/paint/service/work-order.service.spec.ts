@@ -191,6 +191,66 @@ describe('WorkOrderService', () => {
     });
   });
 
+  describe('page 重复工单标记', () => {
+    const rows = [
+      { id: 'o1', shopId: 'shop-1', orderNo: 'ORD-1', settlementMonth: '2026-12', status: 'PENDING', createdAt: new Date('2026-12-01') },
+      { id: 'o2', shopId: 'shop-1', orderNo: 'ORD-2', settlementMonth: '2026-12', status: 'PENDING', createdAt: new Date('2026-12-02') },
+      { id: 'o3', shopId: 'shop-1', orderNo: 'ORD-2', settlementMonth: '2026-12', status: 'PENDING', createdAt: new Date('2026-12-03') },
+      // 跨店同号：不算重复
+      { id: 'o4', shopId: 'shop-2', orderNo: 'ORD-2', settlementMonth: '2026-12', status: 'PENDING', createdAt: new Date('2026-12-04') },
+      // 作废单：不判重，也不触发其它工单判重
+      { id: 'o5', shopId: 'shop-1', orderNo: 'ORD-2', settlementMonth: '2026-12', status: 'VOID', createdAt: new Date('2026-12-05') },
+    ];
+
+    beforeEach(() => {
+      prisma.paintWorkOrder.count = jest.fn().mockResolvedValue(rows.length);
+      prisma.paintWorkOrder.aggregate = jest.fn().mockResolvedValue({ _sum: { totalPaintCount: 0 } });
+      prisma.paintWorkOrder.groupBy = jest.fn().mockResolvedValue([]);
+      prisma.paintWorkOrder.findMany = jest.fn(async (args: any) => {
+        if (args?.include) {
+          const ids: string[] = args.where?.id?.in ?? [];
+          return rows.filter(r => ids.includes(r.id)).map(r => ({
+            ...r,
+            totalPaintCount: 0,
+            items: [],
+            images: [],
+            _count: { images: 0 },
+            shop: { id: r.shopId, name: '门店', code: 'S1' },
+          }));
+        }
+        return rows;
+      });
+      prisma.paintSettlementMonth = { findMany: jest.fn().mockResolvedValue([]) };
+    });
+
+    it('仅同门店+同工单号+同结算月出现多条时才标记重复', async () => {
+      const res: any = await service.page({ current: 1, size: 20, lite: true } as any);
+      const byId = new Map<string, any>(res.records.map((r: any) => [r.id, r]));
+
+      // 单条工单不应被判重（回归：初始值写错导致全部工单被标重复）
+      expect(byId.get('o1')._isDuplicate).toBe(false);
+      expect(byId.get('o1')._duplicateCount).toBe(1);
+
+      // 同店同号同月两条：均判重且计数为 2
+      expect(byId.get('o2')._isDuplicate).toBe(true);
+      expect(byId.get('o2')._duplicateCount).toBe(2);
+      expect(byId.get('o3')._isDuplicate).toBe(true);
+      expect(byId.get('o3')._duplicateCount).toBe(2);
+
+      // 跨店同号不判重
+      expect(byId.get('o4')._isDuplicate).toBe(false);
+      expect(byId.get('o4')._duplicateCount).toBe(1);
+
+      // 作废单不判重
+      expect(byId.get('o5')._isDuplicate).toBe(false);
+      expect(byId.get('o5')._duplicateCount).toBe(1);
+
+      // 重复工单置顶
+      expect(res.records[0].id).toBe('o2');
+      expect(res.records[1].id).toBe('o3');
+    });
+  });
+
   describe('update', () => {
     it('工单不存在时应抛出 NotFoundException', async () => {
       prisma.paintWorkOrder.findUnique.mockResolvedValue(null);

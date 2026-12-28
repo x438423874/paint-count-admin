@@ -906,7 +906,8 @@ export class WorkOrderService {
     for (const r of lightweight) {
       if (!r.orderNo || r.status === 'VOID') continue;
       const monthKey = dupKeyOf(r.shopId, r.orderNo, r.settlementMonth);
-      duplicateCountMap.set(monthKey, (duplicateCountMap.get(monthKey) || 1) + 1);
+      // 计数包含自身：单条为 1，>1 才算重复（初始值必须为 0，否则单条会被误判为 2）
+      duplicateCountMap.set(monthKey, (duplicateCountMap.get(monthKey) ?? 0) + 1);
     }
     // 全局稳定排序：有效重复工单优先，空工单号排最后，其余按 orderNo/createdAt
     const sortedIds = lightweight
