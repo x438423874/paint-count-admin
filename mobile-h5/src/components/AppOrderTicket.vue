@@ -9,7 +9,7 @@ import { orderStatusTone } from '@/constants/order-status'
  * - 第一行：车牌 + 状态胶囊
  * - 第二行：单号 + 车型·日期·门店 + 幅数（DIN）
  * - 第三行：最多 2 个中性标签
- * - 同号重复降级为底部浅橙提示条「同号重复 N 条 · 去合并 →」
+ * - 同号重复：整卡浅橙底 + 橙色描边（保留左侧状态色条），底部浅橙提示条「同号重复 N 条 · 去合并 →」
  */
 const props = withDefaults(defineProps<{
   order: Record<string, any>
@@ -76,7 +76,7 @@ function onCardClick() {
 <template>
   <div
     class="ticket"
-    :class="{ compact, clickable }"
+    :class="{ compact, clickable, 'is-duplicate': duplicateCount > 1 }"
     :style="{ '--st': stripeColor }"
     role="button"
     tabindex="0"
@@ -151,6 +151,16 @@ function onCardClick() {
 
     &:active {
       background: var(--color-surface-alt);
+    }
+  }
+
+  /* 同号重复：浅橙底 + 橙色描边，扫视即可辨认；左侧状态色条保持原状态语义 */
+  &.is-duplicate {
+    background: color-mix(in srgb, var(--signal-pending-bg) 45%, var(--color-surface));
+    border-color: var(--signal-pending);
+
+    &.clickable:active {
+      background: color-mix(in srgb, var(--signal-pending-bg) 70%, var(--color-surface));
     }
   }
 

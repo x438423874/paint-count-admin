@@ -7,12 +7,7 @@ import {
   NCard,
   NDescriptions,
   NDescriptionsItem,
-  NDivider,
   NDropdown,
-  NEmpty,
-  NForm,
-  NFormItem,
-  NImage,
   NInput,
   NModal,
   NPopconfirm,
@@ -22,12 +17,10 @@ import {
   NRadioGroup,
   NSelect,
   NSpace,
-  NSpin,
-  NStatistic,
   NTag,
   NText
 } from 'naive-ui';
-import { PAINT_ORDER_STATUS_LABEL, getPaintOrderStatusTagType } from '@/constants/paint';
+import { PAINT_ORDER_STATUS_LABEL } from '@/constants/paint';
 import {
   auditWorkOrder,
   batchAuditWorkOrders,
@@ -80,7 +73,6 @@ import {
 } from '@/utils/permission';
 import { resolveUploadUrl } from '@/utils/upload-url';
 import EmptyState from '@/components/common/EmptyState.vue';
-import { $t } from '@/locales';
 import PageHeader from '@/components/paint/PageHeader.vue';
 import FilterBar from '@/components/paint/FilterBar.vue';
 import StatusTabs from '@/components/paint/StatusTabs.vue';
@@ -155,7 +147,7 @@ function renderSettlementDetail(row: any) {
           style:
             'display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; border-bottom: 1px solid var(--w-line); font-size: 13px; cursor: pointer',
           onClick: () => {
-            void viewDetail(item.id);
+            viewDetail(item.id);
           }
         },
         [
@@ -175,430 +167,6 @@ function renderSettlementDetail(row: any) {
 
 const route = useRoute();
 const router = useRouter();
-onMounted(() => {
-  const id = route.query.id as string;
-  if (id) {
-    viewDetail(id);
-  }
-  // 对账页「去创建」等入口通过 orderNo 跳转：落到列表后自动按工单号过滤
-  const orderNo = route.query.orderNo as string;
-  if (orderNo) {
-    keyword.value = orderNo;
-    searchParams.orderNo = orderNo;
-  }
-  // 工作台页签 / 待办卡直达：按状态过滤
-  const status = route.query.status as string;
-  if (status && STATUS_TABS.some(tab => tab.key === status)) {
-    statusTab.value = status;
-    searchParams.status = status;
-  }
-  if (orderNo || status) {
-    getDataByPage(1);
-  }
-  loadStatusCounts();
-  // 工作台快捷操作直达
-  const action = route.query.action as string;
-  if (action === 'create' && allowCreate.value) {
-    handleCreate();
-  } else if (action === 'batch-ocr' && allowBatchOcr.value) {
-    batchOcrVisible.value = true;
-  } else if (action === 'import' && allowImport.value) {
-    window.$message?.info('请先选择门店，再点击页头「导入」选择 Excel 文件');
-  }
-});
-
-// 当前选中门店是否未关联模板
-const selectedShopHasNoTemplate = computed(() => {
-  if (!selectedShopId.value) return false;
-  const shop = shops.value.find(s => s.id === selectedShopId.value);
-  return !shop?.standardTemplateId;
-});
-
-// 默认当月结算月份
-function getCurrentMonth() {
-  const now = new Date();
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-}
-
-// 状态文案/颜色统一走 constants/paint（原映射 AUDITED/SETTLED 颜色与结算页相反）
-function getStatusType(status?: string): NaiveUI.ThemeColor {
-  return getPaintOrderStatusTagType(status);
-}
-
-function getStatusLabel(status?: string): string {
-  if (!status) return '-';
-  return PAINT_ORDER_STATUS_LABEL[status] || status;
-}
-
-// 合并工单相关
-const showMergeModal = ref(false);
-const mergeTargetId = ref('');
-const mergeOrderNo = ref('');
-const duplicateOrders = ref<any[]>([]);
-const mergeLoading = ref(false);
-const mergeSelectedIds = ref<string[]>([]);
-
-function toggleMergeSelect(orderId: string, checked: boolean) {
-  if (checked) {
-    if (!mergeSelectedIds.value.includes(orderId)) {
-      mergeSelectedIds.value.push(orderId);
-    }
-  } else {
-    mergeSelectedIds.value = mergeSelectedIds.value.filter(id => id !== orderId);
-  }
-}
-
-async function openMergeModal(orderNo: string, currentId: string, settlementMonth?: string, shopId?: string) {
-  if (!allowMerge.value) {
-    window.$message?.warning('无权限合并工单');
-    return;
-  }
-  mergeTargetId.value = currentId;
-  mergeOrderNo.value = orderNo;
-  mergeSelectedIds.value = [];
-  const { data, error } = await findDuplicateOrders(orderNo, currentId, settlementMonth, shopId);
-  if (!error && data) {
-    duplicateOrders.value = data;
-    // 默认全选
-    mergeSelectedIds.value = data.map((o: any) => o.id);
-  }
-  showMergeModal.value = true;
-}
-
-async function handleMerge(sourceIds: string[]) {
-  if (!allowMerge.value) {
-    window.$message?.warning('无权限合并工单');
-    return;
-  }
-  mergeLoading.value = true;
-  const { error } = await mergeWorkOrders(mergeTargetId.value, sourceIds);
-  mergeLoading.value = false;
-  if (error) return;
-  window.$message?.success('工单合并成功');
-  showMergeModal.value = false;
-  mergeSelectedIds.value = [];
-  await getData();
-}
-
-// 导入导出相关
-const fileInputRef = ref<HTMLInputElement | null>(null);
-const importLoading = ref(false);
-const showImportResult = ref(false);
-const importResult = ref<{
-  success: number;
-  failed: number;
-  errors: string[];
-  mode?: 'quantity' | 'paintCount';
-} | null>(null);
-
-function triggerImport() {
-  if (!allowImport.value) {
-    window.$message?.warning('无权限导入工单');
-    return;
-  }
-  fileInputRef.value?.click();
-}
-
-async function handleImportFile(e: Event) {
-  if (!allowImport.value) {
-    window.$message?.warning('无权限导入工单');
-    return;
-  }
-  const input = e.target as HTMLInputElement;
-  const file = input.files?.[0];
-  if (!file || !selectedShopId.value) return;
-  input.value = '';
-
-  importLoading.value = true;
-  const { data, error } = await importWorkOrderExcel(file, selectedShopId.value, searchParams.settlementMonth);
-  importLoading.value = false;
-  if (error) return;
-  if (data) {
-    importResult.value = data;
-    showImportResult.value = true;
-    const modeText = data.mode === 'paintCount' ? '部位幅数' : '数量';
-    const msg = `导入完成：成功 ${data.success} 条，失败 ${data.failed} 条（按${modeText}导入）`;
-    if (data.failed > 0) {
-      window.$message?.warning(msg);
-    } else {
-      window.$message?.success(msg);
-    }
-    await getDataByPage();
-  }
-}
-
-async function handleExport(mode: 'detail' | 'summary' = 'detail') {
-  if (!allowExport.value) {
-    window.$message?.warning('无权限导出工单');
-    return;
-  }
-  if (!selectedShopId.value) return;
-  const { data, error } = await exportWorkOrderExcel(selectedShopId.value, searchParams.settlementMonth, mode);
-  if (error) return;
-  if (data) {
-    const url = window.URL.createObjectURL(data as any);
-    const a = document.createElement('a');
-    a.href = url;
-    const shopName = shops.value.find(s => s.id === selectedShopId.value)?.name || '喷漆';
-    const suffix = mode === 'summary' ? '汇总' : '台账';
-    a.download = `${shopName}_${suffix}_${searchParams.settlementMonth || '全部'}.xlsx`;
-    a.click();
-    window.URL.revokeObjectURL(url);
-  }
-}
-
-async function handleDownloadTemplate() {
-  if (!selectedShopId.value) return;
-  const { data, error } = await downloadWorkOrderTemplate(selectedShopId.value);
-  if (error) return;
-  if (data) {
-    const url = window.URL.createObjectURL(data as any);
-    const a = document.createElement('a');
-    a.href = url;
-    const shopName = shops.value.find(s => s.id === selectedShopId.value)?.name || '喷漆';
-    a.download = `${shopName}_导入模板.xlsx`;
-    a.click();
-    window.URL.revokeObjectURL(url);
-  }
-}
-
-// 批量标注相关
-// OCR 单条修正相关
-const ocrCorrectVisible = ref(false);
-const ocrCorrectOrder = ref<any>(null);
-const batchOcrVisible = ref(false);
-
-function openOcrCorrect(row: any) {
-  if (!allowUpdate.value) {
-    window.$message?.warning('无权限修正工单');
-    return;
-  }
-  ocrCorrectOrder.value = row;
-  ocrCorrectVisible.value = true;
-}
-
-async function onOcrCorrectSaved() {
-  await getData();
-}
-
-// 快速录入
-const showQuickCreate = ref(false);
-const quickShopId = ref<string>('');
-const quickSettlementMonth = ref<string>(getCurrentMonth());
-
-// 批量 OCR 填充相关
-const showBatchOcrFill = ref(false);
-const batchOcrLoading = ref(false);
-const batchOcrMode = ref<'selected' | 'all'>('selected');
-const batchOcrProgress = ref({ current: 0, total: 0, success: 0, failed: 0, skipped: 0 });
-const batchOcrResult = ref<{ success: number; failed: number; skipped: number; details: string[] } | null>(null);
-const batchOcrCancelled = ref(false);
-
-// 获取待 OCR 处理的工单列表
-function isUnauditedStatus(status?: string): boolean {
-  return status === 'DRAFT' || status === 'PENDING';
-}
-
-function getOcrPendingOrders(): any[] {
-  const source =
-    batchOcrMode.value === 'selected' ? data.value.filter((o: any) => checkedRowKeys.value.includes(o.id)) : data.value;
-  return source.filter((o: any) => isUnauditedStatus(o.status) && o.images?.length > 0);
-}
-
-// 批量 OCR 填充
-async function handleBatchOcrFill() {
-  if (!allowBatchOcrFill.value) {
-    window.$message?.warning('无权限使用 OCR 填充');
-    return;
-  }
-  const pendingOrders = getOcrPendingOrders();
-  if (pendingOrders.length === 0) {
-    window.$message?.warning('没有符合条件的工单（需要未审核、有图片、有空白字段）');
-    return;
-  }
-
-  batchOcrLoading.value = true;
-  batchOcrCancelled.value = false;
-  batchOcrResult.value = null;
-  batchOcrProgress.value = { current: 0, total: pendingOrders.length, success: 0, failed: 0, skipped: 0 };
-  const details: string[] = [];
-
-  for (const order of pendingOrders) {
-    if (batchOcrCancelled.value) {
-      details.push(`已取消，剩余 ${pendingOrders.length - batchOcrProgress.value.current} 条未处理`);
-      break;
-    }
-    batchOcrProgress.value.current++;
-
-    try {
-      // fetch 图片
-      const imageUrl = getImageUrl(order.images[0].url);
-      const resp = await fetch(imageUrl);
-      if (!resp.ok) {
-        throw new Error('获取图片失败');
-      }
-      const blob = await resp.blob();
-
-      // 构建 FormData
-      const formData = new FormData();
-      formData.append('file', blob, 'image.jpg');
-      formData.append('shopId', order.shopId);
-
-      // OCR 识别
-      const { data: ocrResult, error: ocrError } = await ocrRecognizeImage(formData);
-      if (ocrError || !ocrResult) {
-        throw new Error('OCR识别失败');
-      }
-
-      // 空白字段直接填充，已填字段不覆盖
-      const updateData: any = { id: order.id };
-      const filledFields: string[] = [];
-      // 车牌号：仅填充空白
-      if (!order.plateNumber && ocrResult.plateNumber) {
-        updateData.plateNumber = ocrResult.plateNumber;
-        filledFields.push('车牌号');
-      }
-      // 工单号：仅填充空白
-      if (!order.orderNo && ocrResult.orderNo) {
-        updateData.orderNo = ocrResult.orderNo;
-        filledFields.push('工单号');
-      }
-      if (!order.customerName && ocrResult.customerName) {
-        updateData.customerName = ocrResult.customerName;
-        filledFields.push('客户名');
-      }
-      if (!order.phone && ocrResult.phone) {
-        updateData.phone = ocrResult.phone;
-        filledFields.push('电话');
-      }
-      if (!order.carModel && ocrResult.carModel) {
-        updateData.carModel = ocrResult.carModel;
-        filledFields.push('车型');
-      }
-      // 车架号：仅填充空白
-      if ((ocrResult as any).vin && !order.vin) {
-        updateData.vin = (ocrResult as any).vin;
-        filledFields.push('车架号');
-      }
-      // 品牌：仅填充空白
-      if ((ocrResult as any).brand && !order.brand) {
-        updateData.brand = (ocrResult as any).brand;
-        filledFields.push('品牌');
-      }
-      // 工单日期：仅填充空白
-      if ((ocrResult as any).date && !order.orderDate) {
-        updateData.orderDate = (ocrResult as any).date;
-        filledFields.push('工单日期');
-      }
-
-      if (filledFields.length === 0) {
-        batchOcrProgress.value.skipped++;
-        details.push(`${order.orderNo || order.id}: 识别结果无有效数据，跳过`);
-        continue;
-      }
-
-      // 更新工单
-      const { error: updateError } = await updateWorkOrder(updateData);
-      if (updateError) {
-        throw new Error('更新工单失败');
-      }
-
-      batchOcrProgress.value.success++;
-      details.push(`${order.orderNo || order.id}: 填充 ${filledFields.join('、')}`);
-    } catch (e: any) {
-      batchOcrProgress.value.failed++;
-      details.push(`${order.orderNo || order.id}: 失败 - ${e.message || '未知错误'}`);
-    }
-  }
-
-  batchOcrLoading.value = false;
-  batchOcrResult.value = {
-    success: batchOcrProgress.value.success,
-    failed: batchOcrProgress.value.failed,
-    skipped: batchOcrProgress.value.skipped,
-    details
-  };
-
-  if (batchOcrProgress.value.failed === 0) {
-    window.$message?.success(
-      `OCR填充完成：成功 ${batchOcrProgress.value.success} 条，跳过 ${batchOcrProgress.value.skipped} 条`
-    );
-  } else {
-    window.$message?.warning(
-      `OCR填充完成：成功 ${batchOcrProgress.value.success} 条，失败 ${batchOcrProgress.value.failed} 条，跳过 ${batchOcrProgress.value.skipped} 条`
-    );
-  }
-
-  // 刷新列表
-  await getData();
-}
-
-function cancelBatchOcr() {
-  batchOcrCancelled.value = true;
-}
-
-// 打开批量OCR填充弹窗，重置状态
-function openBatchOcrFill() {
-  if (!allowBatchOcrFill.value) {
-    window.$message?.warning('无权限使用 OCR 填充');
-    return;
-  }
-  batchOcrLoading.value = false;
-  batchOcrCancelled.value = false;
-  batchOcrResult.value = null;
-  batchOcrProgress.value = { current: 0, total: 0, success: 0, failed: 0, skipped: 0 };
-  showBatchOcrFill.value = true;
-}
-
-// 计算选中工单中可 OCR 处理的数量
-const ocrPendingSelectedCount = computed(() => {
-  return data.value.filter(
-    (o: any) => checkedRowKeys.value.includes(o.id) && isUnauditedStatus(o.status) && o.images?.length > 0
-  ).length;
-});
-
-const ocrPendingAllCount = computed(() => {
-  return data.value.filter((o: any) => isUnauditedStatus(o.status) && o.images?.length > 0).length;
-});
-
-// 快速录入门店模板状态
-const quickShopHasTemplate = computed(() => {
-  if (!quickShopId.value) return null;
-  const shop = shops.value.find(s => s.id === quickShopId.value);
-  return shop?.standardTemplateId ? shop.standardTemplate?.name || '已关联' : false;
-});
-
-// 批量上传进度
-const batchUploading = ref(false);
-const batchTotal = ref(0);
-const batchDone = ref(0);
-const createdOrderIds = ref<string[]>([]);
-
-// 图片URL拼接：通过Vite代理访问，避免跨域
-function getImageUrl(url: string) {
-  if (!url || url.startsWith('http') || url.startsWith('blob:')) return url;
-  return resolveUploadUrl(url);
-}
-
-async function loadShops() {
-  const list = await ensureShops();
-  // 数据权限：若用户仅绑定 1 个门店，自动选中并锁定
-  if (list.length === 1) {
-    selectedShopId.value = list[0].id;
-    searchParams.shopId = list[0].id;
-  }
-}
-
-const categories = ref<{ id: string; name: string }[]>([]);
-async function loadCategories() {
-  const { data, error } = await fetchPaintCategoryList();
-  if (!error && data) {
-    categories.value = data;
-  }
-}
-
-loadShops();
-loadCategories();
 
 const { columns, data, getData, getDataByPage, loading, mobilePagination, searchParams, resetSearchParams, extra } =
   useTable({
@@ -686,22 +254,30 @@ const { columns, data, getData, getDataByPage, loading, mobilePagination, search
         title: '标记',
         width: 196,
         render: (row: any) => {
+          const {
+            _count: count,
+            _hasOtherMonthSettlement: hasOtherMonthSettlement,
+            _otherMonthPaintCount: otherMonthPaintCount,
+            _isSealed: isSealed,
+            _isDuplicate: isDuplicate,
+            _duplicateCount: duplicateCount
+          } = row;
           const marks: any[] = [];
-          const photoCount = row._count?.images ?? row.images?.length ?? 0;
-          if (row._hasOtherMonthSettlement) {
+          const photoCount = count?.images ?? row.images?.length ?? 0;
+          if (hasOtherMonthSettlement) {
             marks.push(
               <NPopover
                 trigger="click"
                 placement="top"
                 style="max-width: 340px"
                 onUpdateShow={(show: boolean) => {
-                  if (show) void loadSettlementDetail(row);
+                  if (show) loadSettlementDetail(row);
                 }}
               >
                 {{
                   trigger: () => (
                     <span class="wo-mark-btn" title="查看跨月结算明细">
-                      <TagMark tone="blue" label={`跨月另结 ${Number(row._otherMonthPaintCount || 0)}`} />
+                      <TagMark tone="blue" label={`跨月另结 ${Number(otherMonthPaintCount || 0)}`} />
                     </span>
                   ),
                   default: () => renderSettlementDetail(row)
@@ -711,8 +287,8 @@ const { columns, data, getData, getDataByPage, loading, mobilePagination, search
           }
           if (row.isRework) marks.push(<TagMark tone="red" label="返工" />);
           if (row.isAdjustment) marks.push(<TagMark tone="orange" label="调整单" />);
-          if (row._isSealed) marks.push(<TagMark tone="orange" label="已封单" />);
-          if (row._isDuplicate) marks.push(<TagMark tone="orange" label={`重复 ${row._duplicateCount || 0}`} />);
+          if (isSealed) marks.push(<TagMark tone="orange" label="已封单" />);
+          if (isDuplicate) marks.push(<TagMark tone="orange" label={`重复 ${duplicateCount || 0}`} />);
           if (photoCount > 0) marks.push(<TagMark icon="mdi:image-outline" label={`${photoCount} 张照片`} />);
           const visible = marks.slice(0, 2);
           const rest = marks.length - visible.length;
@@ -739,6 +315,382 @@ const { drawerVisible, operateType, editingData, handleAdd, handleEdit, checkedR
   data as any,
   getData
 );
+
+// 当前选中门店是否未关联模板
+const selectedShopHasNoTemplate = computed(() => {
+  if (!selectedShopId.value) return false;
+  const shop = shops.value.find(s => s.id === selectedShopId.value);
+  return !shop?.standardTemplateId;
+});
+
+// 默认当月结算月份
+function getCurrentMonth() {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+}
+
+// 合并工单相关
+const showMergeModal = ref(false);
+const mergeTargetId = ref('');
+const mergeOrderNo = ref('');
+const duplicateOrders = ref<any[]>([]);
+const mergeLoading = ref(false);
+const mergeSelectedIds = ref<string[]>([]);
+
+function toggleMergeSelect(orderId: string, checked: boolean) {
+  if (checked) {
+    if (!mergeSelectedIds.value.includes(orderId)) {
+      mergeSelectedIds.value.push(orderId);
+    }
+  } else {
+    mergeSelectedIds.value = mergeSelectedIds.value.filter(id => id !== orderId);
+  }
+}
+
+interface MergeModalParams {
+  orderNo: string;
+  currentId: string;
+  settlementMonth?: string;
+  shopId?: string;
+}
+
+async function openMergeModal({ orderNo, currentId, settlementMonth, shopId }: MergeModalParams) {
+  if (!allowMerge.value) {
+    window.$message?.warning('无权限合并工单');
+    return;
+  }
+  mergeTargetId.value = currentId;
+  mergeOrderNo.value = orderNo;
+  mergeSelectedIds.value = [];
+  const { data: duplicates, error } = await findDuplicateOrders(orderNo, currentId, settlementMonth, shopId);
+  if (!error && duplicates) {
+    duplicateOrders.value = duplicates;
+    // 默认全选
+    mergeSelectedIds.value = duplicates.map((o: any) => o.id);
+  }
+  showMergeModal.value = true;
+}
+
+async function handleMerge(sourceIds: string[]) {
+  if (!allowMerge.value) {
+    window.$message?.warning('无权限合并工单');
+    return;
+  }
+  mergeLoading.value = true;
+  const { error } = await mergeWorkOrders(mergeTargetId.value, sourceIds);
+  mergeLoading.value = false;
+  if (error) return;
+  window.$message?.success('工单合并成功');
+  showMergeModal.value = false;
+  mergeSelectedIds.value = [];
+  await getData();
+}
+
+// 导入导出相关
+const fileInputRef = ref<HTMLInputElement | null>(null);
+const importLoading = ref(false);
+const showImportResult = ref(false);
+const importResult = ref<{
+  success: number;
+  failed: number;
+  errors: string[];
+  mode?: 'quantity' | 'paintCount';
+} | null>(null);
+
+function triggerImport() {
+  if (!allowImport.value) {
+    window.$message?.warning('无权限导入工单');
+    return;
+  }
+  fileInputRef.value?.click();
+}
+
+async function handleImportFile(e: Event) {
+  if (!allowImport.value) {
+    window.$message?.warning('无权限导入工单');
+    return;
+  }
+  const input = e.target as HTMLInputElement;
+  const file = input.files?.[0];
+  if (!file || !selectedShopId.value) return;
+  input.value = '';
+
+  importLoading.value = true;
+  const { data: result, error } = await importWorkOrderExcel(file, selectedShopId.value, searchParams.settlementMonth);
+  importLoading.value = false;
+  if (error) return;
+  if (result) {
+    importResult.value = result;
+    showImportResult.value = true;
+    const modeText = result.mode === 'paintCount' ? '部位幅数' : '数量';
+    const msg = `导入完成：成功 ${result.success} 条，失败 ${result.failed} 条（按${modeText}导入）`;
+    if (result.failed > 0) {
+      window.$message?.warning(msg);
+    } else {
+      window.$message?.success(msg);
+    }
+    await getDataByPage();
+  }
+}
+
+async function handleExport(mode: 'detail' | 'summary' = 'detail') {
+  if (!allowExport.value) {
+    window.$message?.warning('无权限导出工单');
+    return;
+  }
+  if (!selectedShopId.value) return;
+  const { data: blob, error } = await exportWorkOrderExcel(selectedShopId.value, searchParams.settlementMonth, mode);
+  if (error) return;
+  if (blob) {
+    const url = window.URL.createObjectURL(blob as any);
+    const a = document.createElement('a');
+    a.href = url;
+    const shopName = shops.value.find(s => s.id === selectedShopId.value)?.name || '喷漆';
+    const suffix = mode === 'summary' ? '汇总' : '台账';
+    a.download = `${shopName}_${suffix}_${searchParams.settlementMonth || '全部'}.xlsx`;
+    a.click();
+    window.URL.revokeObjectURL(url);
+  }
+}
+
+async function handleDownloadTemplate() {
+  if (!selectedShopId.value) return;
+  const { data: blob, error } = await downloadWorkOrderTemplate(selectedShopId.value);
+  if (error) return;
+  if (blob) {
+    const url = window.URL.createObjectURL(blob as any);
+    const a = document.createElement('a');
+    a.href = url;
+    const shopName = shops.value.find(s => s.id === selectedShopId.value)?.name || '喷漆';
+    a.download = `${shopName}_导入模板.xlsx`;
+    a.click();
+    window.URL.revokeObjectURL(url);
+  }
+}
+
+// 批量标注相关
+// OCR 单条修正相关
+const ocrCorrectVisible = ref(false);
+const ocrCorrectOrder = ref<any>(null);
+const batchOcrVisible = ref(false);
+
+function openOcrCorrect(row: any) {
+  if (!allowUpdate.value) {
+    window.$message?.warning('无权限修正工单');
+    return;
+  }
+  ocrCorrectOrder.value = row;
+  ocrCorrectVisible.value = true;
+}
+
+async function onOcrCorrectSaved() {
+  await getData();
+}
+
+// 快速录入
+const showQuickCreate = ref(false);
+const quickShopId = ref<string>('');
+const quickSettlementMonth = ref<string>(getCurrentMonth());
+
+// 批量 OCR 填充相关
+const showBatchOcrFill = ref(false);
+const batchOcrLoading = ref(false);
+const batchOcrMode = ref<'selected' | 'all'>('selected');
+const batchOcrProgress = ref({ current: 0, total: 0, success: 0, failed: 0, skipped: 0 });
+const batchOcrResult = ref<{ success: number; failed: number; skipped: number; details: string[] } | null>(null);
+const batchOcrCancelled = ref(false);
+
+// 获取待 OCR 处理的工单列表
+function isUnauditedStatus(status?: string): boolean {
+  return status === 'DRAFT' || status === 'PENDING';
+}
+
+function getOcrPendingOrders(): any[] {
+  const source =
+    batchOcrMode.value === 'selected' ? data.value.filter((o: any) => checkedRowKeys.value.includes(o.id)) : data.value;
+  return source.filter((o: any) => isUnauditedStatus(o.status) && o.images?.length > 0);
+}
+
+const OCR_FILL_FIELDS: { key: string; label: string; ocrKey?: string }[] = [
+  { key: 'plateNumber', label: '车牌号' },
+  { key: 'orderNo', label: '工单号' },
+  { key: 'customerName', label: '客户名' },
+  { key: 'phone', label: '电话' },
+  { key: 'carModel', label: '车型' },
+  { key: 'vin', label: '车架号' },
+  { key: 'brand', label: '品牌' },
+  { key: 'orderDate', label: '工单日期', ocrKey: 'date' }
+];
+
+/** 组装 OCR 填充数据：仅填充空白字段，已填字段不覆盖 */
+function buildOcrUpdateData(order: any, ocrResult: any) {
+  const updateData: any = { id: order.id };
+  const filledFields: string[] = [];
+  for (const field of OCR_FILL_FIELDS) {
+    const ocrValue = ocrResult[field.ocrKey ?? field.key];
+    if (!order[field.key] && ocrValue) {
+      updateData[field.key] = ocrValue;
+      filledFields.push(field.label);
+    }
+  }
+  return { updateData, filledFields };
+}
+
+type BatchOcrItemStatus = 'success' | 'failed' | 'skipped';
+
+/** 处理单条工单的 OCR 填充：异常转为 failed 结果，不中断整批 */
+async function fillOneOrderByOcr(order: any): Promise<{ status: BatchOcrItemStatus; detail: string }> {
+  try {
+    const imageUrl = getImageUrl(order.images[0].url);
+    const resp = await fetch(imageUrl);
+    if (!resp.ok) {
+      throw new Error('获取图片失败');
+    }
+    const blob = await resp.blob();
+
+    const formData = new FormData();
+    formData.append('file', blob, 'image.jpg');
+    formData.append('shopId', order.shopId);
+
+    const { data: ocrResult, error: ocrError } = await ocrRecognizeImage(formData);
+    if (ocrError || !ocrResult) {
+      throw new Error('OCR识别失败');
+    }
+
+    const { updateData, filledFields } = buildOcrUpdateData(order, ocrResult);
+    if (filledFields.length === 0) {
+      return { status: 'skipped', detail: `${order.orderNo || order.id}: 识别结果无有效数据，跳过` };
+    }
+
+    const { error: updateError } = await updateWorkOrder(updateData);
+    if (updateError) {
+      throw new Error('更新工单失败');
+    }
+    return { status: 'success', detail: `${order.orderNo || order.id}: 填充 ${filledFields.join('、')}` };
+  } catch (e: any) {
+    return { status: 'failed', detail: `${order.orderNo || order.id}: 失败 - ${e.message || '未知错误'}` };
+  }
+}
+
+// 批量 OCR 填充
+async function handleBatchOcrFill() {
+  if (!allowBatchOcrFill.value) {
+    window.$message?.warning('无权限使用 OCR 填充');
+    return;
+  }
+  const pendingOrders = getOcrPendingOrders();
+  if (pendingOrders.length === 0) {
+    window.$message?.warning('没有符合条件的工单（需要未审核、有图片、有空白字段）');
+    return;
+  }
+
+  batchOcrLoading.value = true;
+  batchOcrCancelled.value = false;
+  batchOcrResult.value = null;
+  batchOcrProgress.value = { current: 0, total: pendingOrders.length, success: 0, failed: 0, skipped: 0 };
+  const details: string[] = [];
+
+  for (const order of pendingOrders) {
+    if (batchOcrCancelled.value) {
+      details.push(`已取消，剩余 ${pendingOrders.length - batchOcrProgress.value.current} 条未处理`);
+      break;
+    }
+    batchOcrProgress.value.current += 1;
+    // OCR 逐条串行：便于中途取消并逐条回显进度
+    // eslint-disable-next-line no-await-in-loop
+    const result = await fillOneOrderByOcr(order);
+    batchOcrProgress.value[result.status] += 1;
+    details.push(result.detail);
+  }
+
+  batchOcrLoading.value = false;
+  batchOcrResult.value = {
+    success: batchOcrProgress.value.success,
+    failed: batchOcrProgress.value.failed,
+    skipped: batchOcrProgress.value.skipped,
+    details
+  };
+
+  if (batchOcrProgress.value.failed === 0) {
+    window.$message?.success(
+      `OCR填充完成：成功 ${batchOcrProgress.value.success} 条，跳过 ${batchOcrProgress.value.skipped} 条`
+    );
+  } else {
+    window.$message?.warning(
+      `OCR填充完成：成功 ${batchOcrProgress.value.success} 条，失败 ${batchOcrProgress.value.failed} 条，跳过 ${batchOcrProgress.value.skipped} 条`
+    );
+  }
+
+  // 刷新列表
+  await getData();
+}
+
+function cancelBatchOcr() {
+  batchOcrCancelled.value = true;
+}
+
+// 打开批量OCR填充弹窗，重置状态
+function openBatchOcrFill() {
+  if (!allowBatchOcrFill.value) {
+    window.$message?.warning('无权限使用 OCR 填充');
+    return;
+  }
+  batchOcrLoading.value = false;
+  batchOcrCancelled.value = false;
+  batchOcrResult.value = null;
+  batchOcrProgress.value = { current: 0, total: 0, success: 0, failed: 0, skipped: 0 };
+  showBatchOcrFill.value = true;
+}
+
+// 计算选中工单中可 OCR 处理的数量
+const ocrPendingSelectedCount = computed(() => {
+  return data.value.filter(
+    (o: any) => checkedRowKeys.value.includes(o.id) && isUnauditedStatus(o.status) && o.images?.length > 0
+  ).length;
+});
+
+const ocrPendingAllCount = computed(() => {
+  return data.value.filter((o: any) => isUnauditedStatus(o.status) && o.images?.length > 0).length;
+});
+
+// 快速录入门店模板状态
+const quickShopHasTemplate = computed(() => {
+  if (!quickShopId.value) return null;
+  const shop = shops.value.find(s => s.id === quickShopId.value);
+  return shop?.standardTemplateId ? shop.standardTemplate?.name || '已关联' : false;
+});
+
+// 批量上传进度
+const batchUploading = ref(false);
+const batchTotal = ref(0);
+const batchDone = ref(0);
+const createdOrderIds = ref<string[]>([]);
+
+// 图片URL拼接：通过Vite代理访问，避免跨域
+function getImageUrl(url: string) {
+  if (!url || url.startsWith('http') || url.startsWith('blob:')) return url;
+  return resolveUploadUrl(url);
+}
+
+async function loadShops() {
+  const list = await ensureShops();
+  // 数据权限：若用户仅绑定 1 个门店，自动选中并锁定
+  if (list.length === 1) {
+    selectedShopId.value = list[0].id;
+    searchParams.shopId = list[0].id;
+  }
+}
+
+const categories = ref<{ id: string; name: string }[]>([]);
+async function loadCategories() {
+  const { data: list, error } = await fetchPaintCategoryList();
+  if (!error && list) {
+    categories.value = list;
+  }
+}
+
+loadShops();
+loadCategories();
 
 function edit(id: string) {
   if (!allowUpdate.value) {
@@ -773,7 +725,7 @@ function confirmDialog(options: {
     positiveText: options.positiveText || '确认',
     negativeText: '取消',
     onPositiveClick: () => {
-      void options.onOk();
+      options.onOk();
     }
   });
 }
@@ -940,14 +892,14 @@ async function handleBatchAudit() {
     return;
   }
   batchAuditLoading.value = true;
-  const { data, error } = await batchAuditWorkOrders(ids);
+  const { data: result, error } = await batchAuditWorkOrders(ids);
   batchAuditLoading.value = false;
   if (error) return;
-  if (data) {
-    if (data.failed === 0) {
-      window.$message?.success(`批量审核 ${data.success} 单`);
+  if (result) {
+    if (result.failed === 0) {
+      window.$message?.success(`批量审核 ${result.success} 单`);
     } else {
-      window.$message?.warning(`审核完成：成功 ${data.success} 条，失败 ${data.failed} 条`);
+      window.$message?.warning(`审核完成：成功 ${result.success} 条，失败 ${result.failed} 条`);
     }
   }
   checkedRowKeys.value = [];
@@ -983,14 +935,14 @@ async function handleBatchSettle() {
     return;
   }
   batchSettleLoading.value = true;
-  const { data, error } = await batchSettleWorkOrders(ids);
+  const { data: result, error } = await batchSettleWorkOrders(ids);
   batchSettleLoading.value = false;
   if (error) return;
-  if (data) {
-    if (data.failed === 0) {
-      window.$message?.success(`批量结算 ${data.success} 单`);
+  if (result) {
+    if (result.failed === 0) {
+      window.$message?.success(`批量结算 ${result.success} 单`);
     } else {
-      window.$message?.warning(`结算完成：成功 ${data.success} 条，失败 ${data.failed} 条`);
+      window.$message?.warning(`结算完成：成功 ${result.success} 条，失败 ${result.failed} 条`);
     }
   }
   checkedRowKeys.value = [];
@@ -1008,14 +960,14 @@ async function handleBatchUnsettle() {
     return;
   }
   batchUnsettleLoading.value = true;
-  const { data, error } = await batchUnsettleWorkOrders(ids);
+  const { data: result, error } = await batchUnsettleWorkOrders(ids);
   batchUnsettleLoading.value = false;
   if (error) return;
-  if (data) {
-    if (data.failed === 0) {
-      window.$message?.success(`批量取消结算 ${data.success} 单`);
+  if (result) {
+    if (result.failed === 0) {
+      window.$message?.success(`批量取消结算 ${result.success} 单`);
     } else {
-      window.$message?.warning(`取消结算完成：成功 ${data.success} 条，失败 ${data.failed} 条`);
+      window.$message?.warning(`取消结算完成：成功 ${result.success} 条，失败 ${result.failed} 条`);
     }
   }
   checkedRowKeys.value = [];
@@ -1029,12 +981,6 @@ async function viewDetail(id: string) {
     showDetail.value = true;
   }
 }
-
-// 幅数显示格式：默认1位小数，实际值有2位小数时显示2位（与编辑页幅数规则一致）
-
-const totalPaintCount = computed(() => {
-  return formatPaintCount(extra.value?.totalPaintCount);
-});
 
 // 批量快速上传
 async function handleBatchQuickUpload({ file }: { file: File }) {
@@ -1053,7 +999,7 @@ async function handleBatchQuickUpload({ file }: { file: File }) {
     batchTotal.value = 0;
     batchDone.value = 0;
   }
-  batchTotal.value++;
+  batchTotal.value += 1;
 
   try {
     const { hd, thumbnail } = await compressDualImage(file);
@@ -1067,7 +1013,7 @@ async function handleBatchQuickUpload({ file }: { file: File }) {
     formData.append('thumbnail', thumbnail);
 
     const { data: resData, error } = await quickCreateWorkOrder(quickShopId.value, formData);
-    batchDone.value++;
+    batchDone.value += 1;
 
     if (!error && resData) {
       // 记录新创建的工单ID，用于完成后引导编辑
@@ -1096,7 +1042,7 @@ async function handleBatchQuickUpload({ file }: { file: File }) {
       }
     }
   } catch {
-    batchDone.value++;
+    batchDone.value += 1;
     window.$message?.error('图片处理失败');
     if (batchDone.value === batchTotal.value) {
       batchUploading.value = false;
@@ -1146,7 +1092,8 @@ function fmtNum(value: unknown, digits = 2) {
 }
 
 async function loadStatusCounts() {
-  const reqId = ++countReqId;
+  countReqId += 1;
+  const reqId = countReqId;
   const keys = ['DRAFT', 'PENDING', 'AUDITED', 'SETTLED', 'ABNORMAL', 'VOID'];
   const hasExtraFilter = Boolean(
     searchParams.plateNumber ||
@@ -1159,15 +1106,15 @@ async function loadStatusCounts() {
   try {
     // 仅门店 + 结算月时走后端单次聚合接口；带关键词/类型筛选时接口不支持，退回逐状态查询保证计数准确
     if (!hasExtraFilter) {
-      const { data, error } = await fetchWorkOrderStatusCounts({
+      const { data: counts, error } = await fetchWorkOrderStatusCounts({
         shopId: searchParams.shopId,
         settlementMonth: searchParams.settlementMonth
       });
       if (reqId !== countReqId) return;
-      if (!error && data) {
+      if (!error && counts) {
         const map: Record<string, number> = {};
         keys.forEach(key => {
-          map[key] = Number((data as any)[key.toLowerCase()] ?? 0);
+          map[key] = Number((counts as any)[key.toLowerCase()] ?? 0);
         });
         statusCounts.value = map;
         return;
@@ -1205,7 +1152,7 @@ function onTabChange(key: string) {
   statusTab.value = key;
   searchParams.status = key || undefined;
   checkedRowKeys.value = [];
-  void getDataByPage(1);
+  getDataByPage(1);
 }
 
 // 搜索：车牌 / 工单号 / 客户 一个输入框（按内容判断归属字段）
@@ -1225,8 +1172,8 @@ function applyKeyword() {
       searchParams.customerName = kw;
     }
   }
-  void getDataByPage(1);
-  void loadStatusCounts();
+  getDataByPage(1);
+  loadStatusCounts();
 }
 
 // 更多筛选（弹层）
@@ -1259,8 +1206,8 @@ function resetMoreFilters() {
   searchParams.isRework = undefined;
   searchParams.isAdjustment = undefined;
   searchParams.categoryId = undefined;
-  void getDataByPage(1);
-  void loadStatusCounts();
+  getDataByPage(1);
+  loadStatusCounts();
 }
 
 function applyMoreFilters() {
@@ -1268,8 +1215,8 @@ function applyMoreFilters() {
   searchParams.isAdjustment = moreFilters.isAdjustment;
   searchParams.categoryId = moreFilters.categoryId || undefined;
   moreFiltersVisible.value = false;
-  void getDataByPage(1);
-  void loadStatusCounts();
+  getDataByPage(1);
+  loadStatusCounts();
 }
 
 function resetFilters() {
@@ -1280,8 +1227,8 @@ function resetFilters() {
   moreFiltersVisible.value = false;
   syncMoreFiltersFromSearch();
   checkedRowKeys.value = [];
-  void getDataByPage(1);
-  void loadStatusCounts();
+  getDataByPage(1);
+  loadStatusCounts();
 }
 
 // 页头「⋯」菜单
@@ -1303,7 +1250,7 @@ const moreHeaderOptions = computed(() => {
 
 function handleMoreHeaderAction(key: string) {
   if (key === 'template') {
-    void handleDownloadTemplate();
+    handleDownloadTemplate();
   } else if (key === 'quick') {
     if (!allowQuickCreate.value) {
       window.$message?.warning('无权限快速录入工单');
@@ -1321,61 +1268,92 @@ function handleMoreHeaderAction(key: string) {
   }
 }
 
-// 行内操作：1 个主操作 + 查看 + ⋯
-function rowActionItems(row: any) {
-  const sealed = Boolean(row._isSealed);
-  const isUnaudited = row.status === 'DRAFT' || row.status === 'PENDING';
-  const isAudited = row.status === 'AUDITED';
-  const isSettled = row.status === 'SETTLED';
-  const isAbnormal = row.status === 'ABNORMAL';
-  const items: { key: string; label: string; danger?: boolean; dividerBefore?: boolean }[] = [];
+type RowActionItem = { key: string; label: string; danger?: boolean; dividerBefore?: boolean };
 
-  if (allowUpdate.value && isUnaudited && !sealed) items.push({ key: 'edit', label: '编辑工单' });
-  if (row.images?.length > 0 && allowUpdate.value && !isSettled && !sealed && row.status !== 'VOID') {
-    items.push({ key: 'ocr', label: '修正 OCR' });
-  }
-  if (row._isDuplicate && allowMerge.value && !sealed && isUnaudited) {
-    items.push({ key: 'merge', label: `合并重复（${row._duplicateCount || 0} 条）` });
-  }
+interface RowActionState {
+  sealed: boolean;
+  isUnaudited: boolean;
+  isAudited: boolean;
+  isSettled: boolean;
+  isAbnormal: boolean;
+  isVoid: boolean;
+  canToggleRework: boolean;
+}
 
+function getRowActionState(row: any): RowActionState {
+  const { _isSealed: isSealed } = row;
+  const sealed = Boolean(isSealed);
+  return {
+    sealed,
+    isUnaudited: row.status === 'DRAFT' || row.status === 'PENDING',
+    isAudited: row.status === 'AUDITED',
+    isSettled: row.status === 'SETTLED',
+    isAbnormal: row.status === 'ABNORMAL',
+    isVoid: row.status === 'VOID',
+    canToggleRework: allowUpdate.value && !sealed && row.status !== 'SETTLED' && row.status !== 'VOID'
+  };
+}
+
+function appendStateActionItems(items: RowActionItem[], row: any, state: RowActionState) {
   const stateItems: { key: string; label: string }[] = [];
-  if (allowUnaudit.value && isAudited && !sealed) stateItems.push({ key: 'unaudit', label: '取消审核' });
-  if (allowUnsettle.value && isSettled && !sealed) stateItems.push({ key: 'unsettle', label: '取消结算' });
-  if (allowAbnormal.value && isAbnormal && !sealed) stateItems.push({ key: 'unabnormal', label: '取消异常' });
-  if (allowAbnormal.value && isAudited && !sealed) stateItems.push({ key: 'abnormal', label: '标记异常' });
-  const canToggleRework = allowUpdate.value && !sealed && !isSettled && row.status !== 'VOID';
-  if (canToggleRework && !row.isRework) stateItems.push({ key: 'rework', label: '标记返工' });
-  if (canToggleRework && row.isRework) stateItems.push({ key: 'unrework', label: '取消返工' });
+  if (allowUnaudit.value && state.isAudited && !state.sealed) stateItems.push({ key: 'unaudit', label: '取消审核' });
+  if (allowUnsettle.value && state.isSettled && !state.sealed) stateItems.push({ key: 'unsettle', label: '取消结算' });
+  if (allowAbnormal.value && state.isAbnormal && !state.sealed)
+    stateItems.push({ key: 'unabnormal', label: '取消异常' });
+  if (allowAbnormal.value && state.isAudited && !state.sealed) stateItems.push({ key: 'abnormal', label: '标记异常' });
+  if (state.canToggleRework && !row.isRework) stateItems.push({ key: 'rework', label: '标记返工' });
+  if (state.canToggleRework && row.isRework) stateItems.push({ key: 'unrework', label: '取消返工' });
   stateItems.forEach((item, index) => {
     items.push({ ...item, dividerBefore: items.length > 0 && index === 0 });
   });
+}
 
+function appendDangerActionItems(items: RowActionItem[], state: RowActionState) {
   const dangerItems: { key: string; label: string; danger: boolean }[] = [];
-  if (allowVoid.value && row.status !== 'VOID' && !sealed) {
+  if (allowVoid.value && !state.isVoid && !state.sealed) {
     dangerItems.push({ key: 'void', label: '作废工单', danger: true });
   }
-  if (allowUnvoid.value && row.status === 'VOID' && !sealed) {
+  if (allowUnvoid.value && state.isVoid && !state.sealed) {
     dangerItems.push({ key: 'unvoid', label: '恢复工单', danger: false });
   }
-  if (allowDelete.value && isUnaudited && !sealed) {
+  if (allowDelete.value && state.isUnaudited && !state.sealed) {
     dangerItems.push({ key: 'delete', label: '删除工单', danger: true });
   }
   dangerItems.forEach((item, index) => {
     items.push({ ...item, dividerBefore: index === 0 && items.length > 0 });
   });
+}
+
+// 行内操作：1 个主操作 + 查看 + ⋯
+function rowActionItems(row: any) {
+  const state = getRowActionState(row);
+  const { _isDuplicate: isDuplicate, _duplicateCount: duplicateCount } = row;
+  const items: RowActionItem[] = [];
+
+  if (allowUpdate.value && state.isUnaudited && !state.sealed) items.push({ key: 'edit', label: '编辑工单' });
+  if (row.images?.length > 0 && allowUpdate.value && !state.isSettled && !state.sealed && !state.isVoid) {
+    items.push({ key: 'ocr', label: '修正 OCR' });
+  }
+  if (isDuplicate && allowMerge.value && !state.sealed && state.isUnaudited) {
+    items.push({ key: 'merge', label: `合并重复（${duplicateCount || 0} 条）` });
+  }
+
+  appendStateActionItems(items, row, state);
+  appendDangerActionItems(items, state);
 
   return items;
 }
 
 function renderRowActions(row: any) {
-  const sealed = Boolean(row._isSealed);
+  const { _isSealed: isSealed } = row;
+  const sealed = Boolean(isSealed);
   const isUnaudited = row.status === 'DRAFT' || row.status === 'PENDING';
   let main: any = null;
 
   if (!sealed) {
     if (allowAudit.value && isUnaudited) {
       main = (
-        <NButton type="primary" size="small" class="cc-row-main" onClick={() => void handleAudit(row)}>
+        <NButton type="primary" size="small" class="cc-row-main" onClick={() => handleAudit(row)}>
           {{
             icon: buttonIcon('mdi:check'),
             default: () => '审核通过'
@@ -1384,7 +1362,7 @@ function renderRowActions(row: any) {
       );
     } else if (allowSettle.value && row.status === 'AUDITED') {
       main = (
-        <NButton type="primary" size="small" class="cc-row-main" onClick={() => void handleSettle(row)}>
+        <NButton type="primary" size="small" class="cc-row-main" onClick={() => handleSettle(row)}>
           {{
             icon: buttonIcon('mdi:cash'),
             default: () => '结算'
@@ -1411,7 +1389,7 @@ function renderRowActions(row: any) {
   return (
     <div class="wo-actions">
       {main}
-      <NButton text class="cc-link-btn" onClick={() => void viewDetail(row.id)}>
+      <NButton text class="cc-link-btn" onClick={() => viewDetail(row.id)}>
         {{
           icon: buttonIcon('mdi:eye'),
           default: () => '查看'
@@ -1432,7 +1410,12 @@ function handleRowAction(row: any, key: string) {
       openOcrCorrect(row);
       break;
     case 'merge':
-      void openMergeModal(row.orderNo, row.id, row.settlementMonth, row.shopId);
+      openMergeModal({
+        orderNo: row.orderNo,
+        currentId: row.id,
+        settlementMonth: row.settlementMonth,
+        shopId: row.shopId
+      });
       break;
     case 'unaudit':
       confirmDialog({
@@ -1483,6 +1466,8 @@ function handleRowAction(row: any, key: string) {
         onOk: () => handleDelete(row)
       });
       break;
+    default:
+      break;
   }
 }
 
@@ -1517,9 +1502,40 @@ watch(
     searchParams.categoryId
   ],
   () => {
-    void loadStatusCounts();
+    loadStatusCounts();
   }
 );
+onMounted(() => {
+  const id = route.query.id as string;
+  if (id) {
+    viewDetail(id);
+  }
+  // 对账页「去创建」等入口通过 orderNo 跳转：落到列表后自动按工单号过滤
+  const orderNo = route.query.orderNo as string;
+  if (orderNo) {
+    keyword.value = orderNo;
+    searchParams.orderNo = orderNo;
+  }
+  // 工作台页签 / 待办卡直达：按状态过滤
+  const status = route.query.status as string;
+  if (status && STATUS_TABS.some(tab => tab.key === status)) {
+    statusTab.value = status;
+    searchParams.status = status;
+  }
+  if (orderNo || status) {
+    getDataByPage(1);
+  }
+  loadStatusCounts();
+  // 工作台快捷操作直达
+  const action = route.query.action as string;
+  if (action === 'create' && allowCreate.value) {
+    handleCreate();
+  } else if (action === 'batch-ocr' && allowBatchOcr.value) {
+    batchOcrVisible.value = true;
+  } else if (action === 'import' && allowImport.value) {
+    window.$message?.info('请先选择门店，再点击页头「导入」选择 Excel 文件');
+  }
+});
 </script>
 
 <template>
@@ -1725,6 +1741,7 @@ watch(
           :loading="loading"
           remote
           :row-key="(row: any) => row.id"
+          :row-class-name="(row: any) => (row._isDuplicate ? 'wo-row-dup' : '')"
           :pagination="mobilePagination"
           class="wo-table"
         >
@@ -2120,6 +2137,16 @@ watch(
 
 .wo-hint .n-button {
   margin-left: auto;
+}
+
+/* 同号重复行：整行浅橙底 + 首列橙色内边线，与对账页重复行样式一致 */
+.wo-table :deep(tr.wo-row-dup > td),
+.wo-table :deep(tr.wo-row-dup:hover > td) {
+  background: var(--w-orange-50);
+}
+
+.wo-table :deep(tr.wo-row-dup > td:first-child) {
+  box-shadow: inset 3px 0 0 var(--w-orange);
 }
 
 .is-active {
