@@ -14,10 +14,12 @@ import { assertValidPlateOrSuffix } from './price-rule-config';
 import {
   buildAutoOrderNoBase,
   computeEffectiveCoefficient,
+  computeItemPriceAmount,
   computePriceCoefficient,
   findModelCoefficient,
   isVinSuffixPlate,
   parseShopPriceRuleConfig,
+  sumOrderItemAmounts,
   type ShopPriceRuleConfig,
 } from './price-rule-config';
 import { WorkOrderService } from './work-order.service';
@@ -528,7 +530,7 @@ describe('按元价换算幅数标准（V3 简化方案）', () => {
       expect(prisma.paintWorkOrder.update).toHaveBeenCalledTimes(1);
       expect(prisma.paintWorkOrder.update).toHaveBeenCalledWith({
         where: { id: 'o-pending' },
-        data: { totalPaintCount: 1.09 },
+        data: { totalPaintCount: 1.09, totalAmount: 180 },
       });
     });
 
@@ -568,6 +570,48 @@ describe('按元价换算幅数标准（V3 简化方案）', () => {
       expect(preview.totalPaintDelta).toBe(-3.18);
       expect(prisma.paintWorkOrder.update).not.toHaveBeenCalled();
       expect(prisma.paintWorkOrderItem.update).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('产值金额快照与汇总', () => {
+    const cfg = parseShopPriceRuleConfig(JSON.stringify({
+      enabled: true,
+      basePaintPrice: 165,
+      items: [
+        { categoryId: 'front_hood', price: 188 },
+        { categoryId: 'full_car', price: 2000 },
+        { categoryId: 'fender_liner', price: 80, isGift: true },
+      ],
+      modelRules: [{ categoryId: 'full_car', keyword: '汉兰达', price: 2200 }],
+    }));
+
+    it('showAmount 默认开启，显式 false 可关闭', () => {
+      expect(parseShopPriceRuleConfig(null).showAmount).toBe(true);
+      expect(parseShopPriceRuleConfig(JSON.stringify({ enabled: true, showAmount: false })).showAmount).toBe(false);
+    });
+
+    it('普通部位按单价×数量，金额保留 2 位小数', () => {
+      expect(computeItemPriceAmount(cfg, 'front_hood', '凯美瑞', 2)).toEqual({ unitPrice: 188, amount: 376 });
+    });
+
+    it('车型专属单价优先（关键词忽略大小写与空格）', () => {
+      expect(computeItemPriceAmount(cfg, 'full_car', '丰田 汉兰达 2.5L', 1)).toEqual({ unitPrice: 2200, amount: 2200 });
+      expect(computeItemPriceAmount(cfg, 'full_car', '凯美瑞', 1)).toEqual({ unitPrice: 2000, amount: 2000 });
+    });
+
+    it('赠送部位金额恒为 0（即便传入手改金额）', () => {
+      expect(computeItemPriceAmount(cfg, 'fender_liner', '凯美瑞', 2, 100)).toEqual({ unitPrice: 0, amount: 0 });
+    });
+
+    it('overrideAmount 手改金额覆盖自动计算，未配置部位单价为 0', () => {
+      expect(computeItemPriceAmount(cfg, 'front_hood', '凯美瑞', 1, 166.666)).toEqual({ unitPrice: 188, amount: 166.67 });
+      expect(computeItemPriceAmount(cfg, 'unknown_cat', '凯美瑞', 3)).toEqual({ unitPrice: 0, amount: 0 });
+    });
+
+    it('sumOrderItemAmounts 按分累加、未启用返回 null、空金额返回 null', () => {
+      expect(sumOrderItemAmounts([{ amount: 188.1 }, { amount: 0 }, { amount: 0.2 }], true)).toBe(188.3);
+      expect(sumOrderItemAmounts([{ amount: 188 }], false)).toBeNull();
+      expect(sumOrderItemAmounts([{ amount: null }], true)).toBeNull();
     });
   });
 });

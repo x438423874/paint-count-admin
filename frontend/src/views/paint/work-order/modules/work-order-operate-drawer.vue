@@ -7,6 +7,7 @@ import {
   fetchCategoryFrequency,
   fetchOrderNoRules,
   fetchShopCategoriesWithStandard,
+  fetchShopPriceConfig,
   fetchSpecialPaintList,
   fetchVehicleByPlate,
   fetchWorkOrderById,
@@ -20,7 +21,8 @@ import { useFormRules, useNaiveForm } from '@/hooks/common/form';
 import { useShopOptions } from '@/hooks/business/use-shop-options';
 import { compressDualImage } from '@/utils/image-compress';
 import { analyzeOrderNoErrors } from '@/utils/order-no-rule';
-import { canCreateWorkOrder, canOcr, canUpdateWorkOrder } from '@/utils/permission';
+import { canCreateWorkOrder, canOcr, canUpdateWorkOrder, isSuperAdmin } from '@/utils/permission';
+import { formatMoney, previewItemsAmount } from '@/utils/price-amount';
 import { phoneRegex, plateNumberRegex, vinRegex } from '@/utils/validators';
 import { formatPaintCount } from '@/utils/paint-count';
 import { applyOcrFields } from '@/utils/ocr-fields';
@@ -77,6 +79,11 @@ const categories = ref<
   }[]
 >([]);
 const shopIgnoreSpecialPaint = ref(false);
+const shopPriceConfig = ref<any>(null);
+const showAmountPreview = computed(
+  () => isSuperAdmin() && Boolean(shopPriceConfig.value?.enabled && shopPriceConfig.value?.showAmount !== false)
+);
+const amountPreview = computed(() => previewItemsAmount(shopPriceConfig.value, model.items, model.carModel));
 const specialPaints = ref<{ id: string; name: string; multiplier: number }[]>([]);
 const loadingCategories = ref(false);
 const shopHasTemplate = ref(true);
@@ -464,6 +471,14 @@ function onPlateNumberInput() {
 
 async function onShopChange(shopId: string, isInit = false) {
   shopIgnoreSpecialPaint.value = false;
+  shopPriceConfig.value = null;
+  if (shopId && isSuperAdmin()) {
+    fetchShopPriceConfig(shopId)
+      .then(({ data, error }) => {
+        if (!error && data && model.shopId === shopId) shopPriceConfig.value = data;
+      })
+      .catch(() => {});
+  }
   if (!isInit) {
     categories.value = [];
     model.items = [];
@@ -1723,6 +1738,10 @@ watch(
                   <span>合计</span>
                   <b>{{ formatPaintCount(totalPaintCount) }}</b>
                   <span class="unit">幅</span>
+                  <template v-if="showAmountPreview">
+                    <span class="unit" style="margin: 0 4px">·</span>
+                    <b>{{ formatMoney(amountPreview) }}</b>
+                  </template>
                 </div>
               </div>
             </template>

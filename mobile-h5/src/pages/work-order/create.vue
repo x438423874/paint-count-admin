@@ -14,7 +14,8 @@ import { recentMonthOptions } from '@/utils/month-options'
 import { earliestTenureDate, getMyScopeCached } from '@/utils/tenure'
 import { describeUploadError, uploadCompressed } from '@/composables/useImageUpload'
 import { useShopOptions } from '@/composables/useShopOptions'
-import { canCreateWorkOrder, canOcr, canPending } from '@/utils/permission'
+import { canCreateWorkOrder, canOcr, canPending, isSuperAdmin } from '@/utils/permission'
+import { formatMoney, previewItemsAmount } from '@/utils/price-amount'
 import { useLeaveGuard } from '@/composables/useLeaveGuard'
 import AddPartPicker from '@/components/AddPartPicker.vue'
 import AppActionBar from '@/components/AppActionBar.vue'
@@ -83,6 +84,12 @@ const currentShopPriceCfg = computed<Record<string, any>>(() => {
 })
 const allowVinSuffixPlate = computed(() => Boolean(currentShopPriceCfg.value.allowVinSuffixPlate))
 const autoGenerateOrderNo = computed(() => Boolean(currentShopPriceCfg.value.autoGenerateOrderNo))
+const showCreateAmount = computed(
+  () => isSuperAdmin() && Boolean(currentShopPriceCfg.value.enabled && currentShopPriceCfg.value.showAmount !== false),
+)
+const createAmountPreview = computed(() =>
+  previewItemsAmount(currentShopPriceCfg.value, form.items, form.carModel),
+)
 
 const showShopPicker = ref(false)
 const showDatePicker = ref(false)
@@ -1106,6 +1113,7 @@ onMounted(async () => {
               <span>喷漆项目</span>
               <span class="items-total">
                 预计合计 <b class="cc-num">{{ formatAutoPaintCount(totalPaintCount, form.items.some(i => i.specialPaintId)) }}</b> 幅
+                <span v-if="showCreateAmount" style="margin-left: 8px">金额 {{ formatMoney(createAmountPreview) }}</span>
               </span>
             </div>
 

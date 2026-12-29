@@ -8,6 +8,7 @@ import {
   restoreShopPriceConfig,
   saveShopPriceConfig
 } from '@/service/api';
+import { useShopOptions } from '@/hooks/business/use-shop-options';
 
 interface ItemRow {
   categoryId: string;
@@ -31,6 +32,7 @@ const props = defineProps<{
 const emit = defineEmits<{ (e: 'submitted'): void }>();
 
 const visible = defineModel<boolean>('show', { default: false });
+const { refreshShops } = useShopOptions();
 
 const loading = ref(false);
 const submitting = ref(false);
@@ -43,6 +45,7 @@ const model = reactive({
   ignoreSpecialPaint: true,
   autoGenerateOrderNo: false,
   allowVinSuffixPlate: false,
+  showAmount: true,
   recalcPendingOrders: false,
   items: [] as ItemRow[],
   modelRules: [] as ModelRuleRow[]
@@ -101,6 +104,7 @@ async function loadData() {
       model.ignoreSpecialPaint = cfg.ignoreSpecialPaint !== undefined ? Boolean(cfg.ignoreSpecialPaint) : true;
       model.autoGenerateOrderNo = Boolean(cfg.autoGenerateOrderNo);
       model.allowVinSuffixPlate = Boolean(cfg.allowVinSuffixPlate);
+      model.showAmount = cfg.showAmount !== false;
       model.items = (cfg.items || []).map(it => ({
         categoryId: it.categoryId,
         price: Number(it.price) || 0,
@@ -187,6 +191,7 @@ function buildPayload() {
     ignoreSpecialPaint: model.ignoreSpecialPaint,
     autoGenerateOrderNo: model.autoGenerateOrderNo,
     allowVinSuffixPlate: model.allowVinSuffixPlate,
+    showAmount: model.showAmount,
     items: model.items.map(it => ({
       categoryId: it.categoryId,
       price: it.isGift ? 0 : Number(it.price) || 0,
@@ -297,6 +302,7 @@ async function handleSave() {
     const backupTip = data.backupCreated ? '，已备份启用前系数' : '';
     window.$message?.success(`${model.enabled ? '幅数标准（系数）已更新' : '配置已保存'}${extra}${backupTip}`);
     visible.value = false;
+    void refreshShops();
     emit('submitted');
   } finally {
     submitting.value = false;
@@ -365,6 +371,11 @@ async function handleRestore() {
           <span class="pr-label">允许车架尾号作车牌</span>
           <NSwitch v-model:value="model.allowVinSuffixPlate" />
           <span class="pr-hint">开启后车牌栏可填 6~8 位车架尾号（推荐后 6 位）；有完整车架档案时自动带出完整车牌</span>
+        </div>
+        <div class="pr-field">
+          <span class="pr-label">显示产值金额</span>
+          <NSwitch v-model:value="model.showAmount" />
+          <span class="pr-hint">开启后仅超级管理员可见本车金额与当月金额（管理员、负责人、员工均不可见）；关闭后所有人隐藏金额</span>
         </div>
       </div>
 

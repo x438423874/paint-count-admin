@@ -37,6 +37,8 @@ export interface ShopPriceRuleConfig {
   allowVinSuffixPlate?: boolean;
   /** 价格换算挂钩同步的标准模板 ID（开启时元价设置自动同步部位与系数到此模板并锁定） */
   syncTemplateId?: string;
+  /** 是否显示产值金额（默认 true；开启后仍仅超级管理员可见，关闭后所有人隐藏） */
+  showAmount?: boolean;
   items: PriceRuleItemInput[];
   modelRules: PriceModelRuleInput[];
 }
@@ -50,6 +52,7 @@ export function getDefaultPriceRuleConfig(): ShopPriceRuleConfig {
     ignoreSpecialPaint: false,
     autoGenerateOrderNo: false,
     allowVinSuffixPlate: false,
+    showAmount: true,
     items: [],
     modelRules: [],
   };
@@ -79,6 +82,7 @@ export function parseShopPriceRuleConfig(raw?: string | null): ShopPriceRuleConf
       allowVinSuffixPlate: Boolean(parsed.allowVinSuffixPlate),
       syncTemplateId:
         typeof parsed.syncTemplateId === 'string' && parsed.syncTemplateId.trim() ? parsed.syncTemplateId.trim() : undefined,
+      showAmount: parsed.showAmount === undefined ? true : Boolean(parsed.showAmount),
       items: Array.isArray(parsed.items)
         ? parsed.items
             .filter((it: any) => it && typeof it.categoryId === 'string' && it.categoryId.trim())
@@ -172,4 +176,45 @@ export function buildAutoOrderNoBase(
   const shopPart = String(shopCode || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6) || 'NO';
   const plateAscii = String(plateOrSuffix || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 20) || 'AUTO';
   return `${shopPart}${ymd}-${plateAscii}`;
+}
+
+/** 计算单行产值金额（单价快照与金额快照）：车型专属单价优先，赠送部位金额恒为 0 */
+export function computeItemPriceAmount(
+  config: ShopPriceRuleConfig,
+  categoryId: string,
+  carModel: string | null | undefined,
+  quantity: number,
+  overrideAmount?: number | null,
+): { unitPrice: number; amount: number } {
+  const itemRule = config.items.find(i => i.categoryId === categoryId);
+  if (itemRule?.isGift) {
+    return { unitPrice: 0, amount: 0 };
+  }
+  let unitPrice = itemRule ? Number(itemRule.price) || 0 : 0;
+  if (config.modelRules?.length && carModel) {
+    const cm = carModel.replace(/\s+/g, '').toLowerCase();
+    const hit = config.modelRules.find(
+      r => r.categoryId === categoryId && r.keyword && cm.includes(r.keyword.replace(/\s+/g, '').toLowerCase()),
+    );
+    if (hit) unitPrice = Number(hit.price) || 0;
+  }
+  unitPrice = roundHalfUp(unitPrice, 2);
+  let amount = roundHalfUp(unitPrice * (Number(quantity) || 0), 2);
+  if (overrideAmount !== null && overrideAmount !== undefined && Number.isFinite(Number(overrideAmount))) {
+    amount = roundHalfUp(Number(overrideAmount), 2);
+  }
+  return { unitPrice, amount };
+}
+
+/** 汇总工单产值金额（按分整数累加避免浮点误差；未启用价格换算返回 null） */
+export function sumOrderItemAmounts(items: Array<{ amount?: number | null }>, enabled: boolean): number | null {
+  if (!enabled) return null;
+  let cents = 0;
+  let hasVal = false;
+  for (const it of items) {
+    if (it.amount === null || it.amount === undefined) continue;
+    cents += Math.round(Number(it.amount) * 100);
+    hasVal = true;
+  }
+  return hasVal ? roundHalfUp(cents / 100, 2) : null;
 }

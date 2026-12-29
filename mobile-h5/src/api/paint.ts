@@ -218,6 +218,7 @@ export interface ShopPriceRuleConfig {
   ignoreSpecialPaint?: boolean
   autoGenerateOrderNo?: boolean
   allowVinSuffixPlate?: boolean
+  showAmount?: boolean
   items: ShopPriceRuleItem[]
   modelRules: ShopPriceModelRule[]
   hasBackup?: boolean

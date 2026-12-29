@@ -32,6 +32,8 @@ import {
   assertValidPlateOrSuffix,
   buildAutoOrderNoBase,
   computeEffectiveCoefficient,
+  computeItemPriceAmount,
+  sumOrderItemAmounts,
   findModelCoefficient,
   isVinSuffixPlate,
   parseShopPriceRuleConfig,
@@ -46,6 +48,9 @@ interface OrderItemCreateData {
   newPartQuantity: number;
   specialPaintId?: string | null;
   specialPaintMultiplier?: number | null;
+  unitPrice?: number | null;
+  amount?: number | null;
+  overrideAmount?: number;
 }
 
 interface ItemDataWithOrderId extends OrderItemCreateData {
@@ -165,8 +170,30 @@ export class WorkOrderService {
     }
   }
 
-  /** 批量计算项目幅数，避免每个 item 单独查询数据库 */
+  /** 批量计算项目幅数与产值金额快照（金额仅价格模式门店生成） */
   private calculateItemsPaintCount(
+    items: WorkOrderItemDto[],
+    templateItemMap: Map<string, { coefficient: number; newPartAddition: number }>,
+    specialPaintMap: Map<string, { id: string; multiplier: number }>,
+    priceConfig?: ShopPriceRuleConfig,
+    carModel?: string | null,
+  ): OrderItemCreateData[] {
+    const core = this.computeItemsPaintCore(items, templateItemMap, specialPaintMap, priceConfig, carModel);
+    if (!priceConfig?.enabled) return core;
+    return core.map((it, idx) => {
+      const { unitPrice, amount } = computeItemPriceAmount(
+        priceConfig,
+        it.categoryId,
+        carModel,
+        it.quantity,
+        items[idx]?.overrideAmount,
+      );
+      return { ...it, unitPrice, amount };
+    });
+  }
+
+  /** 批量计算项目幅数，避免每个 item 单独查询数据库 */
+  private computeItemsPaintCore(
     items: WorkOrderItemDto[],
     templateItemMap: Map<string, { coefficient: number; newPartAddition: number }>,
     specialPaintMap: Map<string, { id: string; multiplier: number }>,
@@ -426,6 +453,7 @@ export class WorkOrderService {
           description: dto.description,
           vehicleId: vehicleId || null,
           totalPaintCount,
+          totalAmount: sumOrderItemAmounts(itemsData, shopPriceCfg.enabled),
           remark: dto.remark,
           isAdjustment,
           status: orderStatus,
@@ -595,6 +623,7 @@ export class WorkOrderService {
 
       if (calculatedItems) {
         updateData.totalPaintCount = this.sumPaintCount(calculatedItems);
+        updateData.totalAmount = sumOrderItemAmounts(calculatedItems, calculatedItems.some(i => i.amount != null));
         updateData.items = calculatedItems.length
           ? { deleteMany: {}, create: calculatedItems }
           : { deleteMany: {} };
@@ -904,7 +933,7 @@ export class WorkOrderService {
     dto: PageWorkOrderDto,
     orderScope?: OrderAccessScope,
     viewCustomer = true,
-  ): Promise<PaginationResult<any>> {
+  ): Promise<PaginationResult<any> & { totalAmount: number | null }> {
     const current = Math.max(1, Number(dto.current) || 1);
     const size = Math.min(200, Math.max(1, Number(dto.size) || 10));
 
@@ -971,7 +1000,7 @@ export class WorkOrderService {
       this.prisma.paintWorkOrder.count({ where }),
       this.prisma.paintWorkOrder.aggregate({
         where: sumWhere,
-        _sum: { totalPaintCount: true },
+        _sum: { totalPaintCount: true, totalAmount: true },
       }),
       dto.withCounts
         ? this.getStatusCounts(dto.shopId, dto.settlementMonth, orderScope)
@@ -1017,6 +1046,7 @@ export class WorkOrderService {
         size,
         total,
         totalPaintCount: Number(totalPaintCountAgg._sum.totalPaintCount || 0),
+        totalAmount: totalPaintCountAgg._sum.totalAmount != null ? Number(totalPaintCountAgg._sum.totalAmount) : null,
         records: [],
         ...(statusCounts ? { statusCounts } : {}),
       };
@@ -1139,6 +1169,7 @@ export class WorkOrderService {
       size,
       total,
       totalPaintCount,
+      totalAmount: totalPaintCountAgg._sum.totalAmount != null ? Number(totalPaintCountAgg._sum.totalAmount) : null,
       records: enrichedRecords,
       ...(statusCounts ? { statusCounts } : {}),
     };
@@ -1238,7 +1269,10 @@ export class WorkOrderService {
       await tx.paintWorkOrderItem.createMany({ data: itemsData });
       return tx.paintWorkOrder.update({
         where: { id: orderId },
-        data: { totalPaintCount: { increment: addedPaintCount } },
+        data: {
+          totalPaintCount: { increment: addedPaintCount },
+          ...(priceConfig.enabled ? { totalAmount: { increment: sumOrderItemAmounts(calculatedItems, true) ?? 0 } } : {}),
+        },
       });
     });
     this.invalidateStatsCache(order.settlementMonth || null);
@@ -1376,12 +1410,14 @@ export class WorkOrderService {
               newPartQuantity: newCalc[i].newPartQuantity,
               specialPaintId: newCalc[i].specialPaintId ?? null,
               specialPaintMultiplier: newCalc[i].specialPaintMultiplier ?? null,
+              unitPrice: newCalc[i].unitPrice ?? null,
+              amount: newCalc[i].amount ?? null,
             },
           });
         }
         await tx.paintWorkOrder.update({
           where: { id: order.id },
-          data: { totalPaintCount: newTotal },
+          data: { totalPaintCount: newTotal, totalAmount: sumOrderItemAmounts(newCalc, newPriceConfig.enabled) },
         });
         if (order.vehicleId) vehicleIds.add(order.vehicleId);
       }
@@ -1419,7 +1455,10 @@ export class WorkOrderService {
       await tx.paintWorkOrderItem.delete({ where: { id: itemId } });
       return tx.paintWorkOrder.update({
         where: { id: orderId },
-        data: { totalPaintCount: { decrement: Number(item.paintCount) } },
+        data: {
+          totalPaintCount: { decrement: Number(item.paintCount) },
+          ...(item.amount != null ? { totalAmount: { decrement: Number(item.amount) } } : {}),
+        },
       });
     });
     this.invalidateStatsCache(order.settlementMonth || null);

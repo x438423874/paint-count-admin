@@ -69,8 +69,10 @@ import {
   canUnsettle,
   canUnvoidWorkOrder,
   canUpdateWorkOrder,
-  canVoidWorkOrder
+  canVoidWorkOrder,
+  isSuperAdmin
 } from '@/utils/permission';
+import { formatMoney, isShopAmountEnabled } from '@/utils/price-amount';
 import { resolveUploadUrl } from '@/utils/upload-url';
 import EmptyState from '@/components/common/EmptyState.vue';
 import PageHeader from '@/components/paint/PageHeader.vue';
@@ -109,6 +111,26 @@ const allowBatchOcrFill = computed(() => allowCreate.value && allowUpdate.value)
 
 // 门店走 paint store 共享缓存，全应用只请求一次（原为每页各自 fetchPaintShopList）
 const { shops, ensureShops } = useShopOptions();
+const allowViewAmount = computed(() => isSuperAdmin());
+
+function canShowRowAmount(row: any): boolean {
+  if (!allowViewAmount.value) return false;
+  const shop = shops.value.find(s => s.id === row.shopId);
+  if (shop) return isShopAmountEnabled(shop.priceRuleConfig);
+  return row.totalAmount !== null && row.totalAmount !== undefined;
+}
+
+const showSummaryAmount = computed(() => {
+  if (!allowViewAmount.value) return false;
+  if (extra.value?.totalAmount === null || extra.value?.totalAmount === undefined) return false;
+  const sid = (searchParams as any).shopId || selectedShopId.value;
+  if (sid) {
+    const shop = shops.value.find(s => s.id === sid);
+    if (shop) return isShopAmountEnabled(shop.priceRuleConfig);
+  }
+  return true;
+});
+
 const showDetail = ref(false);
 const currentOrder = ref<any>(null);
 const selectedShopId = ref<string | null>(null);
@@ -240,7 +262,16 @@ const { columns, data, getData, getDataByPage, loading, mobilePagination, search
         align: 'right',
         render: (row: any) => {
           const v = Number(row.totalPaintCount || 0);
-          return <span class={v < 0 ? 'cc-num-right is-negative' : 'cc-num-right'}>{formatPaintCount(v)}</span>;
+          return (
+            <div style="display: flex; flex-direction: column; align-items: flex-end">
+              <span class={v < 0 ? 'cc-num-right is-negative' : 'cc-num-right'}>{formatPaintCount(v)}</span>
+              {canShowRowAmount(row) && (
+                <span class="cc-num-right" style="font-size: 11px; color: var(--w-ink3, #64748b); margin-top: 2px">
+                  {formatMoney(row.totalAmount)}
+                </span>
+              )}
+            </div>
+          );
         }
       },
       {
@@ -1556,7 +1587,7 @@ onMounted(() => {
           <b>{{ fmtNum(filteredTotal, 0) }}</b>
           单 · 合计
           <b>{{ fmtNum(extra?.totalPaintCount) }}</b>
-          幅 · 重复单置顶 · 工单号升序
+          幅<template v-if="showSummaryAmount"> · 金额 <b>{{ formatMoney(extra?.totalAmount) }}</b></template> · 重复单置顶 · 工单号升序
           <template v-if="activeStatusLabel">· 当前：{{ activeStatusLabel }}</template>
         </template>
         <template #actions>
@@ -1701,7 +1732,7 @@ onMounted(() => {
           <b>{{ fmtNum(filteredTotal, 0) }}</b>
           单 · 合计
           <b>{{ fmtNum(extra?.totalPaintCount) }}</b>
-          幅
+          幅<template v-if="showSummaryAmount"> · 金额 <b>{{ formatMoney(extra?.totalAmount) }}</b></template>
         </template>
       </FilterBar>
 

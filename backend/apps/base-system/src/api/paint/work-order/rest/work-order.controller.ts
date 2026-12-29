@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Put, Delete, Body, Query, Param, Req, Res, Request, BadRequestException, InternalServerErrorException, HttpCode, HttpStatus , UseGuards } from '@nestjs/common';
+import { Controller, Get, Post, Put, Delete, Body, Query, Param, Req, Res, Request, BadRequestException, InternalServerErrorException, HttpCode, HttpStatus , UseGuards, UseInterceptors } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { PaintImageType } from '@prisma/client';
@@ -23,10 +23,13 @@ import { WorkOrderService } from '../../service/work-order.service';
 import { BatchOcrPreviewResponse, BatchCreateItem } from '../dto/batch-ocr.dto';
 import { CreateWorkOrderDto, UpdateWorkOrderDto, PageWorkOrderDto, WorkOrderItemDto, AuditWorkOrderDto } from '../dto/work-order.dto';
 
+import { AmountVisibilityInterceptor } from './amount-visibility.interceptor';
+
 @ApiTags('Paint - WorkOrder')
 @Log('工单管理')
 @Controller('paint/work-order')
 @UseGuards(AuthZGuard)
+@UseInterceptors(AmountVisibilityInterceptor)
 export class WorkOrderController {
   constructor(
     private readonly workOrderService: WorkOrderService,

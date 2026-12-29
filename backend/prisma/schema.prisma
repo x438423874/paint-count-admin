@@ -421,6 +421,7 @@ model PaintWorkOrder {
   contactPerson    String?          @map("contact_person") @db.VarChar(50)
   description      String?          @db.Text
   totalPaintCount  Decimal          @default(0) @map("total_paint_count") @db.Decimal(8, 2)
+  totalAmount      Decimal?         @map("total_amount") @db.Decimal(12, 2)
   status           PaintOrderStatus @default(PENDING)
   auditedAt        DateTime?        @map("audited_at")
   auditedBy        String?          @map("audited_by") @db.VarChar(100)
@@ -472,6 +473,8 @@ model PaintWorkOrderItem {
   categoryId             String   @map("category_id")
   quantity               Int      @default(1)
   paintCount             Decimal  @default(0) @map("paint_count") @db.Decimal(6, 2)
+  unitPrice              Decimal? @map("unit_price") @db.Decimal(10, 2)
+  amount                 Decimal? @db.Decimal(10, 2)
   newPartQuantity        Int      @default(0) @map("new_part_quantity")
   specialPaintId         String?  @map("special_paint_id")
   specialPaintMultiplier Decimal? @map("special_paint_multiplier") @db.Decimal(4, 2)

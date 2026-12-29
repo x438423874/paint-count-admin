@@ -39,6 +39,8 @@ export interface ShopPriceRuleConfig {
   ignoreSpecialPaint?: boolean;
   autoGenerateOrderNo?: boolean;
   allowVinSuffixPlate?: boolean;
+  /** 是否显示产值金额（仅超管可见，关闭后所有人隐藏） */
+  showAmount?: boolean;
   items: ShopPriceRuleItem[];
   modelRules: ShopPriceModelRule[];
   /** 是否存在首次启用价格换算前的门店系数备份 */

@@ -35,6 +35,11 @@ export class WorkOrderItemDto {
   @Min(-9999.99, { message: '覆盖幅数超出允许范围' })
   @Max(9999.99, { message: '覆盖幅数超出允许范围' })
   overridePaintCount?: number;
+
+  @ApiPropertyOptional({ description: '手改产值金额覆盖（元），不传则按单价×数量计算' })
+  @IsOptional()
+  @IsNumber()
+  overrideAmount?: number;
 }
 
 export class CreateWorkOrderDto {

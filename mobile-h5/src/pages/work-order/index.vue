@@ -27,7 +27,9 @@ import {
   canExportWorkOrder,
   canMergeWorkOrder,
   canOcr as canOcrRole,
+  isSuperAdmin,
 } from '@/utils/permission'
+import { canViewShopAmount, formatMoney } from '@/utils/price-amount'
 import { useShopOptions } from '@/composables/useShopOptions'
 import AppOrderTicket from '@/components/AppOrderTicket.vue'
 import AppSheet from '@/components/AppSheet.vue'
@@ -80,6 +82,16 @@ const current = ref(1)
 // 每页大小：平衡首屏速度和加载次数
 const size = 20
 const totalPaintCount = ref(0)
+const summaryAmount = ref<number | null>(null)
+const showSummaryAmount = computed(
+  () => isSuperAdmin() && summaryAmount.value !== null && canViewShopAmount(searchForm.shopId || null, shops.value),
+)
+
+function showOrderAmount(order: PaintWorkOrder): boolean {
+  if (!isSuperAdmin())
+    return false
+  return canViewShopAmount(order.shopId, shops.value) && (order as any).totalAmount !== undefined
+}
 // 汇总「共 N 单」来自分页接口 data.total（不随搜索词变化，见设计方案 5.2）
 const totalOrders = ref(0)
 // 四类加载状态（V2 P0-2）：加载失败原因 / 分页失败
@@ -248,6 +260,7 @@ async function loadOrders(reset = false, options: { clear?: boolean } = {}) {
       orders.value = []
       totalOrders.value = 0
       totalPaintCount.value = 0
+      summaryAmount.value = null
     }
   }
   else {
@@ -274,6 +287,7 @@ async function loadOrders(reset = false, options: { clear?: boolean } = {}) {
       orders.value = list
       totalOrders.value = Number(data.total ?? list.length)
       totalPaintCount.value = data.totalPaintCount || 0
+      summaryAmount.value = (data as any).totalAmount ?? null
     }
     else {
       orders.value = [...orders.value, ...list]
@@ -281,6 +295,7 @@ async function loadOrders(reset = false, options: { clear?: boolean } = {}) {
         totalOrders.value = Number(data.total)
       if (data.totalPaintCount !== undefined)
         totalPaintCount.value = data.totalPaintCount || 0
+      summaryAmount.value = (data as any).totalAmount ?? null
     }
     loadError.value = ''
 
@@ -304,6 +319,7 @@ async function loadOrders(reset = false, options: { clear?: boolean } = {}) {
         orders.value = []
         totalOrders.value = 0
         totalPaintCount.value = 0
+        summaryAmount.value = null
       }
     }
     else {
@@ -1341,7 +1357,10 @@ onActivated(() => {
 
     <!-- 汇总行：共 N 单 · 合计 X 幅 来自接口聚合（不随搜索词变化） -->
     <div v-if="orders.length > 0 || loading" class="summary-row">
-      <span class="sum-main">共 {{ totalOrders }} 单 · 合计 {{ formatPaintCount(totalPaintCount) }} 幅</span>
+      <span class="sum-main">
+        共 {{ totalOrders }} 单 · 合计 {{ formatPaintCount(totalPaintCount) }} 幅
+        <template v-if="showSummaryAmount">· 金额 {{ formatMoney(summaryAmount) }}</template>
+      </span>
       <span class="sum-sort">重复单置顶 · 工单号升序</span>
     </div>
 
@@ -1419,14 +1438,18 @@ onActivated(() => {
                 />
               </span>
             </template>
-            <template v-if="order._hasOtherMonthSettlement" #tags>
+            <template #tags>
               <button
+                v-if="order._hasOtherMonthSettlement"
                 type="button"
                 class="cc-tag cross-tag"
                 @click.stop="openCrossMonth(order)"
               >
                 跨月另结 {{ formatPaintCount(order._otherMonthPaintCount ?? 0) }} 幅
               </button>
+              <span v-if="showOrderAmount(order)" class="cc-tag" style="color: var(--text-primary, #323233)">
+                产值 {{ formatMoney((order as any).totalAmount) }}
+              </span>
             </template>
           </AppOrderTicket>
         </div>

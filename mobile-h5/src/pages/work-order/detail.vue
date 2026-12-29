@@ -50,6 +50,7 @@ import AppPhotoStrip from '@/components/AppPhotoStrip.vue'
 import type { CheckPart } from '@/components/AppPhotoStrip.vue'
 import OrderStatusTag from '@/components/OrderStatusTag.vue'
 import { canAbnormal, canAudit, canDelete, canOcr, canSettle, canUnaudit, canUnsettle, canUpdateWorkOrder } from '@/utils/permission'
+import { canViewShopAmount, formatMoney, previewItemsAmount } from '@/utils/price-amount'
 import { earliestTenureDate, getMyScopeCached } from '@/utils/tenure'
 import { validateOrderNo } from '@/utils/order-no-rule'
 import { useShopOptions } from '@/composables/useShopOptions'
@@ -223,6 +224,20 @@ const editForm = reactive({
   phone: '',
   remark: '',
   items: [] as CreateWorkOrderItemDto[],
+})
+
+const detailAmountText = computed(() => {
+  if (!order.value || !canViewShopAmount(order.value.shopId, shops.value))
+    return ''
+  if (isEditing.value) {
+    const shop = shops.value.find(s => s.id === order.value?.shopId) as any
+    let cfg: any = null
+    try { cfg = shop?.priceRuleConfig ? JSON.parse(shop.priceRuleConfig) : null } catch { cfg = null }
+    return `产值 ${formatMoney(previewItemsAmount(cfg, editForm.items, editForm.carModel))}`
+  }
+  if ((order.value as any).totalAmount === undefined)
+    return ''
+  return `产值 ${formatMoney((order.value as any).totalAmount)}`
 })
 
 // 编辑基本信息三组折叠：默认展开车辆
@@ -1950,6 +1965,7 @@ onMounted(async () => {
           <div class="dt-count">
             <span>合计</span>
             <b>{{ Number(order.totalPaintCount || 0) }}<small>幅</small></b>
+            <em v-if="detailAmountText" style="font-style: normal; font-size: 12px; font-weight: 600; color: var(--color-primary, #1989fa); margin-top: 4px">{{ detailAmountText }}</em>
           </div>
         </div>
 

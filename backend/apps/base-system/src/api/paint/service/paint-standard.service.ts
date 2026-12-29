@@ -263,7 +263,9 @@ export class PaintStandardService {
       }
     }
 
+    const prevParsedCfg = parseShopPriceRuleConfig(shop.priceRuleConfig);
     const normalized: ShopPriceRuleConfig = {
+      showAmount: input.showAmount !== undefined ? Boolean(input.showAmount) : prevParsedCfg.showAmount !== false,
       enabled,
       basePaintPrice,
       ignoreSpecialPaint,

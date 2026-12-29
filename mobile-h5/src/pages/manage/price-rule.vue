@@ -42,6 +42,7 @@ const form = reactive({
   ignoreSpecialPaint: true,
   autoGenerateOrderNo: false,
   allowVinSuffixPlate: false,
+  showAmount: true,
   recalcPendingOrders: false,
   items: [] as ItemRow[],
   modelRules: [] as ModelRuleRow[],
@@ -180,6 +181,7 @@ async function loadConfig() {
     form.ignoreSpecialPaint = cfg?.ignoreSpecialPaint !== undefined ? Boolean(cfg.ignoreSpecialPaint) : true
     form.autoGenerateOrderNo = Boolean(cfg?.autoGenerateOrderNo)
     form.allowVinSuffixPlate = Boolean(cfg?.allowVinSuffixPlate)
+    form.showAmount = cfg?.showAmount !== false
     form.items = (cfg?.items || []).map(it => ({
       categoryId: it.categoryId,
       price: Number(it.price) || 0,
@@ -209,6 +211,7 @@ function buildPayload() {
     ignoreSpecialPaint: form.ignoreSpecialPaint,
     autoGenerateOrderNo: form.autoGenerateOrderNo,
     allowVinSuffixPlate: form.allowVinSuffixPlate,
+    showAmount: form.showAmount,
     items: form.items.map(it => ({
       categoryId: it.categoryId,
       price: it.isGift ? 0 : Number(it.price) || 0,
@@ -312,7 +315,7 @@ async function handleSave() {
     const extra = form.enabled && form.recalcPendingOrders ? `，已重算 ${res?.recalculatedOrders || 0} 张工单` : ''
     const backupTip = res?.backupCreated ? '，已备份启用前系数' : ''
     showNotify({ type: 'success', message: `${form.enabled ? '幅数标准已更新' : '配置已保存'}${extra}${backupTip}` })
-    await loadConfig()
+    await Promise.all([loadConfig(), refreshShops()])
   }
   catch {
     // 拦截器已弹出错误提示
@@ -452,6 +455,17 @@ onMounted(async () => {
               </div>
             </div>
             <van-switch v-model="form.allowVinSuffixPlate" size="22px" />
+          </div>
+          <div class="row-between mt10">
+            <div>
+              <div class="title-main">
+                显示产值金额
+              </div>
+              <div class="sub-tip">
+                开启后仅超管可见本车与当月金额；关闭后所有人（含超管）隐藏金额
+              </div>
+            </div>
+            <van-switch v-model="form.showAmount" size="22px" />
           </div>
         </div>
 

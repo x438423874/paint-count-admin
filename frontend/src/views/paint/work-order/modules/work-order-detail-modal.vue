@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { NButton, NDrawer, NDrawerContent, NImage } from 'naive-ui';
+import { fetchShopPriceConfig } from '@/service/api';
 import { formatPaintCount } from '@/utils/paint-count';
+import { formatMoney } from '@/utils/price-amount';
 import { resolveUploadUrl } from '@/utils/upload-url';
-import { canAbnormal, canAudit, canUpdateWorkOrder } from '@/utils/permission';
+import { canAbnormal, canAudit, canUpdateWorkOrder, isSuperAdmin } from '@/utils/permission';
 import OrderStatusPill from '@/components/paint/OrderStatusPill.vue';
 import TagMark from '@/components/paint/TagMark.vue';
 import RowActions from '@/components/paint/RowActions.vue';
@@ -51,6 +53,26 @@ const isAudited = computed(() => order.value.status === 'AUDITED');
 const isAbnormal = computed(() => order.value.status === 'ABNORMAL');
 
 const itemTotal = computed(() => items.value.reduce((sum, item) => sum + Number(item.paintCount || 0), 0));
+
+const shopAmountEnabled = ref(false);
+const canShowAmount = computed(() => isSuperAdmin() && shopAmountEnabled.value);
+const amountTotal = computed(() => {
+  if (order.value.totalAmount !== null && order.value.totalAmount !== undefined) return Number(order.value.totalAmount);
+  const vals = items.value.map(i => i.amount).filter(v => v !== null && v !== undefined);
+  if (!vals.length) return null;
+  return Math.round(vals.reduce((s, v) => s + Math.round(Number(v) * 100), 0)) / 100;
+});
+
+watch(
+  () => [props.show, props.order?.shopId] as const,
+  async ([show, shopId]) => {
+    shopAmountEnabled.value = false;
+    if (!show || !shopId || !isSuperAdmin()) return;
+    const { data, error } = await fetchShopPriceConfig(shopId);
+    if (!error && data) shopAmountEnabled.value = Boolean(data.enabled && data.showAmount !== false);
+  },
+  { immediate: true }
+);
 
 const marks = computed(() => {
   const list: { label: string; tone: 'neutral' | 'blue' | 'orange' | 'red' | 'green'; icon?: string }[] = [];
@@ -175,6 +197,13 @@ const hasFooterAction = computed(() => {
               {{ formatPaintCount(Number(order.totalPaintCount)) }}<small>幅</small>
             </div>
             <div class="detail-hero__label">总幅数</div>
+            <div
+              v-if="canShowAmount"
+              class="cc-num"
+              style="margin-top: 4px; font-size: 13px; font-weight: 600; color: var(--w-blue, #2563eb)"
+            >
+              产值 {{ formatMoney(amountTotal) }}
+            </div>
           </div>
         </div>
 
@@ -213,6 +242,7 @@ const hasFooterAction = computed(() => {
                   <th class="is-num">新件</th>
                   <th>特殊车漆</th>
                   <th class="is-num">幅数</th>
+                  <th v-if="canShowAmount" class="is-num">金额</th>
                 </tr>
               </thead>
               <tbody>
@@ -229,15 +259,19 @@ const hasFooterAction = computed(() => {
                   <td class="is-num cc-num detail-table__paint">
                     {{ formatPaintCount(Number(item.paintCount || 0)) }}
                   </td>
+                  <td v-if="canShowAmount" class="is-num cc-num">
+                    {{ item.amount !== null && item.amount !== undefined ? formatMoney(item.amount) : '—' }}
+                  </td>
                 </tr>
                 <tr v-if="!items.length">
-                  <td colspan="5" class="detail-table__empty">该工单没有喷漆项目明细</td>
+                  <td :colspan="canShowAmount ? 6 : 5" class="detail-table__empty">该工单没有喷漆项目明细</td>
                 </tr>
               </tbody>
               <tfoot v-if="items.length">
                 <tr>
-                  <td colspan="4">合计</td>
+                  <td :colspan="canShowAmount ? 5 : 4">合计</td>
                   <td class="is-num cc-num">{{ formatPaintCount(itemTotal) }}</td>
+                  <td v-if="canShowAmount" class="is-num cc-num">{{ formatMoney(amountTotal) }}</td>
                 </tr>
               </tfoot>
             </table>
