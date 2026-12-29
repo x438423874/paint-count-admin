@@ -316,11 +316,19 @@ const { drawerVisible, operateType, editingData, handleAdd, handleEdit, checkedR
   getData
 );
 
-// 当前选中门店是否未关联模板
+function isPriceRuleEnabledShop(shop?: { priceRuleConfig?: string | null }): boolean {
+  try {
+    return Boolean(shop?.priceRuleConfig && JSON.parse(shop.priceRuleConfig)?.enabled);
+  } catch {
+    return false;
+  }
+}
+
+// 当前选中门店是否未关联模板（元价设置门店由专属模板自动同步，缓存滞后时不误报）
 const selectedShopHasNoTemplate = computed(() => {
   if (!selectedShopId.value) return false;
   const shop = shops.value.find(s => s.id === selectedShopId.value);
-  return !shop?.standardTemplateId;
+  return !shop?.standardTemplateId && !isPriceRuleEnabledShop(shop);
 });
 
 // 默认当月结算月份
@@ -657,7 +665,7 @@ const ocrPendingAllCount = computed(() => {
 const quickShopHasTemplate = computed(() => {
   if (!quickShopId.value) return null;
   const shop = shops.value.find(s => s.id === quickShopId.value);
-  return shop?.standardTemplateId ? shop.standardTemplate?.name || '已关联' : false;
+  return shop?.standardTemplateId || isPriceRuleEnabledShop(shop) ? shop?.standardTemplate?.name || '已关联' : false;
 });
 
 // 批量上传进度

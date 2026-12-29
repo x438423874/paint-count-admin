@@ -9,6 +9,7 @@ import {
   fetchStandardTemplateList,
   fetchStatisticsDashboard
 } from '@/service/api';
+import { usePaintStore } from '@/store/modules/paint';
 import { buttonIcon } from '@/utils/icon-slot';
 import { canEdit, canManageShop, hasRole } from '@/utils/permission';
 import EmptyState from '@/components/common/EmptyState.vue';
@@ -95,6 +96,8 @@ async function loadShops() {
     const { data, error } = await fetchPaintShopPage({ current: 1, size: 200 });
     if (!error && data) {
       allShops.value = (data.records || []) as unknown as ShopRow[];
+      // 门店模板/元价设置可能变更，失效全局共享门店缓存，避免工单管理等页读到旧的 standardTemplateId
+      usePaintStore().invalidateShops();
     } else {
       allShops.value = [];
     }

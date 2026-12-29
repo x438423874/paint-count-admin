@@ -40,6 +40,7 @@ export interface PaintShopListItem {
   status?: string;
   standardTemplateId?: string;
   standardTemplate?: { id: string; name: string };
+  priceRuleConfig?: string | null;
   excelTemplateId?: string | null;
   excelTemplate?: PaintExcelTemplateBrief | null;
 }
