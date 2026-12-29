@@ -50,6 +50,10 @@ cd mobile-h5 && pnpm i && pnpm dev
 - `backend/uploads/` 存放工单照片（含客户隐私），已通过鉴权接口受控访问，目录本身严禁入仓/对外暴露
 - `docker-compose.yml` 与 `frontend/nginx.conf` 为模板遗留/半成品，使用前需按实际拓扑核对（库类型是 MySQL）
 
+## 变更说明
+
+- [2026-12-29 全量更新变更说明](docs/变更说明-2026-12-29-全量更新.md)：元价设置与标准模板打通、Excel 模板引擎扩展与广州元丰《幅数统计表》合计口径修正、生产同步与验证记录
+
 ## 目录速查（backend）
 
 - `apps/base-system/src/api/paint/` 喷漆业务（工单/统计/图片池/封单/车辆…）

@@ -33,7 +33,11 @@ const visible = defineModel<boolean>('visible', {
 
 const { formRef, validate, restoreValidation } = useNaiveForm();
 
+const isPriceLocked = computed(() => Boolean(props.rowData?.lockedByPriceRule));
+const lockedShopText = computed(() => (props.rowData?.priceRuleShopNames || []).join('、') || '关联门店');
+
 const title = computed(() => {
+  if (isPriceLocked.value) return '查看标准模板（元价设置同步锁定）';
   const titles: Record<NaiveUI.TableOperateType, string> = {
     add: '新增标准模板',
     edit: '编辑标准模板'
@@ -200,6 +204,7 @@ function closeDrawer() {
 }
 
 async function handleSubmit() {
+  if (isPriceLocked.value) return;
   await validate();
 
   // 先删除已移除的特殊车漆
@@ -282,6 +287,13 @@ watch(visible, () => {
 <template>
   <NDrawer v-model:show="visible" display-directive="show" :width="780">
     <NDrawerContent :title="title" :native-scrollbar="false" closable>
+      <div
+        v-if="isPriceLocked"
+        style="margin-bottom: 16px; padding: 10px 14px; border-radius: 6px; background: #fffbe6; border: 1px solid #ffe58f; color: #874d00; font-size: 13px; line-height: 1.6"
+      >
+        该模板已挂钩门店元价设置（<b>{{ lockedShopText }}</b>）。模板内的部位与幅数由「门店元价设置」自动同步并锁定，此处仅作只读查看，不可直接修改。<br />
+        如需调整幅数或增删部位，请到「门店管理」对应门店右侧点击「元价设置」修改保存，模板会自动同步。
+      </div>
       <NForm ref="formRef" :model="model" label-placement="left" :label-width="80">
         <NFormItem label="标准名称" path="name" :rule="{ required: true, message: '请输入标准名称' }">
           <NInput v-model:value="model.name" placeholder="如：喷涂板件工时计价表" />
@@ -308,11 +320,11 @@ watch(visible, () => {
         <NDivider title-placement="left">
           标准项目
           <NTag type="info" size="small" round style="margin-left: 8px">
-            {{ model.items.filter(i => i.categoryIds.length > 0 && i.coefficient > 0).length }} 组
+            {{ model.items.filter(i => i.categoryIds.length > 0).length }} 组
           </NTag>
         </NDivider>
 
-        <NButton type="primary" dashed block class="mb-12px" @click="addItem">
+        <NButton v-if="!isPriceLocked" type="primary" dashed block class="mb-12px" @click="addItem">
           <template #icon><icon-ic-round-plus /></template>
           添加标准项目
         </NButton>
@@ -327,6 +339,7 @@ watch(visible, () => {
                 placeholder="选择部位，可多选"
                 multiple
                 size="small"
+                :disabled="isPriceLocked"
               />
             </NGridItem>
             <NGridItem>
@@ -339,6 +352,7 @@ watch(visible, () => {
                 size="small"
                 placeholder="如：1.0"
                 style="width: 100%"
+                :disabled="isPriceLocked"
               />
             </NGridItem>
             <NGridItem>
@@ -351,15 +365,16 @@ watch(visible, () => {
                 size="small"
                 placeholder="如：0.5"
                 style="width: 100%"
+                :disabled="isPriceLocked"
               />
             </NGridItem>
             <NGridItem>
               <div class="mb-4px text-12px" style="color: var(--n-text-color-3)">别名</div>
-              <NInput v-model:value="item.alias" size="small" placeholder="可选，门店特有名称" clearable />
+              <NInput v-model:value="item.alias" size="small" placeholder="可选，门店特有名称" clearable :disabled="isPriceLocked" />
             </NGridItem>
             <NGridItem>
               <div class="flex items-center justify-end" style="height: 100%; padding-top: 18px">
-                <NButton type="error" quaternary size="small" @click="removeItem(index)">
+                <NButton v-if="!isPriceLocked" type="error" quaternary size="small" @click="removeItem(index)">
                   <template #icon><icon-ic-round-delete /></template>
                   删除
                 </NButton>
@@ -380,7 +395,7 @@ watch(visible, () => {
           特殊车漆作为倍数应用到工单明细，计算幅数时会乘以对应倍数。例如：水晶珍珠漆 x1.3，则该项目的幅数 = 基础幅数 x 1.3。
         </p>
 
-        <NButton type="warning" dashed block class="mb-12px" @click="addSpecialPaint">
+        <NButton v-if="!isPriceLocked" type="warning" dashed block class="mb-12px" @click="addSpecialPaint">
           <template #icon><icon-ic-round-plus /></template>
           添加特殊车漆
         </NButton>
@@ -389,7 +404,7 @@ watch(visible, () => {
           <NGrid :cols="2" :x-gap="16" :y-gap="8">
             <NGridItem>
               <div class="mb-4px text-12px" style="color: var(--n-text-color-3)">车漆名称</div>
-              <NInput v-model:value="sp.name" size="small" placeholder="如：水晶珍珠漆" />
+              <NInput v-model:value="sp.name" size="small" placeholder="如：水晶珍珠漆" :disabled="isPriceLocked" />
             </NGridItem>
             <NGridItem>
               <div class="mb-4px text-12px" style="color: var(--n-text-color-3)">倍数</div>
@@ -401,13 +416,14 @@ watch(visible, () => {
                 :precision="2"
                 size="small"
                 style="width: 100%"
+                :disabled="isPriceLocked"
               >
                 <template #prefix>x</template>
               </NInputNumber>
             </NGridItem>
             <NGridItem>
               <div class="mb-4px text-12px" style="color: var(--n-text-color-3)">描述</div>
-              <NInput v-model:value="sp.description" size="small" placeholder="如：水晶珍珠漆，幅数乘以1.3倍" />
+              <NInput v-model:value="sp.description" size="small" placeholder="如：水晶珍珠漆，幅数乘以1.3倍" :disabled="isPriceLocked" />
             </NGridItem>
             <NGridItem>
               <div class="flex items-center justify-between">
@@ -438,8 +454,8 @@ watch(visible, () => {
 
       <template #footer>
         <NSpace :size="16">
-          <NButton @click="closeDrawer">取消</NButton>
-          <NButton type="primary" @click="handleSubmit">确认</NButton>
+          <NButton @click="closeDrawer">{{ isPriceLocked ? '关闭' : '取消' }}</NButton>
+          <NButton v-if="!isPriceLocked" type="primary" @click="handleSubmit">确认</NButton>
         </NSpace>
       </template>
     </NDrawerContent>

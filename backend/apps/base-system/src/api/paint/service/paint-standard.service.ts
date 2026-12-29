@@ -45,10 +45,9 @@ export class PaintStandardService {
 
     if (!shop) throw new NotFoundException('门店不存在');
 
-    // 元价换算价格配置（默认未启用时不改变任何返回行为）
+    // 元价换算价格配置（用于附加赠送/特殊漆忽略/车型专属标记，部位与基础系数统一走标准模板 + 门店系数）
     const priceConfig = parseShopPriceRuleConfig(shop.priceRuleConfig);
-    // 启用价格换算的门店不依赖标准模板，直接使用门店系数表 PaintStandard
-    if (!priceConfig.enabled && (!shop.standardTemplate || !shop.standardTemplate.items?.length)) {
+    if (!shop.standardTemplate || !shop.standardTemplate.items?.length) {
       return [];
     }
 
@@ -84,57 +83,25 @@ export class PaintStandardService {
       }
     }
 
-    // 按使用频次降序排序（使用多的在前），频次相同的按sortOrder排
-    // 启用价格换算：部位列表与系数完全由 priceRuleConfig.items 直接生成（不读模板也不依赖 PaintStandard 副本）
-    const priceModeCatMap = new Map<string, any>();
-    if (priceConfig.enabled) {
-      const catIds = [...new Set(priceConfig.items.map(it => it.categoryId))];
-      if (catIds.length > 0) {
-        const cats = await (this.prisma as any).paintItemCategory.findMany({ where: { id: { in: catIds } } });
-        for (const c of cats || []) priceModeCatMap.set(c.id, c);
-      }
-    }
-
-    const items = priceConfig.enabled
-      ? priceConfig.items
-          .map(it => {
-            const cat = priceModeCatMap.get(it.categoryId);
-            if (!cat) return null;
-            return {
-              categoryId: it.categoryId,
-              category: cat,
-              coefficient: computeEffectiveCoefficient(it, priceConfig.basePaintPrice),
-              newPartAddition: 0,
-              alias: cat.name,
-              specialPaintId: null,
-              specialPaint: null,
-              isGift: giftSet.has(it.categoryId),
-              ignoreSpecialPaint: ignoreSpecial,
-              modelCoefficients: modelCoeffMap.get(it.categoryId) || [],
-              templateItemId: null,
-              standardId: null,
-              _usageCount: usageMap.get(it.categoryId) || 0,
-            };
-          })
-          .filter(Boolean)
-      : (shop.standardTemplate?.items || []).map((item: any) => {
-          const override = overrideMap.get(item.categoryId);
-          return {
-            categoryId: item.categoryId,
-            category: item.category,
-            coefficient: override ? override.coefficient : item.coefficient,
-            newPartAddition: override ? override.newPartAddition || 0 : item.newPartAddition || 0,
-            alias: override?.alias || item.alias || item.category?.name || null,
-            specialPaintId: ignoreSpecial ? null : override?.specialPaintId || item.specialPaintId || null,
-            specialPaint: ignoreSpecial ? null : item.specialPaint || null,
-            isGift: giftSet.has(item.categoryId),
-            ignoreSpecialPaint: ignoreSpecial,
-            modelCoefficients: modelCoeffMap.get(item.categoryId) || [],
-            templateItemId: item.id,
-            standardId: override?.id ?? null,
-            _usageCount: usageMap.get(item.categoryId) || 0,
-          };
-        });
+    // 统一按模板项目读取（门店系数为同步覆盖），按使用频次降序排序
+    const items = (shop.standardTemplate.items || []).map((item: any) => {
+      const override = overrideMap.get(item.categoryId);
+      return {
+        categoryId: item.categoryId,
+        category: item.category,
+        coefficient: override ? override.coefficient : item.coefficient,
+        newPartAddition: priceConfig.enabled ? 0 : (override ? override.newPartAddition || 0 : item.newPartAddition || 0),
+        alias: override?.alias || item.alias || item.category?.name || null,
+        specialPaintId: ignoreSpecial ? null : override?.specialPaintId || item.specialPaintId || null,
+        specialPaint: ignoreSpecial ? null : item.specialPaint || null,
+        isGift: giftSet.has(item.categoryId),
+        ignoreSpecialPaint: ignoreSpecial,
+        modelCoefficients: modelCoeffMap.get(item.categoryId) || [],
+        templateItemId: item.id,
+        standardId: override?.id ?? null,
+        _usageCount: usageMap.get(item.categoryId) || 0,
+      };
+    });
 
     items.sort((a: any, b: any) => {
       // 使用频次高的在前
@@ -170,6 +137,7 @@ export class PaintStandardService {
   }
 
   async updateStandard(id: string, data: { coefficient?: number; newPartAddition?: number; alias?: string }) {
+    await this.assertShopNotPriceModeByStandardId(id);
     return (this.prisma as any).paintStandard.update({
       where: { id },
       data,
@@ -177,7 +145,17 @@ export class PaintStandardService {
   }
 
   async deleteStandard(id: string) {
+    await this.assertShopNotPriceModeByStandardId(id);
     return (this.prisma as any).paintStandard.delete({ where: { id } });
+  }
+
+  private async assertShopNotPriceModeByStandardId(id: string) {
+    const std = await (this.prisma as any).paintStandard.findUnique({ where: { id }, select: { shopId: true } });
+    if (!std?.shopId) return;
+    const shop = await (this.prisma as any).paintShop.findUnique({ where: { id: std.shopId }, select: { priceRuleConfig: true } });
+    if (parseShopPriceRuleConfig(shop?.priceRuleConfig).enabled) {
+      throw new BadRequestException('该门店已启用元价设置，幅数由元价设置同步到标准模板，不允许单独修改或删除门店系数');
+    }
   }
 
   /** 查询单个标准所属门店 ID，用于数据权限校验 */
@@ -319,14 +297,51 @@ export class PaintStandardService {
         backupCreated = true;
       }
 
-      // 启用价格换算后只维护门店自己的系数表 PaintStandard，不创建/绑定/写入标准模板；
-      // 同时清理已从价格表中移除部位的旧系数，保证建单下拉与当前配置一致（关闭价格换算不清理）
       if (enabled) {
+        // 挂钩标准模板：优先沿用上次同步模板 → 当前独占未共享模板 → 自动创建专属模板（绝不写多店共用模板）
+        const prevSyncTplId = parseShopPriceRuleConfig(shop.priceRuleConfig).syncTemplateId;
+        let tplId: string | null = null;
+        if (prevSyncTplId) {
+          const exist = await tx.paintStandardTemplate.findUnique({ where: { id: prevSyncTplId }, select: { id: true } });
+          if (exist) tplId = exist.id;
+        }
+        if (!tplId && shop.standardTemplateId) {
+          const otherCount = await tx.paintShop.count({ where: { standardTemplateId: shop.standardTemplateId, id: { not: shopId } } });
+          if (otherCount === 0) tplId = shop.standardTemplateId;
+        }
+        if (!tplId) {
+          const tplName = `${shop.name}幅数标准（元价同步）`;
+          const found = await tx.paintStandardTemplate.findFirst({ where: { name: tplName }, select: { id: true } });
+          if (found) {
+            const otherCount = await tx.paintShop.count({ where: { standardTemplateId: found.id, id: { not: shopId } } });
+            if (otherCount === 0) tplId = found.id;
+          }
+          if (!tplId) {
+            const createdTpl = await tx.paintStandardTemplate.create({
+              data: { name: tplName, description: '由门店元价设置自动同步，模板部位与幅数锁定只读', isActive: true },
+            });
+            tplId = createdTpl.id;
+          }
+        }
+        normalized.syncTemplateId = tplId;
+
+        // 直接同步元价设置的部位和幅数到标准模板（全量替换，含赠送 0 幅部位）
+        const tplRows = items.map(it => ({
+          templateId: tplId as string,
+          categoryId: it.categoryId,
+          coefficient: computeEffectiveCoefficient(it, basePaintPrice),
+          newPartAddition: 0,
+          unit: '幅',
+        }));
+        await tx.paintStandardTemplateItem.deleteMany({ where: { templateId: tplId } });
+        if (tplRows.length > 0) {
+          await tx.paintStandardTemplateItem.createMany({ data: tplRows });
+        }
+
+        // 同步门店系数表，保持模板与门店系数完全一致
         await tx.paintStandard.deleteMany({
-          where: { shopId, categoryId: { notIn: itemIds } },
+          where: itemIds.length > 0 ? { shopId, categoryId: { notIn: itemIds } } : { shopId },
         });
-      }
-      if (enabled && items.length > 0) {
         for (const it of items) {
           const coefficient = computeEffectiveCoefficient(it, basePaintPrice);
           await tx.paintStandard.upsert({
@@ -335,12 +350,19 @@ export class PaintStandardService {
             create: { shopId, categoryId: it.categoryId, coefficient, newPartAddition: 0, unit: '幅' },
           });
         }
-      }
 
-      await tx.paintShop.update({
-        where: { id: shopId },
-        data: { priceRuleConfig: JSON.stringify(normalized) },
-      });
+        // 将标准模板绑定到门店
+        await tx.paintShop.update({
+          where: { id: shopId },
+          data: { standardTemplateId: tplId, priceRuleConfig: JSON.stringify(normalized) },
+        });
+      } else {
+        // 关闭价格换算：不再同步模板，保留当前模板绑定与系数，模板自动解除锁定
+        await tx.paintShop.update({
+          where: { id: shopId },
+          data: { priceRuleConfig: JSON.stringify(normalized) },
+        });
+      }
     });
 
     return { ...normalized, backupCreated };

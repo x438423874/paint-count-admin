@@ -327,7 +327,7 @@ async function handleRestore() {
   <NModal
     v-model:show="visible"
     preset="card"
-    :title="`元价换算幅数标准 - ${shopName}`"
+    :title="`门店元价设置 - ${shopName}`"
     class="cc-modal"
     style="width: 960px; max-width: 96vw"
   >

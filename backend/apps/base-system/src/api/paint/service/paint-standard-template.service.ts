@@ -4,9 +4,31 @@ import { PrismaService } from '@lib/shared/prisma/prisma.service';
 
 import { CreateStandardTemplateDto, UpdateStandardTemplateDto } from '../standard/dto/standard-template.dto';
 
+import { parseShopPriceRuleConfig } from './price-rule-config';
+
 @Injectable()
 export class PaintStandardTemplateService {
   constructor(private readonly prisma: PrismaService) {}
+
+  /** 返回因挂钩「门店元价设置（已开启价格换算）」而被锁定只读的门店名 */
+  private async getLockedShopNames(templateId: string): Promise<string[]> {
+    const shops = await this.prisma.paintShop.findMany({
+      where: { standardTemplateId: templateId },
+      select: { name: true, priceRuleConfig: true },
+    });
+    return (shops || [])
+      .filter(s => parseShopPriceRuleConfig(s.priceRuleConfig).enabled)
+      .map(s => s.name);
+  }
+
+  private async assertTemplateEditable(templateId: string) {
+    const names = await this.getLockedShopNames(templateId);
+    if (names.length > 0) {
+      throw new BadRequestException(
+        `该标准模板已挂钩门店元价设置（${names.join('、')}），部位与幅数由元价设置自动同步并锁定，不允许直接修改或删除；请到「门店管理 → 元价设置」中修改`,
+      );
+    }
+  }
 
   async create(dto: CreateStandardTemplateDto) {
     const { items, ...data } = dto;
@@ -35,6 +57,7 @@ export class PaintStandardTemplateService {
     const { id, items, ...data } = dto;
     const existing = await this.prisma.paintStandardTemplate.findUnique({ where: { id } });
     if (!existing) throw new NotFoundException('标准模板不存在');
+    await this.assertTemplateEditable(id);
 
     if (items !== undefined) {
       // 替换所有项目
@@ -66,6 +89,7 @@ export class PaintStandardTemplateService {
   async delete(id: string) {
     const existing = await this.prisma.paintStandardTemplate.findUnique({ where: { id } });
     if (!existing) throw new NotFoundException('标准模板不存在');
+    await this.assertTemplateEditable(id);
 
     // 检查是否有门店正在使用
     const shopCount = await this.prisma.paintShop.count({ where: { standardTemplateId: id } });
@@ -77,16 +101,35 @@ export class PaintStandardTemplateService {
   }
 
   async findById(id: string) {
-    return this.prisma.paintStandardTemplate.findUnique({
+    const tpl = await this.prisma.paintStandardTemplate.findUnique({
       where: { id },
       include: { items: { include: { category: true, specialPaint: true } }, shops: { select: { id: true, name: true, code: true } } },
     });
+    if (!tpl) return tpl;
+    const names = await this.getLockedShopNames(id);
+    return { ...tpl, lockedByPriceRule: names.length > 0, priceRuleShopNames: names };
   }
 
   async findAll() {
-    return this.prisma.paintStandardTemplate.findMany({
+    const list = await this.prisma.paintStandardTemplate.findMany({
       include: { _count: { select: { shops: true, items: true } } },
       orderBy: { createdAt: 'desc' },
+    });
+    const linkedShops = await this.prisma.paintShop.findMany({
+      where: { standardTemplateId: { not: null } },
+      select: { standardTemplateId: true, name: true, priceRuleConfig: true },
+    });
+    const lockMap = new Map<string, string[]>();
+    for (const s of linkedShops) {
+      if (s.standardTemplateId && parseShopPriceRuleConfig(s.priceRuleConfig).enabled) {
+        const arr = lockMap.get(s.standardTemplateId) || [];
+        arr.push(s.name);
+        lockMap.set(s.standardTemplateId, arr);
+      }
+    }
+    return list.map(t => {
+      const names = lockMap.get(t.id) || [];
+      return { ...t, lockedByPriceRule: names.length > 0, priceRuleShopNames: names };
     });
   }
 

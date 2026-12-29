@@ -85,19 +85,7 @@ export class WorkOrderService {
     });
 
     const map = new Map<string, { coefficient: number; newPartAddition: number }>();
-    const priceConfig = parseShopPriceRuleConfig(shop?.priceRuleConfig);
-    if (priceConfig.enabled) {
-      // 启用价格换算：算幅系数直接由元价配置现场计算（唯一权威源，不读模板或 PaintStandard 副本）
-      for (const it of priceConfig.items) {
-        map.set(it.categoryId, {
-          coefficient: computeEffectiveCoefficient(it, priceConfig.basePaintPrice),
-          newPartAddition: 0,
-        });
-      }
-      return { itemMap: map, priceConfig };
-    }
-
-    // 普通门店：标准模板基线 + 门店专属标准覆盖
+    // 标准模板基线 + 门店系数覆盖（启用元价设置时，模板与门店系数均已由元价设置同步，且禁止手工改）
     for (const item of shop?.standardTemplate?.items || []) {
       map.set(item.categoryId, {
         coefficient: Number(item.coefficient),
@@ -107,10 +95,10 @@ export class WorkOrderService {
     for (const std of (shop as any)?.standards || []) {
       map.set(std.categoryId, {
         coefficient: Number(std.coefficient),
-        newPartAddition: Number(std.newPartAddition ?? 0),
+        newPartAddition: parseShopPriceRuleConfig(shop?.priceRuleConfig).enabled ? 0 : Number(std.newPartAddition ?? 0),
       });
     }
-    return { itemMap: map, priceConfig };
+    return { itemMap: map, priceConfig: parseShopPriceRuleConfig(shop?.priceRuleConfig) };
   }
 
   /** 门店历史部位频次：categoryId -> 出现次数（用于手动选部位下拉按常用排序） */

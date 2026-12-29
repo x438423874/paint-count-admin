@@ -51,22 +51,30 @@ export class PaintStandardController {
   @Get('shop/:shopId/price-config')
   @ApiOperation({ summary: '获取门店按元价换算幅数标准配置' })
   async getPriceConfig(@Param('shopId') shopId: string, @Request() req: AuthenticatedRequest) {
-    await this.userShopService.assertShopAccess(req.user.uid, shopId);
+    const codes = await this.userShopService.getUserRoleCodes(req.user.uid);
+    const isAdmin = codes.some(c => ['ROLE_SUPER', 'R_SUPER', 'ROLE_ADMIN'].includes(c));
+    if (!isAdmin) {
+      await this.userShopService.assertShopAccess(req.user.uid, shopId);
+    }
     const data = await this.standardService.getPriceConfig(shopId);
     return ApiRes.success(data);
   }
 
+  private async assertCanManagePriceConfig(userId: string): Promise<void> {
+    const codes = await this.userShopService.getUserRoleCodes(userId);
+    if (!codes.some(c => ['ROLE_SUPER', 'R_SUPER', 'ROLE_ADMIN'].includes(c))) {
+      throw new ForbiddenException('仅超级管理员或管理员可修改门店元价设置');
+    }
+  }
+
   @Put('shop/:shopId/price-config')
-  @ApiOperation({ summary: '保存按元价换算配置并重新计算幅数标准（仅超管）' })
+  @ApiOperation({ summary: '保存按元价换算配置并重新计算幅数标准（超管或管理员）' })
   async savePriceConfig(
     @Param('shopId') shopId: string,
     @Body() body: Partial<ShopPriceRuleConfig> & { recalcPendingOrders?: boolean },
     @Request() req: AuthenticatedRequest,
   ) {
-    const isSuper = await this.userShopService.isSuperAdmin(req.user.uid);
-    if (!isSuper) {
-      throw new ForbiddenException('仅超级管理员可修改元价换算配置');
-    }
+    await this.assertCanManagePriceConfig(req.user.uid);
 
     const recalcPending = Boolean(body?.recalcPendingOrders);
     const oldSnap = recalcPending ? await this.workOrderService.getTemplateAndPriceSnapshot(shopId) : null;
@@ -90,16 +98,13 @@ export class PaintStandardController {
   }
 
   @Post('shop/:shopId/price-config/recalc-preview')
-  @ApiOperation({ summary: '预览保存元价配置将影响的未审核工单（仅超管，不写库）' })
+  @ApiOperation({ summary: '预览保存元价配置将影响的未审核工单（超管或管理员，不写库）' })
   async previewPriceConfigRecalc(
     @Param('shopId') shopId: string,
     @Body() body: Partial<ShopPriceRuleConfig>,
     @Request() req: AuthenticatedRequest,
   ) {
-    const isSuper = await this.userShopService.isSuperAdmin(req.user.uid);
-    if (!isSuper) {
-      throw new ForbiddenException('仅超级管理员可预览重算影响');
-    }
+    await this.assertCanManagePriceConfig(req.user.uid);
     const oldSnap = await this.workOrderService.getTemplateAndPriceSnapshot(shopId);
     const previewConfig = parseShopPriceRuleConfig(JSON.stringify(body || {}));
     const data = await this.workOrderService.previewRecalcUnauditedOrdersByPriceConfig(
@@ -112,12 +117,9 @@ export class PaintStandardController {
   }
 
   @Post('shop/:shopId/price-config/restore')
-  @ApiOperation({ summary: '恢复首次启用价格换算前的门店系数与配置（仅超管）' })
+  @ApiOperation({ summary: '恢复首次启用价格换算前的门店系数与配置（超管或管理员）' })
   async restorePriceConfig(@Param('shopId') shopId: string, @Request() req: AuthenticatedRequest) {
-    const isSuper = await this.userShopService.isSuperAdmin(req.user.uid);
-    if (!isSuper) {
-      throw new ForbiddenException('仅超级管理员可恢复启用前系数备份');
-    }
+    await this.assertCanManagePriceConfig(req.user.uid);
     const data = await this.standardService.restorePriceRuleBackup(shopId);
     return ApiRes.success(data);
   }

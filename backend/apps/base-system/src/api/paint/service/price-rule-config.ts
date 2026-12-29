@@ -35,6 +35,8 @@ export interface ShopPriceRuleConfig {
   autoGenerateOrderNo?: boolean;
   /** 车牌栏允许填写车架尾号（6~8 位纯字母数字，排除标准车牌格式） */
   allowVinSuffixPlate?: boolean;
+  /** 价格换算挂钩同步的标准模板 ID（开启时元价设置自动同步部位与系数到此模板并锁定） */
+  syncTemplateId?: string;
   items: PriceRuleItemInput[];
   modelRules: PriceModelRuleInput[];
 }
@@ -75,6 +77,8 @@ export function parseShopPriceRuleConfig(raw?: string | null): ShopPriceRuleConf
       ignoreSpecialPaint: Boolean(parsed.ignoreSpecialPaint),
       autoGenerateOrderNo: Boolean(parsed.autoGenerateOrderNo),
       allowVinSuffixPlate: Boolean(parsed.allowVinSuffixPlate),
+      syncTemplateId:
+        typeof parsed.syncTemplateId === 'string' && parsed.syncTemplateId.trim() ? parsed.syncTemplateId.trim() : undefined,
       items: Array.isArray(parsed.items)
         ? parsed.items
             .filter((it: any) => it && typeof it.categoryId === 'string' && it.categoryId.trim())

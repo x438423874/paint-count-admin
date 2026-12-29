@@ -595,6 +595,12 @@ export class WorkOrderExcelService {
     return (cleaned || 'Sheet1').slice(0, 31);
   }
 
+  /** 写入 Excel 纯日期（本地年月日 00:00 UTC 序列化，避免时区偏移导致显示少一天） */
+  private toExcelLocalDate(date: Date | string): Date {
+    const d = new Date(date);
+    return new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+  }
+
   private formatTemplateDate(date: Date | string | null | undefined, fmt: 'yy.m.d' | 'yyyy/m/d'): string {
     if (!date) return '';
     const d = new Date(date);
@@ -674,6 +680,8 @@ export class WorkOrderExcelService {
     templateOnly = false,
   ) {
     const layout: ExcelTemplateLayout = tpl.layout || {};
+    const plainStyle = Boolean(layout.plainStyle);
+    const quantityBased = Boolean(layout.quantityBased);
     const columns = tpl.columns;
     const colCount = columns.length;
     const headerRows: 1 | 2 = layout.headerRows === 1 ? 1 : 2;
@@ -728,15 +736,20 @@ export class WorkOrderExcelService {
 
     // 表头
     const headerRow = ws.addRow(columns.map(c => c.label));
-    headerRow.eachCell(cell => {
-      cell.font = { bold: true };
-      cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+    headerRow.eachCell((cell, colNumber) => {
+      cell.font = plainStyle ? { size: 10 } : { bold: true };
+      cell.alignment = plainStyle
+        ? { horizontal: columns[colNumber - 1]?.key !== 'item' ? 'center' : undefined, vertical: 'middle', wrapText: true }
+        : { horizontal: 'center', vertical: 'middle', wrapText: true };
     });
+    if (plainStyle) ws.getRow(headerRowNum).height = 34;
 
     // 系数行（跟随门店绑定的标准模板）
+    let coeffRowValues: any[] = [];
     if (headerRows === 2) {
       const coeffValues = columns.map(col => {
         if (col.key === 'item') {
+          if (col.coeffValue !== undefined) return col.coeffValue;
           let coeff: number | undefined;
           const firstCatId = col.categoryIds?.[0];
           if (firstCatId) coeff = coeffByCatId.get(firstCatId);
@@ -750,7 +763,19 @@ export class WorkOrderExcelService {
         }
         return col.coeffLabel || '';
       });
-      ws.addRow(coeffValues);
+      coeffRowValues = coeffValues;
+      const coeffRow = ws.addRow(coeffValues);
+      if (plainStyle) {
+        ws.getRow(coeffRowNum).height = 16.8;
+        coeffRow.eachCell((cell, colNumber) => {
+          cell.font = { size: 10 };
+          cell.alignment = {
+            horizontal: columns[colNumber - 1]?.key !== 'item' ? 'center' : undefined,
+            vertical: 'middle',
+            wrapText: true,
+          };
+        });
+      }
       if (mergeHeader) {
         columns.forEach((col, idx) => {
           if (col.key !== 'item' && !col.coeffLabel) {
@@ -765,6 +790,7 @@ export class WorkOrderExcelService {
     const partCountIdx = columns.findIndex(c => c.key === 'partCount');
     const remarkIdx = columns.findIndex(c => c.key === 'remark');
     const remarkUnmatched = Boolean(layout.remarkUnmatched);
+    const useQuantity = quantityBased && headerRows === 2;
     const dateFmt = layout.dateFormat === 'yy.m.d' ? 'yy.m.d' : 'yyyy/m/d';
 
     const itemTotals: number[] = new Array(itemCols.length).fill(0);
@@ -817,7 +843,7 @@ export class WorkOrderExcelService {
             let matchedAny = false;
             itemCols.forEach((x, i) => {
               if (this.matchItemToColumn(cat, x.col)) {
-                itemSums[i] += qty;
+                itemSums[i] += useQuantity ? quantity : qty;
                 matchedAny = true;
               }
             });
@@ -832,7 +858,9 @@ export class WorkOrderExcelService {
               case 'seq':
                 return index + 1;
               case 'date':
-                return this.formatTemplateDate(order.orderDate, dateFmt);
+                return dateFmt === 'yyyy/m/d' && order.orderDate
+                  ? this.toExcelLocalDate(order.orderDate)
+                  : this.formatTemplateDate(order.orderDate, dateFmt);
               case 'carModel':
                 return order.carModel || '';
               case 'plateNumber':
@@ -842,7 +870,7 @@ export class WorkOrderExcelService {
               case 'sa':
                 return '';
               case 'partCount':
-                return partTotal > 0 ? partTotal : '';
+                return !useQuantity && partTotal > 0 ? partTotal : '';
               case 'remark':
                 return remarkUnmatched
                   ? unmatchedTotal > 0
@@ -859,7 +887,31 @@ export class WorkOrderExcelService {
             itemTotals[i] += itemSums[i];
           });
 
-          if (paintCountIdx >= 0) {
+          if (useQuantity && itemCols.length > 0) {
+            const rowNum = firstDataRow + index;
+            const contiguous = itemCols.every((x, i) => i === 0 || x.idx === itemCols[i - 1].idx + 1);
+            const rangeRef = contiguous
+              ? `${ws.getColumn(itemCols[0].idx + 1).letter}${rowNum}:${ws.getColumn(itemCols[itemCols.length - 1].idx + 1).letter}${rowNum}`
+              : '';
+            const coeffRangeRef = contiguous
+              ? `${ws.getColumn(itemCols[0].idx + 1).letter}$${coeffRowNum}:${ws.getColumn(itemCols[itemCols.length - 1].idx + 1).letter}$${coeffRowNum}`
+              : '';
+            const partSum = itemSums.reduce((a, v) => a + v, 0);
+            const weightedSum = itemSums.reduce(
+              (a, v, i) => a + v * Number(coeffRowValues[itemCols[i].idx] || 0),
+              0,
+            );
+            if (partCountIdx >= 0) {
+              rowValues[partCountIdx] = rangeRef
+                ? { formula: `SUM(${rangeRef})`, result: Number(partSum.toFixed(2)) }
+                : Number(partSum.toFixed(2));
+            }
+            if (paintCountIdx >= 0) {
+              rowValues[paintCountIdx] = rangeRef
+                ? { formula: `SUMPRODUCT(${rangeRef},${coeffRangeRef})`, result: Number(weightedSum.toFixed(2)) }
+                : Number(weightedSum.toFixed(2));
+            }
+          } else if (paintCountIdx >= 0) {
             const rowNum = firstDataRow + index;
             if (itemCols.length > 0) {
               const refs: string[] = [];
@@ -889,7 +941,13 @@ export class WorkOrderExcelService {
           partGrandTotal += partTotal;
 
           const row = ws.addRow(rowValues);
-          row.alignment = { vertical: 'middle' };
+          if (!plainStyle) row.alignment = { vertical: 'middle' };
+          if (plainStyle) {
+            row.height = 16.8;
+            row.eachCell(cell => {
+              cell.font = { size: 10 };
+            });
+          }
 
           if (remarkIdx >= 0 && remarkUnmatched) {
             const noteParts = [...unmatchedItems, ...modifiedItems];
@@ -924,7 +982,7 @@ export class WorkOrderExcelService {
       const totalRow = ws.addRow(totalRowValues);
       totalRow.alignment = { vertical: 'middle' };
       totalRow.eachCell(cell => {
-        cell.font = { bold: true };
+        cell.font = plainStyle ? { size: 10 } : { bold: true };
       });
     }
 
@@ -932,10 +990,14 @@ export class WorkOrderExcelService {
     columns.forEach((col, idx) => {
       const column = ws.getColumn(idx + 1);
       column.width = col.width || this.TEMPLATE_DEFAULT_WIDTHS[col.key] || 10;
-      if (col.key === 'item' || col.key === 'paintCount' || (col.key === 'remark' && remarkUnmatched)) {
+      if (plainStyle) {
+        if (col.key === 'date' && dateFmt === 'yyyy/m/d') column.numFmt = 'yyyy/m/d;@';
+      } else if (col.key === 'item' || col.key === 'paintCount' || (col.key === 'remark' && remarkUnmatched)) {
         column.numFmt = '0.0';
       } else if (col.key === 'partCount') {
         column.numFmt = '0.##';
+      } else if (col.key === 'date' && dateFmt === 'yyyy/m/d') {
+        column.numFmt = 'yyyy/m/d;@';
       }
     });
 

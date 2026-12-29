@@ -28,6 +28,8 @@ export interface ExcelTemplateColumn {
   categoryIds?: string[];
   /** 非部位列在系数行的说明文字（如旧版台账备注列的「其他/说明」） */
   coeffLabel?: string;
+  /** 部位列在系数行的显示值覆盖（仅影响表格展示，不改变门店标准系数/工单计价） */
+  coeffValue?: number;
   /** 列宽（字符） */
   width?: number;
 }
@@ -51,6 +53,10 @@ export interface ExcelTemplateLayout {
   dateFormat?: 'yy.m.d' | 'yyyy/m/d';
   /** 备注列输出未匹配部位幅数（旧版台账导出口径） */
   remarkUnmatched?: boolean;
+  /** 原样复刻旧版样表样式（常规数字格式、10pt 常规字重、指定行高，不套用默认加粗与 0.0 格式） */
+  plainStyle?: boolean;
+  /** 旧版幅数统计表口径：部位列填部位数量，合计部位=SUM(部位列)，合计幅数=SUMPRODUCT(部位列,系数行) */
+  quantityBased?: boolean;
 }
 
 export interface ExcelTemplateConfigV2 {
@@ -107,8 +113,11 @@ export function normalizeTemplateConfig(input: unknown): { config?: ExcelTemplat
         : [];
     }
     if (typeof col.coeffLabel === 'string' && col.coeffLabel.trim()) normalized.coeffLabel = col.coeffLabel.trim();
+    if (typeof col.coeffValue === 'number' && Number.isFinite(col.coeffValue) && col.coeffValue >= 0) {
+      normalized.coeffValue = col.coeffValue;
+    }
     if (typeof col.width === 'number' && Number.isFinite(col.width) && col.width > 0) {
-      normalized.width = Math.min(60, Math.max(3, Math.round(col.width)));
+      normalized.width = Math.min(60, Math.max(3, Math.round(col.width * 10) / 10));
     }
     columns.push(normalized);
   }
@@ -130,6 +139,8 @@ export function normalizeTemplateConfig(input: unknown): { config?: ExcelTemplat
   }
   if (rawLayout.dateFormat === 'yy.m.d' || rawLayout.dateFormat === 'yyyy/m/d') layout.dateFormat = rawLayout.dateFormat;
   if (rawLayout.remarkUnmatched) layout.remarkUnmatched = true;
+  if (rawLayout.plainStyle) layout.plainStyle = true;
+  if (rawLayout.quantityBased) layout.quantityBased = true;
 
   return { config: { version: 2, columns, layout } };
 }

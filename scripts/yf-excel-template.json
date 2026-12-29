@@ -1,0 +1,245 @@
+{
+  "version": 2,
+  "layout": {
+    "sheetNameTemplate": "{month}月",
+    "headerRows": 2,
+    "mergeHeader": true,
+    "totalRow": false,
+    "dateFormat": "yyyy/m/d",
+    "plainStyle": true,
+    "quantityBased": true
+  },
+  "columns": [
+    {
+      "key": "seq",
+      "label": "序号",
+      "width": 6
+    },
+    {
+      "key": "date",
+      "label": "日期",
+      "width": 10.9
+    },
+    {
+      "key": "plateNumber",
+      "label": "车牌",
+      "width": 8.9
+    },
+    {
+      "key": "orderNo",
+      "label": "工单号",
+      "width": 8.1
+    },
+    {
+      "key": "sa",
+      "label": "SA",
+      "width": 4.1
+    },
+    {
+      "key": "item",
+      "label": "新门",
+      "coeffValue": 0.5,
+      "categoryIds": [
+        "cmqmknz96000lqr20655xou70"
+      ],
+      "width": 5.7
+    },
+    {
+      "key": "item",
+      "label": "新前盖",
+      "coeffValue": 0.5,
+      "categoryIds": [
+        "cmriks47h0021qreyg33tl8eh"
+      ],
+      "width": 5.7
+    },
+    {
+      "key": "item",
+      "label": "新后盖",
+      "coeffValue": 0.5,
+      "categoryIds": [
+        "cmrikt0db0023qrey6g2gqse7"
+      ],
+      "width": 5.7
+    },
+    {
+      "key": "item",
+      "label": "左/右前叶",
+      "coeffValue": 1,
+      "categoryIds": [
+        "fender"
+      ],
+      "width": 5.7
+    },
+    {
+      "key": "item",
+      "label": "左/右后叶",
+      "coeffValue": 1,
+      "categoryIds": [],
+      "width": 5.7
+    },
+    {
+      "key": "item",
+      "label": "左/右前门",
+      "coeffValue": 1,
+      "categoryIds": [
+        "door"
+      ],
+      "width": 5.7
+    },
+    {
+      "key": "item",
+      "label": "左/右后门",
+      "coeffValue": 1,
+      "categoryIds": [],
+      "width": 5.7
+    },
+    {
+      "key": "item",
+      "label": "前/后杠",
+      "coeffValue": 1,
+      "categoryIds": [
+        "bumper"
+      ],
+      "width": 5.7
+    },
+    {
+      "key": "item",
+      "label": "前盖",
+      "coeffValue": 1.1,
+      "categoryIds": [
+        "front_hood"
+      ],
+      "width": 5.7
+    },
+    {
+      "key": "item",
+      "label": "后盖",
+      "coeffValue": 1.1,
+      "categoryIds": [
+        "rear_lid"
+      ],
+      "width": 5.7
+    },
+    {
+      "key": "item",
+      "label": "车顶",
+      "coeffValue": 1.8,
+      "categoryIds": [
+        "roof"
+      ],
+      "width": 5.7
+    },
+    {
+      "key": "item",
+      "label": "下裙",
+      "coeffValue": 0.5,
+      "categoryIds": [
+        "cmqm4awm10001qr9jt872u7xv"
+      ],
+      "width": 5.7
+    },
+    {
+      "key": "item",
+      "label": "A/B/C柱",
+      "coeffValue": 0.25,
+      "categoryIds": [
+        "pillar"
+      ],
+      "width": 5.7
+    },
+    {
+      "key": "item",
+      "label": "后视镜/挡泥板",
+      "coeffValue": 0,
+      "categoryIds": [
+        "mirror",
+        "mudguard"
+      ],
+      "width": 5.7
+    },
+    {
+      "key": "item",
+      "label": "全车翻新",
+      "coeffValue": 0,
+      "categoryIds": [
+        "full_ext",
+        "full_in_out",
+        "full_color_change"
+      ],
+      "width": 5.7
+    },
+    {
+      "key": "item",
+      "label": "前内护杠",
+      "coeffValue": 0.5,
+      "categoryIds": [
+        "front_guard"
+      ],
+      "width": 5.7
+    },
+    {
+      "key": "item",
+      "label": "龙门架",
+      "coeffValue": 0.5,
+      "categoryIds": [
+        "radiator_support"
+      ],
+      "width": 5.7
+    },
+    {
+      "key": "item",
+      "label": "后围板",
+      "coeffValue": 0.5,
+      "categoryIds": [
+        "rear_panel"
+      ],
+      "width": 5.7
+    },
+    {
+      "key": "item",
+      "label": "行里架",
+      "coeffValue": 0.5,
+      "categoryIds": [],
+      "width": 5.7
+    },
+    {
+      "key": "item",
+      "label": "备胎池",
+      "coeffValue": 0.5,
+      "categoryIds": [
+        "cmqm4dena001dqrnwssj74nlo"
+      ],
+      "width": 5.7
+    },
+    {
+      "key": "item",
+      "label": "轮眉",
+      "coeffValue": 0,
+      "categoryIds": [
+        "cmqm4dekw0003qrnwl7r48caj"
+      ],
+      "width": 5.7
+    },
+    {
+      "key": "item",
+      "label": "大梁/减震座",
+      "coeffValue": 0.5,
+      "categoryIds": [
+        "cmqm4demo0013qrnw4hpz0hb3",
+        "shock_mount"
+      ],
+      "width": 5.7
+    },
+    {
+      "key": "partCount",
+      "label": "合计部位",
+      "width": 5.7
+    },
+    {
+      "key": "paintCount",
+      "label": "合计幅数",
+      "width": 5.7
+    }
+  ]
+}

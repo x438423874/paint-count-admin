@@ -77,6 +77,20 @@ const columns = [
     render: (row: any) => row._count?.items ?? row.items?.length ?? 0
   },
   {
+    key: 'syncMode',
+    title: '维护方式',
+    width: 120,
+    align: 'center' as const,
+    render: (row: any) =>
+      row.lockedByPriceRule ? (
+        <span title={`挂钩门店：${(row.priceRuleShopNames || []).join('、')}（请到门店管理-元价设置修改）`}>
+          <NTag type="warning" size="small">元价同步锁定</NTag>
+        </span>
+      ) : (
+        <NTag size="small">手工维护</NTag>
+      )
+  },
+  {
     key: 'shopCount',
     title: '关联门店',
     width: 100,
@@ -112,28 +126,30 @@ const columns = [
     key: 'operate',
     title: '操作',
     align: 'center' as const,
-    width: 160,
+    width: 150,
     render: (row: any) => (
       <div class="flex-center gap-8px">
         <NButton type="primary" ghost size="small" onClick={() => handleEdit(row)}>
           {{
-            icon: buttonIcon('mdi:pencil'),
-            default: () => '编辑'
+            icon: buttonIcon(row.lockedByPriceRule ? 'mdi:eye' : 'mdi:pencil'),
+            default: () => (row.lockedByPriceRule ? '查看' : '编辑')
           }}
         </NButton>
-        <NPopconfirm onPositiveClick={() => handleDelete(row.id)}>
-          {{
-            default: () => '确认删除此标准模板？',
-            trigger: () => (
-              <NButton type="error" ghost size="small">
-                {{
-                  icon: buttonIcon('mdi:trash-can'),
-                  default: () => '删除'
-                }}
-              </NButton>
-            )
-          }}
-        </NPopconfirm>
+        {!row.lockedByPriceRule && (
+          <NPopconfirm onPositiveClick={() => handleDelete(row.id)}>
+            {{
+              default: () => '确认删除此标准模板？',
+              trigger: () => (
+                <NButton type="error" ghost size="small">
+                  {{
+                    icon: buttonIcon('mdi:trash-can'),
+                    default: () => '删除'
+                  }}
+                </NButton>
+              )
+            }}
+          </NPopconfirm>
+        )}
       </div>
     )
   }
@@ -167,7 +183,7 @@ const columns = [
         :single-line="false"
         :pagination="false"
         :row-key="(row: any) => row.id"
-        :scroll-x="900"
+        :scroll-x="1020"
       >
         <template #empty>
           <EmptyState

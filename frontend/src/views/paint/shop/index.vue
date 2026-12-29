@@ -10,7 +10,7 @@ import {
   fetchStatisticsDashboard
 } from '@/service/api';
 import { buttonIcon } from '@/utils/icon-slot';
-import { canEdit, canManageShop, isSuperAdmin } from '@/utils/permission';
+import { canEdit, canManageShop, hasRole } from '@/utils/permission';
 import EmptyState from '@/components/common/EmptyState.vue';
 import DataTableCard from '@/components/paint/DataTableCard.vue';
 import FilterBar from '@/components/paint/FilterBar.vue';
@@ -28,8 +28,16 @@ import PriceRuleModal from './modules/price-rule-modal.vue';
 const allowManageShop = computed(() => canManageShop());
 // Excel配置/工单号规则：后端无独立权限点（仅校验在岗/门店数据范围），前端沿用可录单权限控制入口
 const allowEditShop = computed(() => canEdit());
-// 元价换算幅数标准：仅超管可配置（与后端 isSuperAdmin 校验一致）
-const allowPriceRule = computed(() => isSuperAdmin());
+// 门店元价设置：超管和管理员可配置（后端同样校验 ROLE_SUPER / R_SUPER / ROLE_ADMIN）
+const allowPriceRule = computed(() => hasRole('ROLE_SUPER', 'R_SUPER', 'ROLE_ADMIN'));
+
+function isPriceRuleShop(row: any): boolean {
+  try {
+    return Boolean(row?.priceRuleConfig && JSON.parse(row.priceRuleConfig)?.enabled);
+  } catch {
+    return false;
+  }
+}
 
 // ==================== 数据加载（门店数量少，拉全量后本地筛选 + 分页） ====================
 
@@ -232,6 +240,7 @@ const columns = computed(() => [
     title: '关联模板',
     minWidth: 190,
     render: (row: ShopRow) => {
+      if (!hasTemplate(row) && isPriceRuleShop(row)) return <TagMark label="元价配置（无需模板）" tone="green" />;
       if (!hasTemplate(row)) return <TagMark label="未关联模板" tone="orange" />;
       return (
         <div class="sp-cell">
@@ -283,12 +292,12 @@ const columns = computed(() => [
   {
     key: 'operate',
     title: '操作',
-    width: 220,
+    width: 300,
     align: 'right' as const,
     fixed: 'right' as const,
     render: (row: ShopRow) => (
       <div class="sp-actions">
-        {allowManageShop.value && !hasTemplate(row) && (
+        {allowManageShop.value && !hasTemplate(row) && !isPriceRuleShop(row) && (
           <NButton size="small" type="primary" class="cc-row-main" onClick={() => openTemplateModal(row)}>
             {{
               icon: buttonIcon('mdi:link-variant'),
@@ -301,6 +310,14 @@ const columns = computed(() => [
             {{
               icon: buttonIcon('mdi:pencil'),
               default: () => '编辑'
+            }}
+          </NButton>
+        )}
+        {allowPriceRule.value && (
+          <NButton size="small" type="primary" quaternary class="cc-link-btn" onClick={() => openPriceRuleModal(row)}>
+            {{
+              icon: buttonIcon('mdi:cash-multiple'),
+              default: () => '元价设置'
             }}
           </NButton>
         )}
@@ -431,7 +448,7 @@ const priceRuleShopName = ref('');
 
 function openPriceRuleModal(row: ShopRow) {
   if (!allowPriceRule.value) {
-    window.$message?.warning('仅超级管理员可配置元价换算');
+    window.$message?.warning('仅超级管理员或管理员可配置门店元价');
     return;
   }
   priceRuleShopId.value = row.id;
@@ -441,11 +458,8 @@ function openPriceRuleModal(row: ShopRow) {
 
 function buildActionItems(_row: ShopRow) {
   const items: { key: string; label: string; danger?: boolean; dividerBefore?: boolean }[] = [];
-  if (allowPriceRule.value) {
-    items.push({ key: 'priceRule', label: '元价换算' });
-  }
   if (allowEditShop.value) {
-    items.push({ key: 'orderNo', label: '工单号规则', dividerBefore: items.length > 0 });
+    items.push({ key: 'orderNo', label: '工单号规则' });
   }
   if (allowManageShop.value) {
     items.push({ key: 'excelTpl', label: 'Excel 模板', dividerBefore: items.length > 0 });

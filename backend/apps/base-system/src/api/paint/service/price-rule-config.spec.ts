@@ -144,6 +144,8 @@ describe('按元价换算幅数标准（V3 简化方案）', () => {
             priceRuleConfig: null,
           }),
           update: jest.fn().mockResolvedValue({}),
+          count: jest.fn().mockResolvedValue(0),
+          findMany: jest.fn().mockResolvedValue([]),
         },
         paintItemCategory: {
           findMany: jest.fn().mockImplementation(async ({ where }: any) => where.id.in.map((id: string) => ({ id }))),
@@ -154,14 +156,22 @@ describe('按元价换算幅数标准（V3 简化方案）', () => {
           deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
           create: jest.fn().mockResolvedValue({}),
         },
-        paintStandardTemplateItem: { upsert: jest.fn().mockResolvedValue({}) },
-        paintStandardTemplate: { create: jest.fn().mockResolvedValue({ id: 'new-tpl' }) },
+        paintStandardTemplateItem: {
+          upsert: jest.fn().mockResolvedValue({}),
+          deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
+          createMany: jest.fn().mockResolvedValue({ count: 1 }),
+        },
+        paintStandardTemplate: {
+          findUnique: jest.fn().mockResolvedValue({ id: 'tpl-yf' }),
+          findFirst: jest.fn().mockResolvedValue(null),
+          create: jest.fn().mockResolvedValue({ id: 'new-tpl' }),
+        },
         $transaction: jest.fn(async (fn: any) => fn(prisma)),
       };
       service = new PaintStandardService(prisma);
     });
 
-    it('保存配置只写门店 PaintStandard（不创建/写入模板），修改默认金额可重算系数', async () => {
+    it('启用价格换算挂钩同步部位与幅数到标准模板并绑定，修改默认金额可重算；关闭后不再写模板', async () => {
       const base = {
         enabled: true,
         basePaintPrice: 165,
@@ -179,15 +189,25 @@ describe('按元价换算幅数标准（V3 简化方案）', () => {
           update: expect.objectContaining({ coefficient: 1.0909 }),
         }),
       );
-      expect(prisma.paintStandardTemplateItem.upsert).not.toHaveBeenCalled();
-      expect(prisma.paintStandardTemplate.create).not.toHaveBeenCalled();
+      // 同步写入挂钩的标准模板项并绑定模板到门店
+      expect(prisma.paintStandardTemplateItem.deleteMany).toHaveBeenCalledWith({ where: { templateId: 'tpl-yf' } });
+      expect(prisma.paintStandardTemplateItem.createMany).toHaveBeenCalledWith({
+        data: expect.arrayContaining([
+          expect.objectContaining({ templateId: 'tpl-yf', categoryId: 'front_hood', coefficient: 1.0909 }),
+        ]),
+      });
+      expect(prisma.paintShop.update).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ standardTemplateId: 'tpl-yf' }) }),
+      );
       expect(prisma.paintStandard.deleteMany).toHaveBeenCalledWith({
         where: { shopId: 'shop-yf', categoryId: { notIn: ['front_hood', 'mudguard'] } },
       });
-      // 关闭价格换算时不清理门店已有系数
+      // 关闭价格换算时不清理门店已有系数、不再写模板
       prisma.paintStandard.deleteMany.mockClear();
+      prisma.paintStandardTemplateItem.deleteMany.mockClear();
       await service.savePriceConfigAndRecalc('shop-yf', { ...base, enabled: false });
       expect(prisma.paintStandard.deleteMany).not.toHaveBeenCalled();
+      expect(prisma.paintStandardTemplateItem.deleteMany).not.toHaveBeenCalled();
 
       prisma.paintStandard.upsert.mockClear();
       await service.savePriceConfigAndRecalc('shop-yf', { ...base, basePaintPrice: 170 });
@@ -319,19 +339,18 @@ describe('按元价换算幅数标准（V3 简化方案）', () => {
         ],
         modelRules: [{ categoryId: 'full_ext', keyword: '汉兰达', price: 2200 }],
       });
+      // 部位与系数统一走挂钩的标准模板，配置只附加赠送/忽略特殊漆/车型专属标记
       prisma.paintShop.findUnique.mockResolvedValueOnce({
         id: 'shop-yf',
         priceRuleConfig: rawConfig,
-        standardTemplate: null,
-        // 故意给错误的副本系数：价格模式不读 PaintStandard，必须返回配置算出的结果
-        standards: [
-          { id: 'bad1', categoryId: 'mudguard', coefficient: 99, category: { id: 'mudguard', name: '挡泥板', sortOrder: 1 } },
-        ],
+        standards: [],
+        standardTemplate: {
+          items: [
+            { id: 'ti1', categoryId: 'mudguard', coefficient: 0, newPartAddition: 0, specialPaintId: null, specialPaint: null, category: { id: 'mudguard', name: '挡泥板', sortOrder: 1 } },
+            { id: 'ti2', categoryId: 'full_ext', coefficient: 13.3333, newPartAddition: 0, specialPaintId: null, specialPaint: null, category: { id: 'full_ext', name: '全车外表', sortOrder: 2 } },
+          ],
+        },
       });
-      prisma.paintItemCategory.findMany.mockResolvedValueOnce([
-        { id: 'mudguard', name: '挡泥板', sortOrder: 1 },
-        { id: 'full_ext', name: '全车外表', sortOrder: 2 },
-      ]);
       prisma.paintWorkOrderItem = { groupBy: jest.fn().mockResolvedValue([]) };
 
       const res = await service.findShopCategoriesWithStandard('shop-yf');
