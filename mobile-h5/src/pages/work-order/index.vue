@@ -2,12 +2,12 @@
 import {
   batchSettleWorkOrders,
   batchUnsettleWorkOrders,
+  exportWorkOrderExcel,
   findDuplicateWorkOrders,
   getCategories,
   getWorkOrderPage,
-  getWorkOrderStatusCounts,
-  exportWorkOrderExcel,
   getWorkOrderSettlements,
+  getWorkOrderStatusCounts,
   mergeWorkOrders,
   ocrRecognizeImage,
   updateWorkOrder,
@@ -67,6 +67,7 @@ const searchForm = reactive({
   isRework: undefined as boolean | undefined,
   categoryId: '' as string,
   isNewPart: undefined as boolean | undefined,
+  isAdjustment: false as boolean,
 })
 
 // 门店走 dict store 共享缓存，全应用只请求一次（原为每页各自 getShopList）
@@ -228,6 +229,8 @@ function buildOrderParams(page: number, withCounts = page === 1) {
     params.categoryId = searchForm.categoryId
   if (searchForm.isNewPart !== undefined)
     params.isNewPart = searchForm.isNewPart
+  if (searchForm.isAdjustment)
+    params.isAdjustment = true
   return params
 }
 
@@ -473,6 +476,7 @@ function currentFilterKey() {
     searchForm.isRework ?? null,
     searchForm.categoryId,
     searchForm.isNewPart ?? null,
+    searchForm.isAdjustment,
   ])
 }
 
@@ -509,6 +513,7 @@ function resetFilter() {
   searchForm.isRework = undefined
   searchForm.categoryId = ''
   searchForm.isNewPart = undefined
+  searchForm.isAdjustment = false
   showFilterPopup.value = false
   reloadList()
 }
@@ -541,6 +546,8 @@ const filterCount = computed(() => {
     n++
   if (searchForm.isNewPart !== undefined)
     n++
+  if (searchForm.isAdjustment)
+    n++
   return n
 })
 
@@ -560,6 +567,8 @@ const activeFilterChips = computed(() => {
   }
   if (searchForm.isNewPart !== undefined)
     chips.push({ key: 'newPart', label: '仅新件' })
+  if (searchForm.isAdjustment)
+    chips.push({ key: 'adjustment', label: '仅调整单' })
   return chips
 })
 
@@ -586,6 +595,9 @@ function removeFilterChip(key: string) {
     case 'newPart':
       searchForm.isNewPart = undefined
       break
+    case 'adjustment':
+      searchForm.isAdjustment = false
+      break
   }
   reloadList()
 }
@@ -597,6 +609,7 @@ function clearAllFilters() {
   searchForm.isRework = undefined
   searchForm.categoryId = ''
   searchForm.isNewPart = undefined
+  searchForm.isAdjustment = false
   searchForm.shopId = shops.value.length === 1 ? shops.value[0].id : ''
   searchForm.status = ''
   activeStatus.value = 0
@@ -1242,7 +1255,9 @@ onActivated(() => {
   <div class="order-page">
     <!-- 顶部标题 + 右上「⋯」 -->
     <div class="page-head">
-      <h1 class="cc-h1">工单</h1>
+      <h1 class="cc-h1">
+        工单
+      </h1>
       <button
         v-if="moreActions.length"
         type="button"
@@ -1573,6 +1588,29 @@ onActivated(() => {
         </div>
         <div class="filter-group">
           <div class="fg-title">
+            调整单
+          </div>
+          <div class="fg-opts">
+            <button
+              type="button"
+              class="fg-opt"
+              :class="{ on: !searchForm.isAdjustment }"
+              @click="searchForm.isAdjustment = false"
+            >
+              全部工单
+            </button>
+            <button
+              type="button"
+              class="fg-opt"
+              :class="{ on: searchForm.isAdjustment }"
+              @click="searchForm.isAdjustment = true"
+            >
+              仅看调整单
+            </button>
+          </div>
+        </div>
+        <div class="filter-group">
+          <div class="fg-title">
             部位
           </div>
           <div class="fg-opts">
@@ -1727,9 +1765,9 @@ onActivated(() => {
             stroke-width="6"
           />
           <div class="progress-stats">
-            <span class="ps ok">成功 {{ batchOcrProgress.success }}</span>
-            <span class="ps fail">失败 {{ batchOcrProgress.failed }}</span>
-            <span class="ps skip">跳过 {{ batchOcrProgress.skipped }}</span>
+            <span class="ok ps">成功 {{ batchOcrProgress.success }}</span>
+            <span class="fail ps">失败 {{ batchOcrProgress.failed }}</span>
+            <span class="skip ps">跳过 {{ batchOcrProgress.skipped }}</span>
           </div>
         </div>
         <div v-if="batchOcrResult" class="batch-ocr-result">

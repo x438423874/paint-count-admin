@@ -9,7 +9,7 @@ import type { EnhancedRouteLocation } from './types'
 import { useRouteCacheStore, useUserStore } from '@/stores'
 
 import { clearToken, isLogin, isTokenExpired } from '@/utils/auth'
-import { ensureMyPerms, hasPerm, isPermsReady } from '@/utils/permission'
+import { ensureMyPerms, hasPerm, isPermsReady, isSuperAdmin } from '@/utils/permission'
 import setPageTitle from '@/utils/set-page-title'
 
 NProgress.configure({ showSpinner: true, parent: '#app' })
@@ -65,6 +65,13 @@ router.beforeEach(async (to: EnhancedRouteLocation) => {
     // 每次已登录导航都确保权限点已就绪：刷新后本地已持久化 userInfo 时不会重新走 info()，
     // 必须在这里补拉 my-perms，否则权限判断会退回角色码（管理端改权限后 H5 不生效）
     await ensureMyPerms()
+
+    // 管理中心（/manage/*）仅超级管理员可用：非超管即使手输 URL 也拦截回首页
+    if (to.path.startsWith('/manage/') && !isSuperAdmin()) {
+      showToast({ message: '仅超级管理员可使用管理功能', forbidClick: true })
+      router.replace({ name: 'Home' })
+      return
+    }
 
     // 页面级权限校验（权限点与后端 Casbin 同一口径；加载失败宽松放行，API 层兜底）
     const requiredPerms = PAGE_PERMS[to.path]

@@ -7,16 +7,37 @@
  */
 import type { CreateWorkOrderItemDto, PaintSpecialPaint, PaintStandard } from '@/api/types/paint'
 
+/** 车型专属系数匹配（命中时返回调整后的系数对象，未命中返回原 standard） */
+export function resolveStandardForCarModel(
+  standard: PaintStandard | undefined,
+  carModel?: string | null,
+): PaintStandard | undefined {
+  if (!standard || !carModel)
+    return standard
+  const list = (standard as any).modelCoefficients
+  if (!Array.isArray(list) || !list.length)
+    return standard
+  const cm = String(carModel).replace(/\s+/g, '').toLowerCase()
+  if (!cm)
+    return standard
+  const hit = list.find((m: any) => m?.keyword && cm.includes(String(m.keyword).replace(/\s+/g, '').toLowerCase()))
+  if (!hit)
+    return standard
+  return { ...standard, coefficient: Number(hit.coefficient) || 0, newPartAddition: 0 }
+}
+
 /** 计算单个部位项目的自动幅数（未手动覆盖时使用） */
 export function computeItemPaintCount(
   item: Pick<CreateWorkOrderItemDto, 'quantity' | 'newPartQuantity' | 'specialPaintId'>,
   standard: PaintStandard | undefined,
   specialPaints: PaintSpecialPaint[],
+  carModel?: string | null,
 ): number {
-  if (!item.quantity || item.quantity <= 0 || !standard)
+  const effective = resolveStandardForCarModel(standard, carModel)
+  if (!item.quantity || item.quantity <= 0 || !effective)
     return 0
-  const coefficient = Number(standard.coefficient) || 0
-  const newPartAddition = Number(standard.newPartAddition) || 0
+  const coefficient = Number(effective.coefficient) || 0
+  const newPartAddition = Number(effective.newPartAddition) || 0
   let specialMultiplier = 1
   if (item.specialPaintId) {
     const sp = specialPaints.find(s => s.id === item.specialPaintId)
@@ -35,6 +56,7 @@ export function computeTotalPaintCount(
   items: CreateWorkOrderItemDto[],
   standards: PaintStandard[],
   specialPaints: PaintSpecialPaint[],
+  carModel?: string | null,
 ): number {
   return items.reduce((sum, item) => {
     if (!item.quantity || item.quantity <= 0)
@@ -45,7 +67,7 @@ export function computeTotalPaintCount(
       return sum + (Number.isFinite(override) ? override : 0)
     }
     const std = standards.find(s => s.categoryId === item.categoryId)
-    return sum + computeItemPaintCount(item, std, specialPaints)
+    return sum + computeItemPaintCount(item, std, specialPaints, carModel)
   }, 0)
 }
 
@@ -65,6 +87,13 @@ export function normalizeOverridePaintCount(item: CreateWorkOrderItemDto): void 
   if (item.overridePaintCount !== undefined && item.overridePaintCount !== null) {
     item.overridePaintCount = Number(Number(item.overridePaintCount).toFixed(2))
   }
+}
+
+/** 通用幅数格式化：先收敛到两位小数避免浮点尾差，再去尾零（如 1.20 → "1.2"，862.70 → "862.7"） */
+export function formatPaintCount(value?: number | string | null): string {
+  const n = Number(value ?? 0)
+  const safe = Number.isFinite(n) ? n : 0
+  return String(Math.round(safe * 100) / 100)
 }
 
 /**

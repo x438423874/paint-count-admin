@@ -10,7 +10,7 @@ import {
   fetchStatisticsDashboard
 } from '@/service/api';
 import { buttonIcon } from '@/utils/icon-slot';
-import { canEdit, canManageShop } from '@/utils/permission';
+import { canEdit, canManageShop, isSuperAdmin } from '@/utils/permission';
 import EmptyState from '@/components/common/EmptyState.vue';
 import DataTableCard from '@/components/paint/DataTableCard.vue';
 import FilterBar from '@/components/paint/FilterBar.vue';
@@ -22,11 +22,14 @@ import TagMark from '@/components/paint/TagMark.vue';
 import OrderNoRulesModal from '../components/order-no-rules-modal.vue';
 import ExcelTemplateBindModal from '../components/excel-template-bind-modal.vue';
 import ShopOperateDrawer from './modules/shop-operate-drawer.vue';
+import PriceRuleModal from './modules/price-rule-modal.vue';
 
 // 权限控制：门店的创建/编辑/删除仅超管可操作（后端写接口同样以 isSuperAdmin 兜底）
 const allowManageShop = computed(() => canManageShop());
 // Excel配置/工单号规则：后端无独立权限点（仅校验在岗/门店数据范围），前端沿用可录单权限控制入口
 const allowEditShop = computed(() => canEdit());
+// 元价换算幅数标准：仅超管可配置（与后端 isSuperAdmin 校验一致）
+const allowPriceRule = computed(() => isSuperAdmin());
 
 // ==================== 数据加载（门店数量少，拉全量后本地筛选 + 分页） ====================
 
@@ -422,10 +425,27 @@ function openExcelTemplateModal(row: ShopRow) {
 
 // ==================== 行操作 ====================
 
+const priceRuleVisible = ref(false);
+const priceRuleShopId = ref('');
+const priceRuleShopName = ref('');
+
+function openPriceRuleModal(row: ShopRow) {
+  if (!allowPriceRule.value) {
+    window.$message?.warning('仅超级管理员可配置元价换算');
+    return;
+  }
+  priceRuleShopId.value = row.id;
+  priceRuleShopName.value = row.name;
+  priceRuleVisible.value = true;
+}
+
 function buildActionItems(_row: ShopRow) {
   const items: { key: string; label: string; danger?: boolean; dividerBefore?: boolean }[] = [];
+  if (allowPriceRule.value) {
+    items.push({ key: 'priceRule', label: '元价换算' });
+  }
   if (allowEditShop.value) {
-    items.push({ key: 'orderNo', label: '工单号规则' });
+    items.push({ key: 'orderNo', label: '工单号规则', dividerBefore: items.length > 0 });
   }
   if (allowManageShop.value) {
     items.push({ key: 'excelTpl', label: 'Excel 模板', dividerBefore: items.length > 0 });
@@ -446,7 +466,9 @@ async function handleDelete(row: ShopRow) {
 }
 
 function handleActionSelect(key: string, row: ShopRow) {
-  if (key === 'excelTpl') {
+  if (key === 'priceRule') {
+    openPriceRuleModal(row);
+  } else if (key === 'excelTpl') {
     openExcelTemplateModal(row);
   } else if (key === 'orderNo') {
     openOrderNoRulesEditor(row);
@@ -698,6 +720,13 @@ const templateRules = [
       :shop-id="excelTplModal.shopId"
       :shop-name="excelTplModal.shopName"
       :current-template-id="excelTplModal.currentTemplateId"
+      @submitted="loadShops"
+    />
+
+    <PriceRuleModal
+      v-model:show="priceRuleVisible"
+      :shop-id="priceRuleShopId"
+      :shop-name="priceRuleShopName"
       @submitted="loadShops"
     />
   </div>

@@ -6,6 +6,7 @@ import {
   deleteWorkOrder,
   deleteWorkOrderImage,
   fetchOrderNoRules,
+  fetchPaintVehiclePage,
   fetchVehicleByPlate,
   fetchWorkOrderLogs,
   getCategoryFrequency,
@@ -24,7 +25,7 @@ import type { CreateWorkOrderItemDto, PaintSpecialPaint, PaintStandard, PaintVeh
 import { compressImage } from '@/utils/image-compress'
 import { resolveImageUrl } from '@/utils/image-url'
 import { phoneRegex, plateNumberRegex } from '@/utils/validators'
-import { computeTotalPaintCount, formatAutoPaintCount, getPaintDecimalLength, normalizeOverridePaintCount } from '@/utils/paint-count'
+import { computeTotalPaintCount, formatAutoPaintCount, getPaintDecimalLength, normalizeOverridePaintCount, resolveStandardForCarModel } from '@/utils/paint-count'
 import { applyOcrFields } from '@/utils/ocr-fields'
 import {
   addEditItemNewPart,
@@ -33,7 +34,6 @@ import {
   formatLogTime,
   formatSpecialPaintName,
   getItemAutoPaintCount,
-  getItemNewPartAddition,
   isAbnormalStatus,
   isAuditedStatus,
   isPaintOverridden,
@@ -285,10 +285,18 @@ function onEditSettlementMonthConfirm({ selectedValues }: { selectedValues: stri
 }
 
 // 编辑用的标准
+const VIN_SUFFIX_PLATE_RE = /^[A-Z0-9]{6,8}$/
+const editShopPriceCfg = computed<Record<string, any>>(() => {
+  const raw = (shops.value.find(s => s.id === order.value?.shopId) as any)?.priceRuleConfig
+  try { return raw ? JSON.parse(raw) : {} } catch { return {} }
+})
+const editAllowVinSuffixPlate = computed(() => Boolean(editShopPriceCfg.value.allowVinSuffixPlate))
 const editStandards = ref<PaintStandard[]>([])
 const specialPaints = ref<PaintSpecialPaint[]>([])
 // 编辑模式下的总幅数（项目 + 标准 + 特殊车漆）
-const editTotalPaintCount = computed(() => computeTotalPaintCount(editForm.items, editStandards.value, specialPaints.value))
+const editIgnoreSpecialPaint = computed(() => editStandards.value.some(s => (s as any).ignoreSpecialPaint))
+const editEffectiveSpecialPaints = computed(() => (editIgnoreSpecialPaint.value ? [] : specialPaints.value))
+const editTotalPaintCount = computed(() => computeTotalPaintCount(editForm.items, editStandards.value, editEffectiveSpecialPaints.value, editForm.carModel))
 const showCategoryPicker = ref(false)
 const editingItemIndex = ref(-1)
 /** 添加部位后短暂高亮的项目卡下标（滚动定位用） */
@@ -310,10 +318,13 @@ const categoryColumns = computed(() => {
     .filter((_, idx) => idx !== editingItemIndex.value)
     .map(i => i.categoryId)
     .filter(Boolean) as string[])
+  function formatPartCoefficient(val: unknown) {
+    return Number((Number(val) || 0).toFixed(2)).toString()
+  }
   return editStandards.value
     .filter(s => !selectedIds.has(s.categoryId) || s.categoryId === currentCategoryId)
     .map(s => ({
-      text: `${s.category?.name || s.alias || s.categoryId} (${Number(s.coefficient).toFixed(1)}幅)`,
+      text: `${s.category?.name || s.alias || s.categoryId} (${formatPartCoefficient(resolveStandardForCarModel(s, editForm.carModel).coefficient)}幅)`,
       value: s.categoryId,
     }))
 })
@@ -648,6 +659,34 @@ function initEditForm(source: PaintWorkOrder) {
 async function lookupVehicle(plate: string, overwrite = false) {
   const normalized = (plate || '').trim().toUpperCase()
   if (!normalized || !plateNumberRegex.test(normalized)) {
+    if (normalized && editAllowVinSuffixPlate.value && VIN_SUFFIX_PLATE_RE.test(normalized)) {
+      vehicleLookingUp.value = true
+      try {
+        const pageData = await fetchPaintVehiclePage({ vin: normalized, current: 1, size: 50 })
+        if ((editForm.plateNumber || '').trim().toUpperCase() !== normalized) return
+        const plates = new Set<string>()
+        for (const v of pageData?.records || []) {
+          const rawVin = String(v.vin || '').replace(/\*/g, '').toUpperCase()
+          const plateOk = plateNumberRegex.test(v.plateNumber)
+          const vinOk = v.vin?.includes('*') ? rawVin.endsWith(normalized.slice(-6)) : rawVin.endsWith(normalized)
+          if (plateOk && vinOk) plates.add(v.plateNumber.toUpperCase())
+        }
+        if (plates.size === 1) {
+          const hitPlate = [...plates][0]
+          editForm.plateNumber = hitPlate
+          showNotify({ type: 'success', message: `已按车架尾号匹配到车辆：${hitPlate}` })
+          await lookupVehicle(hitPlate, overwrite)
+          return
+        }
+        if (plates.size > 1) {
+          showNotify({ type: 'warning', message: '该尾号匹配到多台车辆，请核对完整车牌' })
+        }
+      } catch {
+        // 保留原输入
+      } finally {
+        vehicleLookingUp.value = false
+      }
+    }
     vehicleFound.value = null
     vehicleMatchedFields.value = []
     return
@@ -838,7 +877,7 @@ async function loadEditStandards() {
     return
   try {
     const res = await getShopCategoriesWithStandard(order.value.shopId)
-    editStandards.value = (res as any as PaintStandard[]).filter(s => Number(s.coefficient) > 0)
+    editStandards.value = (res as any as PaintStandard[]).filter(s => Number(s.coefficient) > 0 || (s as any).isGift)
     // 清理与自动计算值一致的 overridePaintCount
     editForm.items.forEach((item) => {
       if (item.overridePaintCount !== undefined && item.overridePaintCount !== null && item.categoryId) {
@@ -1224,11 +1263,13 @@ async function saveEdit() {
     return
   }
 
-  // 校验车牌号
+  // 校验车牌号（开启车架尾号兼容的门店允许 6~8 位纯字母数字尾号）
   if (editForm.plateNumber && editForm.plateNumber.trim()) {
     editForm.plateNumber = editForm.plateNumber.trim().toUpperCase()
-    if (!plateNumberRegex.test(editForm.plateNumber)) {
-      editPlateNumberError.value = '车牌号格式不正确（普通7位/新能源8位，临牌以"临"结尾）'
+    if (!plateNumberRegex.test(editForm.plateNumber) && !(editAllowVinSuffixPlate.value && VIN_SUFFIX_PLATE_RE.test(editForm.plateNumber))) {
+      editPlateNumberError.value = editAllowVinSuffixPlate.value
+        ? '车牌格式不正确；车架尾号请输 6~8 位字母数字（不带省份汉字）'
+        : '车牌号格式不正确（普通7位/新能源8位，临牌以"临"结尾）'
       showNotify({ type: 'warning', message: editPlateNumberError.value })
       void scrollToField('plate')
       return
@@ -1728,7 +1769,7 @@ function removePendingUpload(index: number) {
 // 编辑模式下的总幅数和部位数
 /** 获取编辑模式下单个 item 的自动计算幅数 */
 function getEditItemAutoPaintCount(item: CreateWorkOrderItemDto): number {
-  return getItemAutoPaintCount(item, editStandards.value, specialPaints.value)
+  return getItemAutoPaintCount(item, editStandards.value, editEffectiveSpecialPaints.value, editForm.carModel)
 }
 
 // 幅数小数位控制：默认显示1位小数，聚焦输入时允许输入2位小数
@@ -1741,17 +1782,18 @@ function onPaintCountBlur(item: CreateWorkOrderItemDto) {
 
 /** 本店该部位的新件加成（>0 才显示新件输入） */
 function editItemNewPartAddition(item: CreateWorkOrderItemDto) {
-  return getItemNewPartAddition(item, editStandards.value)
+  const std = resolveStandardForCarModel(editStandards.value.find(s => s.categoryId === item.categoryId), editForm.carModel)
+  return Number(std?.newPartAddition) || 0
 }
 
 /** 幅数算式说明：系数×数量 + 新件加成，再乘特殊车漆倍率 */
 function editItemFormula(item: CreateWorkOrderItemDto) {
-  return buildItemFormula(item, editStandards.value, specialPaints.value)
+  return buildItemFormula(item, editStandards.value, editEffectiveSpecialPaints.value, editForm.carModel)
 }
 
 /** 项目卡底部行：有特殊车漆可选、手改幅数、或存在新件/车漆加成说明时才显示 */
 function showEditItemFoot(item: CreateWorkOrderItemDto) {
-  return shouldShowItemFoot(item, editStandards.value, specialPaints.value)
+  return shouldShowItemFoot(item, editStandards.value, editEffectiveSpecialPaints.value)
 }
 
 // 特殊车漆选项（编辑模式）
@@ -1988,8 +2030,8 @@ onMounted(async () => {
           <!-- 车牌号 -->
           <div class="on-field-group">
             <div class="on-field-label">
-              <span>车牌号</span>
-              <span class="on-field-hint">7 位 · 新能源 8 位 · 临牌带「临」</span>
+              <span>{{ editAllowVinSuffixPlate ? '车牌 / 车架尾号' : '车牌号' }}</span>
+              <span class="on-field-hint">{{ editAllowVinSuffixPlate ? '完整车牌或车架尾号 6~8 位' : '7 位 · 新能源 8 位 · 临牌带「临」' }}</span>
             </div>
             <div class="on-field">
               <input
@@ -2154,7 +2196,7 @@ onMounted(async () => {
 
               <div v-if="showEditItemFoot(item)" class="ei-foot">
                 <button
-                  v-if="specialPaints.length > 0 && item.quantity > 0"
+                  v-if="!editIgnoreSpecialPaint && specialPaints.length > 0 && item.quantity > 0"
                   type="button"
                   class="ei-special-chip"
                   :class="{ on: Boolean(item.specialPaintId) }"
@@ -2522,6 +2564,7 @@ onMounted(async () => {
         v-model:show="showAddPartPicker"
         :standards="editStandards"
         :selected-ids="editSelectedCategoryIds"
+        :car-model="editForm.carModel"
         :images="pickerImages"
         :frequencies="partFrequencies"
         @confirm="onCategoryMultiConfirm"

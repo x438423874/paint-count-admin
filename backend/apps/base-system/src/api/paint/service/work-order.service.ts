@@ -28,6 +28,15 @@ import {
 import { PaintImageService } from './paint-image.service';
 import { PaintStatsCache } from './paint-stats-cache';
 import { PaintVehicleService, type VehicleFieldKey } from './paint-vehicle.service';
+import {
+  assertValidPlateOrSuffix,
+  buildAutoOrderNoBase,
+  computeEffectiveCoefficient,
+  findModelCoefficient,
+  isVinSuffixPlate,
+  parseShopPriceRuleConfig,
+  type ShopPriceRuleConfig,
+} from './price-rule-config';
 
 
 interface OrderItemCreateData {
@@ -62,7 +71,9 @@ export class WorkOrderService {
    * 历史实现只读标准模板，导致在「门店标准」页维护的门店专属系数对幅数计算完全不生效
    * （页面上改了系数，工单算出来的幅数却没变）。这里先以模板为基线，再用门店标准覆盖。
    */
-  private async getShopTemplateItemMap(shopId: string): Promise<Map<string, { coefficient: number; newPartAddition: number }>> {
+  private async getShopTemplateItemMap(
+    shopId: string,
+  ): Promise<{ itemMap: Map<string, { coefficient: number; newPartAddition: number }>; priceConfig: ShopPriceRuleConfig }> {
     const shop = await this.prisma.paintShop.findUnique({
       where: { id: shopId },
       include: {
@@ -74,21 +85,32 @@ export class WorkOrderService {
     });
 
     const map = new Map<string, { coefficient: number; newPartAddition: number }>();
-    // 1) 基线：标准模板
+    const priceConfig = parseShopPriceRuleConfig(shop?.priceRuleConfig);
+    if (priceConfig.enabled) {
+      // 启用价格换算：算幅系数直接由元价配置现场计算（唯一权威源，不读模板或 PaintStandard 副本）
+      for (const it of priceConfig.items) {
+        map.set(it.categoryId, {
+          coefficient: computeEffectiveCoefficient(it, priceConfig.basePaintPrice),
+          newPartAddition: 0,
+        });
+      }
+      return { itemMap: map, priceConfig };
+    }
+
+    // 普通门店：标准模板基线 + 门店专属标准覆盖
     for (const item of shop?.standardTemplate?.items || []) {
       map.set(item.categoryId, {
         coefficient: Number(item.coefficient),
         newPartAddition: Number(item.newPartAddition),
       });
     }
-    // 2) 覆盖：门店专属标准
     for (const std of (shop as any)?.standards || []) {
       map.set(std.categoryId, {
         coefficient: Number(std.coefficient),
         newPartAddition: Number(std.newPartAddition ?? 0),
       });
     }
-    return map;
+    return { itemMap: map, priceConfig };
   }
 
   /** 门店历史部位频次：categoryId -> 出现次数（用于手动选部位下拉按常用排序） */
@@ -160,7 +182,12 @@ export class WorkOrderService {
     items: WorkOrderItemDto[],
     templateItemMap: Map<string, { coefficient: number; newPartAddition: number }>,
     specialPaintMap: Map<string, { id: string; multiplier: number }>,
+    priceConfig?: ShopPriceRuleConfig,
+    carModel?: string | null,
   ): OrderItemCreateData[] {
+    const enabledPriceConfig = priceConfig?.enabled ? priceConfig : undefined;
+    const ignoreSpecialPaint = Boolean(enabledPriceConfig?.ignoreSpecialPaint);
+
     return items.map(item => {
       const qty = Number(item.quantity ?? 1);
       const newQty = Number(item.newPartQuantity ?? 0);
@@ -175,9 +202,11 @@ export class WorkOrderService {
           throw new BadRequestException('覆盖幅数超出允许范围');
         }
       }
+
+      const effectiveSpecialPaintId = ignoreSpecialPaint ? null : item.specialPaintId;
       // 手动覆盖幅数：直接使用用户指定的值，跳过自动计算
       if (item.overridePaintCount !== undefined && item.overridePaintCount !== null) {
-        const specialPaint = item.specialPaintId ? specialPaintMap.get(item.specialPaintId) : null;
+        const specialPaint = effectiveSpecialPaintId ? specialPaintMap.get(effectiveSpecialPaintId) : null;
         const specialPaintId = specialPaint ? specialPaint.id : null;
         const specialPaintMultiplier = specialPaint ? specialPaint.multiplier : null;
 
@@ -191,11 +220,13 @@ export class WorkOrderService {
         };
       }
 
+      // 车型专属价格（如全车喷漆按车型一口价/台）优先于部位默认系数；未命中则用门店生效系数
+      const modelCoefficient = findModelCoefficient(enabledPriceConfig, item.categoryId, carModel);
       const templateItem = templateItemMap.get(item.categoryId);
-      const coefficient = templateItem?.coefficient ?? 0;
-      const newPartAddition = templateItem?.newPartAddition ?? 0;
+      const coefficient = modelCoefficient !== undefined ? modelCoefficient : templateItem?.coefficient ?? 0;
+      const newPartAddition = modelCoefficient !== undefined ? 0 : templateItem?.newPartAddition ?? 0;
 
-      const specialPaint = item.specialPaintId ? specialPaintMap.get(item.specialPaintId) : null;
+      const specialPaint = effectiveSpecialPaintId ? specialPaintMap.get(effectiveSpecialPaintId) : null;
       const specialPaintMultiplier = specialPaint ? specialPaint.multiplier : null;
       const specialPaintId = specialPaint ? specialPaint.id : null;
 
@@ -317,11 +348,11 @@ export class WorkOrderService {
         throw new BadRequestException('不能重复选择同一部位');
       }
 
-      const [templateItemMap, specialPaintMap] = await Promise.all([
+      const [{ itemMap: templateItemMap, priceConfig }, specialPaintMap] = await Promise.all([
         this.getShopTemplateItemMap(dto.shopId),
         this.getSpecialPaintMap(dto.items.map(i => i.specialPaintId).filter((id): id is string => Boolean(id))),
       ]);
-      itemsData.push(...this.calculateItemsPaintCount(dto.items, templateItemMap, specialPaintMap));
+      itemsData.push(...this.calculateItemsPaintCount(dto.items, templateItemMap, specialPaintMap, priceConfig, dto.carModel));
       totalPaintCount = this.sumPaintCount(itemsData);
     } else if (typeof dto.importTotalPaintCount === 'number' && Number.isFinite(dto.importTotalPaintCount)) {
       // 幅数汇总表（如「盛通别克油漆幅数」）：无明细部位列，直接以副数列作为总幅数
@@ -337,14 +368,46 @@ export class WorkOrderService {
     const orderStatus: PaintOrderStatus = (isAdjustment ? 'AUDITED' : 'PENDING') as PaintOrderStatus;
     const finalSettlementMonth = resolveOrderSettlementMonth(dto.settlementMonth, orderDateObj);
     if (finalSettlementMonth) await this.sealService.assertNotSealed(dto.shopId, finalSettlementMonth);
+    const shopBaseInfo = await this.prisma.paintShop.findUnique({
+      where: { id: dto.shopId },
+      select: { code: true, priceRuleConfig: true },
+    });
+    const shopPriceCfg = parseShopPriceRuleConfig(shopBaseInfo?.priceRuleConfig);
+    if (shopPriceCfg.allowVinSuffixPlate) {
+      assertValidPlateOrSuffix(dto.plateNumber, true);
+    }
     const created = await this.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+      // 车架尾号兼容：开启 allowVinSuffixPlate 时，若填的是 6~8 位纯字母数字尾号且系统内完整 VIN 唯一匹配，自动换成完整车牌
+      let finalPlate = dto.plateNumber === undefined ? undefined : normalizePlateNumber(dto.plateNumber).slice(0, 50);
+      let finalVin = dto.vin;
+      let finalCarModel = dto.carModel;
+      if (finalPlate && shopPriceCfg.allowVinSuffixPlate && isVinSuffixPlate(finalPlate)) {
+        const candidates = await tx.paintVehicle.findMany({
+          where: { vin: { endsWith: finalPlate } },
+          select: { plateNumber: true, vin: true, carModel: true },
+          take: 20,
+        });
+        const fullVehicles = new Map<string, { vin: string | null; carModel: string | null }>();
+        for (const c of candidates) {
+          if (/^[\u4e00-\u9fa5]/.test(c.plateNumber)) {
+            fullVehicles.set(c.plateNumber, { vin: c.vin, carModel: c.carModel });
+          }
+        }
+        if (fullVehicles.size === 1) {
+          const [matchedPlate, info] = [...fullVehicles.entries()][0];
+          finalPlate = matchedPlate;
+          if (!finalVin && info.vin) finalVin = info.vin;
+          if (!finalCarModel && info.carModel) finalCarModel = info.carModel;
+        }
+      }
+
       // 按车牌号 upsert 车辆主数据（自动沉淀，全局唯一）
       let vehicleId: string | undefined;
-      if (dto.plateNumber && dto.plateNumber.trim()) {
+      if (finalPlate && finalPlate.trim()) {
         vehicleId = await this.vehicleService.upsertByPlateWithTx(tx, {
-          plateNumber: normalizePlateNumber(dto.plateNumber).slice(0, 50),
-          vin: dto.vin || undefined,
-          carModel: dto.carModel || undefined,
+          plateNumber: finalPlate,
+          vin: finalVin || undefined,
+          carModel: finalCarModel || undefined,
           brand: dto.brand || undefined,
           customerName: dto.customerName || undefined,
           phone: dto.phone || undefined,
@@ -352,16 +415,22 @@ export class WorkOrderService {
         }, dto.shopId, orderDateObj ?? undefined);
       }
 
-      const orderNo = dto.orderNo || null;
+      let orderNo = dto.orderNo?.trim() || null;
+      if (!orderNo && shopPriceCfg.autoGenerateOrderNo) {
+        orderNo = await this.nextUniqueAutoOrderNo(
+          tx,
+          buildAutoOrderNoBase(orderDateObj, finalPlate, shopBaseInfo?.code),
+        );
+      }
       const order = await tx.paintWorkOrder.create({
         data: {
           orderNo,
           shopId: dto.shopId,
           orderDate: orderDateObj,
           settlementMonth: finalSettlementMonth,
-          carModel: dto.carModel,
-          plateNumber: dto.plateNumber === undefined ? undefined : normalizePlateNumber(dto.plateNumber).slice(0, 50),
-          vin: dto.vin,
+          carModel: finalCarModel,
+          plateNumber: finalPlate,
+          vin: finalVin,
           brand: dto.brand,
           customerName: dto.customerName,
           phone: dto.phone,
@@ -404,6 +473,12 @@ export class WorkOrderService {
 
     // 已审核（含已结算、异常）的工单只允许修正 OCR 基础字段或返工标记，不能修改项目、门店、结算月份等
     this.assertMonthFormat(dto.settlementMonth);
+    if (dto.plateNumber !== undefined) {
+      const shopRow = await this.prisma.paintShop.findUnique({ where: { id: existing.shopId }, select: { priceRuleConfig: true } });
+      if (parseShopPriceRuleConfig(shopRow?.priceRuleConfig).allowVinSuffixPlate) {
+        assertValidPlateOrSuffix(dto.plateNumber, true);
+      }
+    }
     if ((existing.status === 'SETTLED' || existing.status === 'VOID') && (dto.isRework !== undefined || dto.reworkRemark !== undefined)) {
       throw new BadRequestException('已结算或已作废工单不允许修改返工标记');
     }
@@ -440,9 +515,30 @@ export class WorkOrderService {
       isAdjustment: dto.isAdjustment,
     };
 
-    // 支持编辑工单号（OCR识别可能有误）
+    // 支持编辑工单号（OCR识别可能有误）；开启无单号自动生成的门店留空时保留原编号或按规则补号
     if (dto.orderNo !== undefined) {
-      updateData.orderNo = dto.orderNo;
+      const trimmedOrderNo = (dto.orderNo || '').trim();
+      if (trimmedOrderNo) {
+        updateData.orderNo = trimmedOrderNo;
+      } else {
+        const targetShopBase = await this.prisma.paintShop.findUnique({
+          where: { id: dto.shopId || existing.shopId },
+          select: { code: true, priceRuleConfig: true },
+        });
+        const cfg = parseShopPriceRuleConfig(targetShopBase?.priceRuleConfig);
+        if (cfg.autoGenerateOrderNo) {
+          updateData.orderNo = existing.orderNo || (await this.nextUniqueAutoOrderNo(
+            this.prisma,
+            buildAutoOrderNoBase(
+              dto.orderDate !== undefined ? (dto.orderDate ? new Date(dto.orderDate) : null) : existing.orderDate,
+              dto.plateNumber !== undefined ? dto.plateNumber : existing.plateNumber,
+              targetShopBase?.code,
+            ),
+          ));
+        } else {
+          updateData.orderNo = dto.orderNo;
+        }
+      }
     }
 
     // 支持编辑工单日期
@@ -487,11 +583,12 @@ export class WorkOrderService {
         }
 
         if (dto.items.length) {
-          const [templateItemMap, specialPaintMap] = await Promise.all([
+          const [{ itemMap: templateItemMap, priceConfig }, specialPaintMap] = await Promise.all([
             this.getShopTemplateItemMap(existing.shopId),
             this.getSpecialPaintMap(dto.items.map(i => i.specialPaintId).filter((id): id is string => Boolean(id))),
           ]);
-          calculatedItems = this.calculateItemsPaintCount(dto.items, templateItemMap, specialPaintMap);
+          const carModel = dto.carModel !== undefined ? dto.carModel : existing.carModel;
+          calculatedItems = this.calculateItemsPaintCount(dto.items, templateItemMap, specialPaintMap, priceConfig, carModel);
         } else {
           // 显式传空数组表示清空全部部位，总幅数归零
           calculatedItems = [];
@@ -1141,11 +1238,11 @@ export class WorkOrderService {
       throw new BadRequestException('不能重复选择同一部位');
     }
 
-    const [templateItemMap, specialPaintMap] = await Promise.all([
+    const [{ itemMap: templateItemMap, priceConfig }, specialPaintMap] = await Promise.all([
       this.getShopTemplateItemMap(order.shopId),
       this.getSpecialPaintMap(items.map(i => i.specialPaintId).filter((id): id is string => Boolean(id))),
     ]);
-    const calculatedItems = this.calculateItemsPaintCount(items, templateItemMap, specialPaintMap);
+    const calculatedItems = this.calculateItemsPaintCount(items, templateItemMap, specialPaintMap, priceConfig, order.carModel);
     const itemsData: ItemDataWithOrderId[] = calculatedItems.map(item => ({ orderId, ...item }));
     const addedPaintCount = this.sumPaintCount(calculatedItems);
 
@@ -1158,6 +1255,159 @@ export class WorkOrderService {
     });
     this.invalidateStatsCache(order.settlementMonth || null);
     return updated;
+  }
+
+  /** 供价格配置保存前读取旧系数快照（用于识别手改幅数与重算对比） */
+  async getTemplateAndPriceSnapshot(shopId: string) {
+    return this.getShopTemplateItemMap(shopId);
+  }
+
+  /** 按拟保存的价格配置构造旧/新系数映射（用于保存前只读预览） */
+  private buildPriceConfigItemMap(config: ShopPriceRuleConfig): Map<string, { coefficient: number; newPartAddition: number }> {
+    const map = new Map<string, { coefficient: number; newPartAddition: number }>();
+    if (config?.enabled) {
+      for (const it of config.items) {
+        map.set(it.categoryId, { coefficient: computeEffectiveCoefficient(it, config.basePaintPrice), newPartAddition: 0 });
+      }
+    }
+    return map;
+  }
+
+  /** 构造待重算工单计划（只读），手改判定与存储精度统一按厘幅整数比较 */
+  private async buildRecalcPlan(
+    shopId: string,
+    oldItemMap: Map<string, { coefficient: number; newPartAddition: number }>,
+    oldPriceConfig: ShopPriceRuleConfig,
+    newItemMap: Map<string, { coefficient: number; newPartAddition: number }>,
+    newPriceConfig: ShopPriceRuleConfig,
+  ) {
+    const sealedRows = await this.prisma.paintSettlementMonth.findMany({
+      where: { shopId, isSealed: true },
+      select: { month: true },
+    });
+    const sealedSet = new Set(sealedRows.map(r => r.month));
+
+    const orders = await this.prisma.paintWorkOrder.findMany({
+      where: { shopId, status: { in: ['DRAFT', 'PENDING'] }, isAdjustment: false, items: { some: {} } },
+      include: { items: true },
+    });
+
+    const specialIds = new Set<string>();
+    for (const o of orders) {
+      for (const it of o.items) {
+        if (it.specialPaintId) specialIds.add(it.specialPaintId);
+      }
+    }
+    const specialPaintMap = await this.getSpecialPaintMap([...specialIds]);
+
+    const plan: Array<{ order: any; newCalc: ReturnType<WorkOrderService['calculateItemsPaintCount']>; newTotal: number }> = [];
+    let skippedSealedOrders = 0;
+
+    for (const order of orders) {
+      if (order.settlementMonth && sealedSet.has(order.settlementMonth)) {
+        skippedSealedOrders += 1;
+        continue;
+      }
+
+      const baseInput: WorkOrderItemDto[] = order.items.map(it => ({
+        categoryId: it.categoryId,
+        quantity: it.quantity,
+        newPartQuantity: it.newPartQuantity,
+        specialPaintId: it.specialPaintId ?? undefined,
+      }));
+      const oldStandard = this.calculateItemsPaintCount(baseInput, oldItemMap, specialPaintMap, oldPriceConfig, order.carModel);
+      const newInput: WorkOrderItemDto[] = order.items.map((it, idx) => {
+        const cur = Number(it.paintCount);
+        const manuallyModified = toPaintCents(cur) !== toPaintCents(oldStandard[idx].paintCount);
+        return manuallyModified ? { ...baseInput[idx], overridePaintCount: cur } : baseInput[idx];
+      });
+      const newCalc = this.calculateItemsPaintCount(newInput, newItemMap, specialPaintMap, newPriceConfig, order.carModel);
+      const newTotal = this.sumPaintCount(newCalc);
+
+      const changed = toPaintCents(newTotal) !== toPaintCents(order.totalPaintCount)
+        || newCalc.some((c, idx) => toPaintCents(c.paintCount) !== toPaintCents(order.items[idx].paintCount));
+      if (!changed) continue;
+      plan.push({ order, newCalc, newTotal });
+    }
+    return { plan, skippedSealedOrders };
+  }
+
+  /** 保存前只读预览重算影响（不写库） */
+  async previewRecalcUnauditedOrdersByPriceConfig(
+    shopId: string,
+    oldItemMap: Map<string, { coefficient: number; newPartAddition: number }>,
+    oldPriceConfig: ShopPriceRuleConfig,
+    previewConfig: ShopPriceRuleConfig,
+  ) {
+    const newItemMap = this.buildPriceConfigItemMap(previewConfig);
+    const { plan, skippedSealedOrders } = await this.buildRecalcPlan(
+      shopId, oldItemMap, oldPriceConfig, newItemMap, previewConfig,
+    );
+    const totalDeltaCents = plan.reduce(
+      (sum, e) => sum + toPaintCents(e.newTotal) - toPaintCents(e.order.totalPaintCount), 0,
+    );
+    return {
+      affectedOrders: plan.length,
+      skippedSealedOrders,
+      totalPaintDelta: centsToPaintCount(totalDeltaCents),
+      details: plan.slice(0, 30).map(e => ({
+        orderId: e.order.id,
+        orderNo: e.order.orderNo,
+        plateNumber: e.order.plateNumber,
+        settlementMonth: e.order.settlementMonth,
+        oldTotal: Number(e.order.totalPaintCount),
+        newTotal: e.newTotal,
+        delta: centsToPaintCount(toPaintCents(e.newTotal) - toPaintCents(e.order.totalPaintCount)),
+      })),
+    };
+  }
+
+  /**
+   * 修改默认金额/元价后，可选重算未封单的草稿/待审核工单幅数
+   * - 只处理 DRAFT/PENDING 且非调整单、未封单月份的工单
+   * - 与旧系数标准值一致（非手改）的明细按新系数重算；手改过幅数的明细保留原值
+   */
+  async recalcUnauditedOrdersByPriceConfig(
+    shopId: string,
+    oldItemMap: Map<string, { coefficient: number; newPartAddition: number }>,
+    oldPriceConfig: ShopPriceRuleConfig,
+  ): Promise<{ recalculatedOrders: number; skippedSealedOrders: number }> {
+    const { itemMap: newItemMap, priceConfig: newPriceConfig } = await this.getShopTemplateItemMap(shopId);
+    const { plan, skippedSealedOrders } = await this.buildRecalcPlan(
+      shopId, oldItemMap, oldPriceConfig, newItemMap, newPriceConfig,
+    );
+    const vehicleIds = new Set<string>();
+
+    await this.prisma.$transaction(async tx => {
+      for (const { order, newCalc, newTotal } of plan) {
+        for (let i = 0; i < order.items.length; i++) {
+          await tx.paintWorkOrderItem.update({
+            where: { id: order.items[i].id },
+            data: {
+              paintCount: newCalc[i].paintCount,
+              newPartQuantity: newCalc[i].newPartQuantity,
+              specialPaintId: newCalc[i].specialPaintId ?? null,
+              specialPaintMultiplier: newCalc[i].specialPaintMultiplier ?? null,
+            },
+          });
+        }
+        await tx.paintWorkOrder.update({
+          where: { id: order.id },
+          data: { totalPaintCount: newTotal },
+        });
+        if (order.vehicleId) vehicleIds.add(order.vehicleId);
+      }
+    });
+
+    for (const vid of vehicleIds) {
+      this.vehicleService.refreshStats(vid).catch(e => {
+        this.logger?.error?.(`价格重算后刷新车辆统计失败: ${e instanceof Error ? e.message : e}`);
+      });
+    }
+    if (plan.length > 0) {
+      PaintStatsCache.invalidate([]).catch(() => {});
+    }
+    return { recalculatedOrders: plan.length, skippedSealedOrders };
   }
 
   async removeItem(orderId: string, itemId: string) {
@@ -1277,6 +1527,19 @@ export class WorkOrderService {
     } catch {
       return '';
     }
+  }
+
+  /** 生成全局不重复工单号：基础号未占用直接用，占用则追加 -2、-3…（同车同日多单不撞号、不触发重复工单标记） */
+  private async nextUniqueAutoOrderNo(
+    client: Pick<Prisma.TransactionClient, 'paintWorkOrder'>,
+    base: string,
+  ): Promise<string> {
+    for (let seq = 1; seq < 10000; seq++) {
+      const candidate = seq === 1 ? base : `${base}-${seq}`;
+      const exists = await client.paintWorkOrder.findFirst({ where: { orderNo: candidate }, select: { id: true } });
+      if (!exists) return candidate;
+    }
+    throw new BadRequestException('自动生成工单号失败，请手动填写工单号');
   }
 
   private getMonthFromDate(date: Date | null | undefined): string | null {

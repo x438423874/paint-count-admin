@@ -283,7 +283,7 @@ model PaintStandardTemplateItem {
   id              String  @id @default(cuid())
   templateId      String  @map("template_id")
   categoryId      String  @map("category_id")
-  coefficient     Decimal @db.Decimal(4, 2)
+  coefficient     Decimal @db.Decimal(8, 4)
   newPartAddition Decimal @default(0) @map("new_part_addition") @db.Decimal(4, 2)
   alias           String? @db.VarChar(50)
   unit            String  @default("幅") @db.VarChar(10)
@@ -350,6 +350,8 @@ model PaintShop {
   categoryAliasMap    String?   @map("category_alias_map") @db.Text // JSON: 旧版门店部位别名映射（模板部位名称 -> 系统部位ID，兼容保留）
   orderNoRules        String?   @map("order_no_rules") @db.Text // JSON: 门店工单号规则数组
   ocrConfig           String?   @map("ocr_config") @db.Text // JSON: 门店OCR品牌/车型映射配置
+  priceRuleConfig     String?   @map("price_rule_config") @db.Text // JSON: 按元价换算幅数标准配置（默认关闭，仅启用门店生效）
+  priceRuleBackup     String?   @map("price_rule_backup") @db.Text // JSON: 首次启用价格换算前的门店系数快照（用于一键回退）
   createdAt           DateTime  @default(now()) @map("created_at")
   updatedAt           DateTime? @updatedAt @map("updated_at")
 
@@ -389,7 +391,7 @@ model PaintStandard {
   id              String  @id @default(cuid())
   shopId          String  @map("shop_id")
   categoryId      String  @map("category_id")
-  coefficient     Decimal @db.Decimal(4, 2)
+  coefficient     Decimal @db.Decimal(8, 4)
   newPartAddition Decimal @default(0) @map("new_part_addition") @db.Decimal(4, 2)
   alias           String? @db.VarChar(50)
   unit            String  @default("幅") @db.VarChar(10)

@@ -1,5 +1,7 @@
 import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+
 import { PrismaService } from '@lib/shared/prisma/prisma.service';
+
 import { CreateStandardTemplateDto, UpdateStandardTemplateDto } from '../standard/dto/standard-template.dto';
 
 @Injectable()
@@ -135,6 +137,15 @@ export class PaintStandardTemplateService {
 
     const shop = await this.prisma.paintShop.findUnique({ where: { id: shopId } });
     if (!shop) throw new NotFoundException('门店不存在');
+
+    try {
+      const priceCfg = shop.priceRuleConfig ? JSON.parse(shop.priceRuleConfig) : null;
+      if (priceCfg?.enabled) {
+        throw new BadRequestException('该门店已启用价格换算，幅数标准由元价配置直接生成，无需套用标准模板');
+      }
+    } catch (e) {
+      if (e instanceof BadRequestException) throw e;
+    }
 
     // 删除门店旧标准，写入模板标准
     await this.prisma.paintStandard.deleteMany({ where: { shopId } });

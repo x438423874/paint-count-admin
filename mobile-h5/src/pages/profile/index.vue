@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useUserStore } from '@/stores'
-import { canAccessCreatePage, canAccessVehicle } from '@/utils/permission'
+import { canAccessCreatePage, canAccessVehicle, isSuperAdmin } from '@/utils/permission'
 import { changePassword, getUserProfile, updateUserProfile } from '@/api/user'
 import AppSheet from '@/components/AppSheet.vue'
 
@@ -11,6 +11,8 @@ const userInfo = computed(() => userStore.userInfo)
 // 权限点异步加载完成后需自动刷新入口显隐
 const allowCreate = computed(() => canAccessCreatePage())
 const allowVehicle = computed(() => canAccessVehicle())
+// 管理中心仅超级管理员可见
+const allowSuperManage = computed(() => isSuperAdmin())
 
 const appVersion = ref('1.0.0')
 
@@ -165,7 +167,9 @@ function clearCache() {
 <template>
   <div class="profile-page">
     <div class="page-head">
-      <h1 class="cc-h1">我的</h1>
+      <h1 class="cc-h1">
+        我的
+      </h1>
     </div>
 
     <!-- 个人卡 -->
@@ -218,6 +222,45 @@ function clearCache() {
         <van-icon name="arrow" class="arrow" size="14" />
       </button>
     </div>
+
+    <!-- 管理中心（仅超级管理员可见） -->
+    <template v-if="allowSuperManage">
+      <div class="sec-label">
+        管理中心<span class="super-tag">超管专属</span>
+      </div>
+      <div class="cc-list-card manage-card">
+        <button type="button" class="cc-list-row" @click="router.push('/manage/reconcile')">
+          <span class="cc-list-ico"><van-icon name="balance-o" size="18" /></span>
+          <span>月度对账与封单</span>
+          <span class="val">对账 · 封解封</span>
+          <van-icon name="arrow" class="arrow" size="14" />
+        </button>
+        <button type="button" class="cc-list-row" @click="router.push('/manage/basic')">
+          <span class="cc-list-ico"><van-icon name="apps-o" size="18" /></span>
+          <span>部位与标准模板</span>
+          <span class="val">部位 · 车漆 · 模板</span>
+          <van-icon name="arrow" class="arrow" size="14" />
+        </button>
+        <button type="button" class="cc-list-row" @click="router.push('/manage/shops')">
+          <span class="cc-list-ico"><van-icon name="shop-o" size="18" /></span>
+          <span>门店基础设置</span>
+          <span class="val">资料 · 模板 · 单号规则</span>
+          <van-icon name="arrow" class="arrow" size="14" />
+        </button>
+        <button type="button" class="cc-list-row" @click="router.push('/manage/price-rule')">
+          <span class="cc-list-ico"><van-icon name="bill-o" size="18" /></span>
+          <span>门店元价设置</span>
+          <span class="val">默认金额 · 元价</span>
+          <van-icon name="arrow" class="arrow" size="14" />
+        </button>
+        <button type="button" class="cc-list-row" @click="router.push('/manage/users')">
+          <span class="cc-list-ico"><van-icon name="friends-o" size="18" /></span>
+          <span>员工账号权限</span>
+          <span class="val">账号 · 角色 · 门店</span>
+          <van-icon name="arrow" class="arrow" size="14" />
+        </button>
+      </div>
+    </template>
 
     <!-- 设置 -->
     <div class="sec-label">
@@ -400,6 +443,29 @@ function clearCache() {
   font-size: 12.5px;
   font-weight: 600;
   color: var(--text-secondary);
+}
+
+.super-tag {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--signal-action-bg);
+  color: var(--signal-action-press);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.manage-card {
+  .val {
+    margin-left: auto;
+    font-size: 11px;
+    color: var(--text-tertiary);
+  }
+
+  .arrow {
+    margin-left: 0;
+  }
 }
 
 .logout-card {

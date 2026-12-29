@@ -1,0 +1,171 @@
+import { BadRequestException } from '@nestjs/common';
+
+import { roundHalfUp } from './paint-calculation';
+
+/** 按元价换算幅数标准：普通部位价格项 */
+export interface PriceRuleItemInput {
+  categoryId: string;
+  /** 元价（元/部位），赠送时为 0 */
+  price: number;
+  /** 是否赠送（赠送参考系数为 0，但建单下拉可选；如填了最终幅数仍按最终幅数） */
+  isGift?: boolean;
+  /** 最终幅数（系数）：实际给师傅结算的幅数标准，留空/null 则使用参考幅数（单价÷默认金额） */
+  finalCoefficient?: number | null;
+}
+
+/** 车型专属价格规则（如全车喷漆按具体车型一口价/台） */
+export interface PriceModelRuleInput {
+  categoryId: string;
+  /** 车型关键词（工单 carModel 包含即命中，忽略空格与大小写） */
+  keyword: string;
+  /** 元价（元/台 或 元/件） */
+  price: number;
+  /** 最终幅数（系数）：留空/null 则用 price ÷ 默认金额 */
+  finalCoefficient?: number | null;
+}
+
+/** 门店「按元价换算幅数标准」配置（存于 PaintShop.priceRuleConfig） */
+export interface ShopPriceRuleConfig {
+  enabled: boolean;
+  /** 默认金额（元/幅），默认 165 */
+  basePaintPrice: number;
+  /** 是否忽略特殊车漆（开启后算幅不使用特殊漆倍数，建单接口也不返回特殊漆配置） */
+  ignoreSpecialPaint?: boolean;
+  /** 无原厂工单号：建单未填工单号时自动生成唯一工单号 */
+  autoGenerateOrderNo?: boolean;
+  /** 车牌栏允许填写车架尾号（6~8 位纯字母数字，排除标准车牌格式） */
+  allowVinSuffixPlate?: boolean;
+  items: PriceRuleItemInput[];
+  modelRules: PriceModelRuleInput[];
+}
+
+export const DEFAULT_BASE_PAINT_PRICE = 165;
+
+export function getDefaultPriceRuleConfig(): ShopPriceRuleConfig {
+  return {
+    enabled: false,
+    basePaintPrice: DEFAULT_BASE_PAINT_PRICE,
+    ignoreSpecialPaint: false,
+    autoGenerateOrderNo: false,
+    allowVinSuffixPlate: false,
+    items: [],
+    modelRules: [],
+  };
+}
+
+/** 解析可选最终幅数（系数）：空/非法返回 null；合法非负数保留最多 4 位小数 */
+export function parseOptionalFinalCoefficient(value: unknown): number | null {
+  if (value === null || value === undefined || value === '') return null;
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < 0 || n > 9999) return null;
+  return roundHalfUp(n, 4);
+}
+
+/** 安全解析门店 JSON 配置，非法/为空时返回默认未启用配置 */
+export function parseShopPriceRuleConfig(raw?: string | null): ShopPriceRuleConfig {
+  const fallback = getDefaultPriceRuleConfig();
+  if (!raw || typeof raw !== 'string') return fallback;
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return fallback;
+    const basePaintPrice = Number(parsed.basePaintPrice);
+    return {
+      enabled: Boolean(parsed.enabled),
+      basePaintPrice: Number.isFinite(basePaintPrice) && basePaintPrice > 0 ? basePaintPrice : DEFAULT_BASE_PAINT_PRICE,
+      ignoreSpecialPaint: Boolean(parsed.ignoreSpecialPaint),
+      autoGenerateOrderNo: Boolean(parsed.autoGenerateOrderNo),
+      allowVinSuffixPlate: Boolean(parsed.allowVinSuffixPlate),
+      items: Array.isArray(parsed.items)
+        ? parsed.items
+            .filter((it: any) => it && typeof it.categoryId === 'string' && it.categoryId.trim())
+            .map((it: any) => ({
+              categoryId: it.categoryId.trim(),
+              price: Number.isFinite(Number(it.price)) && Number(it.price) >= 0 ? Number(it.price) : 0,
+              isGift: Boolean(it.isGift),
+              finalCoefficient: parseOptionalFinalCoefficient(it.finalCoefficient),
+            }))
+        : [],
+      modelRules: Array.isArray(parsed.modelRules)
+        ? parsed.modelRules
+            .filter((r: any) => r && typeof r.categoryId === 'string' && r.categoryId.trim() && typeof r.keyword === 'string' && r.keyword.trim())
+            .map((r: any) => ({
+              categoryId: r.categoryId.trim(),
+              keyword: r.keyword.trim(),
+              price: Number.isFinite(Number(r.price)) && Number(r.price) >= 0 ? Number(r.price) : 0,
+              finalCoefficient: parseOptionalFinalCoefficient(r.finalCoefficient),
+            }))
+        : [],
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+/** 由元价与默认金额计算部位参考幅数（系数），保留 4 位小数 */
+export function computePriceCoefficient(price: number, basePaintPrice: number, isGift?: boolean): number {
+  if (isGift || price <= 0 || basePaintPrice <= 0) return 0;
+  return roundHalfUp(price / basePaintPrice, 4);
+}
+
+/** 最终生效系数：最终幅数已填（非空，含手填 0）优先；否则用参考幅数 */
+export function computeEffectiveCoefficient(
+  item: { price: number; isGift?: boolean; finalCoefficient?: number | null },
+  basePaintPrice: number,
+): number {
+  const finalC = parseOptionalFinalCoefficient(item.finalCoefficient);
+  if (finalC !== null) return finalC;
+  return computePriceCoefficient(item.price, basePaintPrice, item.isGift);
+}
+
+/** 按工单车型匹配专属系数（命中返回系数，未命中返回 undefined 走门店默认系数） */
+export function findModelCoefficient(
+  config: ShopPriceRuleConfig | null | undefined,
+  categoryId: string,
+  carModel?: string | null,
+): number | undefined {
+  if (!config?.enabled || !config.modelRules?.length || !carModel) return undefined;
+  const cm = carModel.replace(/\s+/g, '').toLowerCase();
+  if (!cm) return undefined;
+  const hit = config.modelRules.find(r => {
+    if (r.categoryId !== categoryId || !r.keyword) return false;
+    const kw = r.keyword.replace(/\s+/g, '').toLowerCase();
+    return kw.length > 0 && cm.includes(kw);
+  });
+  return hit ? computeEffectiveCoefficient(hit, config.basePaintPrice) : undefined;
+}
+
+const STANDARD_PLATE_PROVINCE = '京津沪渝冀豫云辽黑湘皖鲁新苏浙赣鄂桂甘晋蒙陕吉闽贵粤青藏川宁琼使领军警海空北沈兰济南广成武翼';
+const STANDARD_PLATE_RE = new RegExp(
+  `^(([${STANDARD_PLATE_PROVINCE}][A-Z][A-HJ-NP-Z0-9]{4,5}[A-HJ-NP-Z0-9挂学警港澳])|[A-Z][A-HJ-NP-Z0-9]{5})(?:临)?$`,
+);
+
+/** 是否为合法的车架尾号登记值：6~8 位纯字母数字，且不是标准车牌（排除旧 6 位车牌误判与残缺汉字车牌） */
+export function isVinSuffixPlate(value?: string | null): boolean {
+  const v = String(value || '').trim().toUpperCase();
+  if (STANDARD_PLATE_RE.test(v)) return false;
+  return /^[A-Z0-9]{6,8}$/.test(v);
+}
+
+/** 开启车架尾号兼容门店的后端车牌/尾号硬校验（空值放行；非法格式抛 400） */
+export function assertValidPlateOrSuffix(plate?: string | null, allowVinSuffix?: boolean): void {
+  const v = String(plate || '').trim().toUpperCase();
+  if (!v) return;
+  if (STANDARD_PLATE_RE.test(v)) return;
+  if (allowVinSuffix && isVinSuffixPlate(v)) return;
+  throw new BadRequestException(
+    allowVinSuffix ? '车牌格式不正确；若填车架尾号请输 6~8 位字母数字（不带省份汉字）' : '车牌格式不正确',
+  );
+}
+
+/** 自动生成工单号基础串：门店编码 + 日期(YYYYMMDD) + '-' + 车牌/尾号中的字母数字部分（与结算月份取本地年月日口径一致） */
+export function buildAutoOrderNoBase(
+  orderDate: Date | null | undefined,
+  plateOrSuffix: string | null | undefined,
+  shopCode?: string | null,
+): string {
+  const d = orderDate && !Number.isNaN(orderDate.getTime()) ? orderDate : new Date();
+  const ymd = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+  const shopPart = String(shopCode || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6) || 'NO';
+  const plateAscii = String(plateOrSuffix || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 20) || 'AUTO';
+  return `${shopPart}${ymd}-${plateAscii}`;
+}

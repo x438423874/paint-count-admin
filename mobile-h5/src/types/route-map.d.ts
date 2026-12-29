@@ -52,6 +52,41 @@ declare module 'vue-router/auto-routes' {
       Record<never, never>,
       | never
     >,
+    '/manage/basic': RouteRecordInfo<
+      '/manage/basic',
+      '/manage/basic',
+      Record<never, never>,
+      Record<never, never>,
+      | never
+    >,
+    '/manage/price-rule': RouteRecordInfo<
+      '/manage/price-rule',
+      '/manage/price-rule',
+      Record<never, never>,
+      Record<never, never>,
+      | never
+    >,
+    '/manage/reconcile': RouteRecordInfo<
+      '/manage/reconcile',
+      '/manage/reconcile',
+      Record<never, never>,
+      Record<never, never>,
+      | never
+    >,
+    '/manage/shops': RouteRecordInfo<
+      '/manage/shops',
+      '/manage/shops',
+      Record<never, never>,
+      Record<never, never>,
+      | never
+    >,
+    '/manage/users': RouteRecordInfo<
+      '/manage/users',
+      '/manage/users',
+      Record<never, never>,
+      Record<never, never>,
+      | never
+    >,
     'PendingImage': RouteRecordInfo<
       'PendingImage',
       '/pending-image',
@@ -154,6 +189,46 @@ declare module 'vue-router/auto-routes' {
     'src/pages/login/index.vue': {
       routes:
         | 'Login'
+      views:
+        | never
+      pathParamNames:
+        | never
+    }
+    'src/pages/manage/basic.vue': {
+      routes:
+        | '/manage/basic'
+      views:
+        | never
+      pathParamNames:
+        | never
+    }
+    'src/pages/manage/price-rule.vue': {
+      routes:
+        | '/manage/price-rule'
+      views:
+        | never
+      pathParamNames:
+        | never
+    }
+    'src/pages/manage/reconcile.vue': {
+      routes:
+        | '/manage/reconcile'
+      views:
+        | never
+      pathParamNames:
+        | never
+    }
+    'src/pages/manage/shops.vue': {
+      routes:
+        | '/manage/shops'
+      views:
+        | never
+      pathParamNames:
+        | never
+    }
+    'src/pages/manage/users.vue': {
+      routes:
+        | '/manage/users'
       views:
         | never
       pathParamNames:

@@ -16,6 +16,7 @@ export interface PickerCategory {
   alias?: string;
   paintCount: number;
   newPartAddition: number;
+  modelCoefficients?: { keyword: string; coefficient: number }[];
 }
 
 export interface PickerSelection {
@@ -44,12 +45,15 @@ const props = withDefaults(
     selectedIds?: string[];
     /** 门店历史频次 categoryId -> 次数，用于常用排序 */
     frequencies?: Record<string, number>;
+    /** 当前车型（用于车型专属系数预览，如全车包干） */
+    carModel?: string;
   }>(),
   {
     mode: 'plain',
     images: () => [],
     selectedIds: () => [],
-    frequencies: () => ({})
+    frequencies: () => ({}),
+    carModel: ''
   }
 );
 
@@ -147,7 +151,17 @@ function nameOf(id: string) {
 }
 
 function coefficientOf(id: string) {
-  return Number(categoryById(id)?.paintCount) || 0;
+  const cat = categoryById(id);
+  const carModel = String(props.carModel || '')
+    .replace(/\s+/g, '')
+    .toLowerCase();
+  if (cat?.modelCoefficients?.length && carModel) {
+    const hit = cat.modelCoefficients.find(
+      r => r.keyword && carModel.includes(r.keyword.replace(/\s+/g, '').toLowerCase())
+    );
+    if (hit) return Number(hit.coefficient) || 0;
+  }
+  return Number(cat?.paintCount) || 0;
 }
 
 /** 本店该部位每个新件的加成幅数（0 表示不显示新件入口） */
@@ -511,7 +525,7 @@ function onConfirm() {
               </span>
             </span>
             <span class="pp-tile-meta">
-              <span class="pp-coef">{{ formatCount(c.paintCount) }} 幅</span>
+              <span class="pp-coef">{{ formatCount(coefficientOf(c.id)) }} 幅</span>
               <span v-if="c.newPartAddition > 0" class="pp-newmark">新件 +{{ formatCount(c.newPartAddition) }}</span>
             </span>
           </button>

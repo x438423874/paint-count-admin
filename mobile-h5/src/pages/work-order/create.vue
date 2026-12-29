@@ -5,6 +5,9 @@ import type { CreateWorkOrderItemDto, PaintSpecialPaint, PaintStandard, PaintVeh
 import { compressImage } from '@/utils/image-compress'
 import { analyzeOrderNoErrors } from '@/utils/order-no-rule'
 import { phoneRegex, plateNumberRegex, vinRegex } from '@/utils/validators'
+import { fetchPaintVehiclePage } from '@/api/paint'
+
+const VIN_SUFFIX_PLATE_RE = /^[A-Z0-9]{6,8}$/
 import { computeItemPaintCount, computeTotalPaintCount, formatAutoPaintCount, getPaintDecimalLength, normalizeOverridePaintCount } from '@/utils/paint-count'
 import { applyOcrFields } from '@/utils/ocr-fields'
 import { recentMonthOptions } from '@/utils/month-options'
@@ -73,6 +76,13 @@ const shopName = computed(() => {
   const shop = shops.value.find(s => s.id === form.shopId)
   return shop?.name || ''
 })
+
+const currentShopPriceCfg = computed<Record<string, any>>(() => {
+  const raw = (shops.value.find(s => s.id === form.shopId) as any)?.priceRuleConfig
+  try { return raw ? JSON.parse(raw) : {} } catch { return {} }
+})
+const allowVinSuffixPlate = computed(() => Boolean(currentShopPriceCfg.value.allowVinSuffixPlate))
+const autoGenerateOrderNo = computed(() => Boolean(currentShopPriceCfg.value.autoGenerateOrderNo))
 
 const showShopPicker = ref(false)
 const showDatePicker = ref(false)
@@ -180,7 +190,7 @@ async function loadSpecialPaints() {
 async function loadStandards(shopId: string) {
   try {
     const res = await getShopCategoriesWithStandard(shopId)
-    standards.value = (res as any as PaintStandard[]).filter(s => Number(s.coefficient) > 0)
+    standards.value = (res as any as PaintStandard[]).filter(s => Number(s.coefficient) > 0 || (s as any).isGift)
     form.items = standards.value.map(s => ({
       categoryId: s.categoryId,
       quantity: 0,
@@ -204,8 +214,11 @@ async function loadOrderNoRules(shopId: string) {
   }
 }
 
+const ignoreSpecialPaint = computed(() => standards.value.some(s => (s as any).ignoreSpecialPaint))
+const effectiveSpecialPaints = computed(() => (ignoreSpecialPaint.value ? [] : specialPaints.value))
+
 // 总幅数计算（统一走 utils/paint-count，与详情页编辑口径一致）
-const totalPaintCount = computed(() => computeTotalPaintCount(form.items, standards.value, specialPaints.value))
+const totalPaintCount = computed(() => computeTotalPaintCount(form.items, standards.value, effectiveSpecialPaints.value, form.carModel))
 
 /**
  * 负幅数自动识别为调整单：
@@ -228,7 +241,7 @@ function getItemAutoPaintCount(index: number): number {
   if (!item || !item.quantity || item.quantity <= 0)
     return 0
   const std = standards.value.find(s => s.categoryId === item.categoryId)
-  return computeItemPaintCount(item, std, specialPaints.value)
+  return computeItemPaintCount(item, std, effectiveSpecialPaints.value, form.carModel)
 }
 
 function getStandard(categoryId: string) {
@@ -386,11 +399,15 @@ async function handleSubmit(opts?: { skipStrict?: boolean }) {
   // 校验车牌号（图片批量建单放宽：仅需门店+结算月份）
   if (!skipStrict) {
     if (!form.plateNumber || !form.plateNumber.trim()) {
-      plateNumberError.value = '请输入车牌号'
+      plateNumberError.value = allowVinSuffixPlate.value ? '请输入车牌号或车架尾号' : '请输入车牌号'
       return
     }
-    if (!plateNumberRegex.test(form.plateNumber.trim().toUpperCase())) {
-      plateNumberError.value = '车牌号格式不正确（普通7位/新能源8位，临牌以"临"结尾）'
+    const plateInput = form.plateNumber.trim().toUpperCase()
+    form.plateNumber = plateInput
+    if (!plateNumberRegex.test(plateInput) && !(allowVinSuffixPlate.value && VIN_SUFFIX_PLATE_RE.test(plateInput))) {
+      plateNumberError.value = allowVinSuffixPlate.value
+        ? '车牌格式不正确；车架尾号请输 6~8 位字母数字（不带省份汉字）'
+        : '车牌号格式不正确（普通7位/新能源8位，临牌以"临"结尾）'
       return
     }
   }
@@ -478,6 +495,34 @@ async function handleSubmit(opts?: { skipStrict?: boolean }) {
 async function lookupVehicle(plate: string) {
   const normalized = (plate || '').trim().toUpperCase()
   if (!normalized || !plateNumberRegex.test(normalized)) {
+    if (normalized && allowVinSuffixPlate.value && VIN_SUFFIX_PLATE_RE.test(normalized)) {
+      vehicleLookingUp.value = true
+      try {
+        const pageData = await fetchPaintVehiclePage({ vin: normalized, current: 1, size: 50 })
+        if ((form.plateNumber || '').trim().toUpperCase() !== normalized) return
+        const plates = new Set<string>()
+        for (const v of pageData?.records || []) {
+          const rawVin = String(v.vin || '').replace(/\*/g, '').toUpperCase()
+          const plateOk = plateNumberRegex.test(v.plateNumber)
+          const vinOk = v.vin?.includes('*') ? rawVin.endsWith(normalized.slice(-6)) : rawVin.endsWith(normalized)
+          if (plateOk && vinOk) plates.add(v.plateNumber.toUpperCase())
+        }
+        if (plates.size === 1) {
+          const hitPlate = [...plates][0]
+          form.plateNumber = hitPlate
+          showNotify({ type: 'success', message: `已按车架尾号匹配到车辆：${hitPlate}` })
+          await lookupVehicle(hitPlate)
+          return
+        }
+        if (plates.size > 1) {
+          showNotify({ type: 'warning', message: '该尾号匹配到多台车辆，请核对完整车牌；或按尾号保存' })
+        }
+      } catch {
+        // 尾号查询失败时保留原输入，由后端兜底处理
+      } finally {
+        vehicleLookingUp.value = false
+      }
+    }
     vehicleFound.value = null
     vehicleMatchedFields.value = []
     return
@@ -817,6 +862,20 @@ onMounted(async () => {
     await loadStandards(form.shopId)
     loadOrderNoRules(form.shopId)
   }
+  // 对账缺单「补建工单」跳转预填（?shopId=&settlementMonth=&plateNumber=&orderNo=）
+  const qShopId = route.query.shopId as string
+  if (qShopId && list.some(s => s.id === qShopId) && qShopId !== form.shopId) {
+    form.shopId = qShopId
+    await loadStandards(form.shopId)
+    loadOrderNoRules(form.shopId)
+  }
+  const qMonth = route.query.settlementMonth as string
+  if (qMonth && /^\d{4}-\d{2}$/.test(qMonth))
+    form.settlementMonth = qMonth
+  if (route.query.plateNumber)
+    form.plateNumber = String(route.query.plateNumber).toUpperCase()
+  if (route.query.orderNo)
+    form.orderNo = String(route.query.orderNo)
   // 系统自动回填完成后再建立脏检查基线，避免把默认值误判为用户修改（V2 P0-3）
   baseline.value = formSignature()
 })
@@ -947,7 +1006,7 @@ onMounted(async () => {
                 <div class="cc-field" :class="{ err: !!plateNumberError }">
                   <input
                     v-model="form.plateNumber"
-                    placeholder="车牌号（必填）"
+                    :placeholder="allowVinSuffixPlate ? '车牌号 或 车架尾号（必填）' : '车牌号（必填）'"
                     maxlength="12"
                     @blur="onPlateNumberBlur"
                     @input="() => { plateNumberError = ''; onPlateNumberInput() }"
@@ -1028,7 +1087,7 @@ onMounted(async () => {
             <div class="form-grid">
               <div class="field-wrap">
                 <div class="cc-field" :class="{ err: !!orderNoError }">
-                  <input v-model="form.orderNo" placeholder="工单号（选填）" @input="orderNoError = ''">
+                  <input v-model="form.orderNo" :placeholder="autoGenerateOrderNo ? '工单号（留空自动按日期+车牌生成）' : '工单号（选填）'" @input="orderNoError = ''">
                 </div>
                 <div v-if="orderNoError" class="field-err">
                   {{ orderNoError }}
@@ -1137,7 +1196,7 @@ onMounted(async () => {
                   </div>
                 </div>
               </div>
-              <div v-if="specialPaints.length > 0 && row.item.quantity > 0" class="special-row">
+              <div v-if="!ignoreSpecialPaint && specialPaints.length > 0 && row.item.quantity > 0" class="special-row">
                 <span class="ei-label">特殊车漆</span>
                 <button type="button" class="special-btn" @click="openSpecialPaintPicker(row.index)">
                   {{ getSpecialPaintName(row.item.specialPaintId) }}
@@ -1224,6 +1283,7 @@ onMounted(async () => {
       v-model:show="showAddPartPicker"
       :standards="standards"
       :selected-ids="selectedCategoryIds"
+      :car-model="form.carModel"
       :images="[]"
       @confirm="onAddPartsConfirm"
     />

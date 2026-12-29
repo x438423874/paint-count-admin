@@ -198,6 +198,70 @@ export function getShopCategoriesWithStandard(shopId: string) {
   return request.get<PaintStandard[]>(`/paint/standard/shop/${shopId}/categories`)
 }
 
+export interface ShopPriceRuleItem {
+  categoryId: string
+  price: number
+  isGift?: boolean
+  finalCoefficient?: number | null
+}
+
+export interface ShopPriceModelRule {
+  categoryId: string
+  keyword: string
+  price: number
+  finalCoefficient?: number | null
+}
+
+export interface ShopPriceRuleConfig {
+  enabled: boolean
+  basePaintPrice: number
+  ignoreSpecialPaint?: boolean
+  autoGenerateOrderNo?: boolean
+  allowVinSuffixPlate?: boolean
+  items: ShopPriceRuleItem[]
+  modelRules: ShopPriceModelRule[]
+  hasBackup?: boolean
+}
+
+export function getShopPriceConfig(shopId: string) {
+  return request.get<ShopPriceRuleConfig>(`/paint/standard/shop/${shopId}/price-config`)
+}
+
+export function saveShopPriceConfig(shopId: string, data: ShopPriceRuleConfig & { recalcPendingOrders?: boolean }) {
+  return request.put<ShopPriceRuleConfig & { recalculatedOrders: number, skippedSealedOrders: number, backupCreated?: boolean }>(
+    `/paint/standard/shop/${shopId}/price-config`,
+    data,
+  )
+}
+
+export interface ShopPriceRecalcPreview {
+  affectedOrders: number
+  skippedSealedOrders: number
+  totalPaintDelta: number
+  details: Array<{
+    orderId: string
+    orderNo: string | null
+    plateNumber: string | null
+    settlementMonth: string | null
+    oldTotal: number
+    newTotal: number
+    delta: number
+  }>
+}
+
+export function previewShopPriceConfigRecalc(shopId: string, data: ShopPriceRuleConfig) {
+  return request.post<ShopPriceRecalcPreview>(
+    `/paint/standard/shop/${shopId}/price-config/recalc-preview`,
+    data,
+  )
+}
+
+export function restoreShopPriceConfig(shopId: string) {
+  return request.post<{ restoredStandards: number, restoredConfig: boolean }>(
+    `/paint/standard/shop/${shopId}/price-config/restore`,
+  )
+}
+
 // ===== 特殊车漆 API =====
 
 export function getSpecialPaintList(activeOnly = true, templateId?: string) {

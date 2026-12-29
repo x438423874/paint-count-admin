@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { showNotify } from 'vant'
 import { confirmAction } from '@/composables/useConfirm'
 import type { PaintStandard } from '@/api/types/paint'
+import { resolveStandardForCarModel } from '@/utils/paint-count'
 
 /** 参照图：source 为 File 表示待上传图，为 string 表示已保存图片的 URL */
 interface PartPickerImage {
@@ -17,11 +18,14 @@ const props = withDefaults(defineProps<{
   /** 已在工单中的部位 id，新增时禁用 */
   selectedIds: string[]
   images: PartPickerImage[]
+  /** 当前车型（用于车型专属系数预览，如全车包干） */
+  carModel?: string
   /** 门店历史频次 categoryId -> 次数，用于常用排序 */
   frequencies?: Record<string, number>
   /** 默认打开模式；不传时默认列表挑选（有照片可在弹层内切到对照照片） */
   defaultMode?: 'list' | 'image'
 }>(), {
+  carModel: '',
   frequencies: undefined,
   defaultMode: undefined,
 })
@@ -157,11 +161,12 @@ function newPartAdditionOf(categoryId: string) {
   return Number(s?.newPartAddition) || 0
 }
 
-/** 单条已选的幅数：系数×数量 + 新件数×新件加成 */
+/** 单条已选的幅数：生效系数×数量 + 新件数×新件加成 */
 function pickedPaintOf(entry: { id: string, quantity: number, newPartQuantity?: number }) {
   const s = props.standards.find(item => item.categoryId === entry.id)
-  const coef = Number(s?.coefficient) || 0
-  const add = Number(s?.newPartAddition) || 0
+  const std = s ? resolveStandardForCarModel(s, props.carModel) : undefined
+  const coef = Number(std?.coefficient) || 0
+  const add = Number(std?.newPartAddition) || 0
   return entry.quantity * coef + (entry.newPartQuantity || 0) * add
 }
 
@@ -191,7 +196,7 @@ function standardName(s: PaintStandard) {
 }
 
 function coefficientOf(s: PaintStandard | undefined) {
-  return s ? Number(s.coefficient) || 0 : 0
+  return s ? Number(resolveStandardForCarModel(s, props.carModel).coefficient) || 0 : 0
 }
 
 function pickedName(id: string) {
@@ -737,7 +742,7 @@ function onConfirm() {
                     </span>
                   </span>
                   <span class="tile-meta">
-                    <span class="tile-coef"><b>{{ coefficientOf(s).toFixed(1) }}</b> 幅</span>
+                    <span class="tile-coef"><b>{{ formatCount(coefficientOf(s)) }}</b> 幅</span>
                     <span
                       v-if="newPartAdditionOf(s.categoryId) > 0"
                       class="tile-new"

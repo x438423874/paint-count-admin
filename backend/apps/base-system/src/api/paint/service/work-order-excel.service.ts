@@ -627,6 +627,43 @@ export class WorkOrderExcelService {
   };
 
   /**
+   * 读取门店系数来源：标准模板为基线，门店系数表 PaintStandard 覆盖（权威源）
+   * 价格换算门店不绑定标准模板，系数直接来自 PaintStandard，因此导出系数行也必须兼容此口径
+   */
+  private async loadCoefficientSources(shopId: string, standardTemplateId?: string | null) {
+    const [shopStandards, templateItems] = await Promise.all([
+      this.prisma.paintStandard.findMany({ where: { shopId }, include: { category: true } }),
+      standardTemplateId
+        ? this.prisma.paintStandardTemplateItem.findMany({
+            where: { templateId: standardTemplateId },
+            include: { category: true },
+          })
+        : Promise.resolve([]),
+    ]);
+
+    const coeffByCatId = new Map<string, number>();
+    const coeffByName = new Map<string, number>();
+    const templateByCatId = new Map<string, { coefficient: number; newPartAddition: number }>();
+    for (const t of templateItems) {
+      coeffByCatId.set(t.categoryId, Number(t.coefficient));
+      coeffByName.set(t.category.name, Number(t.coefficient));
+      templateByCatId.set(t.categoryId, {
+        coefficient: Number(t.coefficient),
+        newPartAddition: Number(t.newPartAddition),
+      });
+    }
+    for (const s of shopStandards) {
+      coeffByCatId.set(s.categoryId, Number(s.coefficient));
+      coeffByName.set(s.category.name, Number(s.coefficient));
+      templateByCatId.set(s.categoryId, {
+        coefficient: Number(s.coefficient),
+        newPartAddition: Number(s.newPartAddition || 0),
+      });
+    }
+    return { coeffByCatId, coeffByName, templateByCatId };
+  }
+
+  /**
    * 按门店绑定的 Excel 模板（v2）生成台账工作簿
    * @param templateOnly true 时只输出标题/表头/系数行（用于下载空白导入模板）
    */
@@ -653,19 +690,9 @@ export class WorkOrderExcelService {
 
     const categories = await this.prisma.paintItemCategory.findMany();
     const categoryMap = new Map(categories.map(c => [c.id, c]));
-    const templateItems = shop.standardTemplateId
-      ? await this.prisma.paintStandardTemplateItem.findMany({
-          where: { templateId: shop.standardTemplateId },
-          include: { category: true },
-        })
-      : [];
-    const coeffByCatId = new Map(templateItems.map(t => [t.categoryId, Number(t.coefficient)]));
-    const coeffByName = new Map(templateItems.map(t => [t.category.name, Number(t.coefficient)]));
-    const templateByCatId = new Map(
-      templateItems.map(t => [
-        t.categoryId,
-        { coefficient: Number(t.coefficient), newPartAddition: Number(t.newPartAddition) },
-      ]),
+    const { coeffByCatId, coeffByName, templateByCatId } = await this.loadCoefficientSources(
+      shop.id,
+      shop.standardTemplateId,
     );
 
     const workbook = new ExcelJS.Workbook();
@@ -1026,32 +1053,26 @@ export class WorkOrderExcelService {
     const totalColCount = allHeaders.length;
     const remarkColNumber = totalColCount; // ExcelJS 列号从 1 开始
 
-    // 系数行
+    // 系数行（标准模板为基线 + 门店系数表覆盖；兼容价格换算门店与名称别名）
     const coeffRowValues = ['', '', '', '', '', ''];
-    const templateItems = shop.standardTemplateId
-      ? await this.prisma.paintStandardTemplateItem.findMany({
-          where: { templateId: shop.standardTemplateId },
-          include: { category: true },
-        })
-      : [];
-    const templateMap = new Map(templateItems.map(t => [t.category.name, Number(t.coefficient)]));
-    // 按系统部位ID索引，用于反推「标准应得幅数」，检测被手动修改过的部位
-    const templateByCatId = new Map(
-      templateItems.map(t => [
-        t.categoryId,
-        { coefficient: Number(t.coefficient), newPartAddition: Number(t.newPartAddition) },
-      ]),
+    const { coeffByCatId, coeffByName, templateByCatId } = await this.loadCoefficientSources(
+      shop.id,
+      shop.standardTemplateId,
     );
     if (!isSummary) {
       for (const mapping of config.items) {
-        // 系数行优先使用别名映射对应的系统部位系数（取第一个映射）
         const mappedCatIds = aliasMap[mapping.categoryName];
         const mappedCatId = Array.isArray(mappedCatIds) && mappedCatIds.length > 0 ? mappedCatIds[0] : undefined;
-        const mappedCat = mappedCatId ? categoryMap.get(mappedCatId) : null;
-        const coeff = mappedCat
-          ? templateMap.get(mappedCat.name)
-          : templateMap.get(mapping.categoryName);
-        coeffRowValues.push(coeff?.toString() || '');
+        let coeff = mappedCatId ? coeffByCatId.get(mappedCatId) : undefined;
+        if (coeff === undefined) {
+          const mappedCat = mappedCatId ? categoryMap.get(mappedCatId) : null;
+          coeff = mappedCat ? coeffByName.get(mappedCat.name) : undefined;
+        }
+        if (coeff === undefined) {
+          const stdName = ALIAS_TO_STANDARD_NAME[mapping.categoryName];
+          coeff = coeffByName.get(stdName || mapping.categoryName);
+        }
+        coeffRowValues.push(coeff === undefined ? '' : coeff.toString());
       }
     }
     coeffRowValues.push('其他/说明');
@@ -1307,15 +1328,17 @@ export class WorkOrderExcelService {
     const allHeaders = [...headers, ...itemHeaders, '备注'];
 
     const coeffRow = ['', '', '', '', '', ''];
-    const templateItems = shop.standardTemplateId
-      ? await this.prisma.paintStandardTemplateItem.findMany({
-          where: { templateId: shop.standardTemplateId },
-          include: { category: true },
-        })
-      : [];
-    const templateMap = new Map(templateItems.map(t => [t.category.name, Number(t.coefficient)]));
+    const { coeffByCatId, coeffByName } = await this.loadCoefficientSources(shop.id, shop.standardTemplateId);
+    const aliasMap = await this.getCategoryAliasMap(shopId);
     for (const mapping of config.items) {
-      coeffRow.push(templateMap.get(mapping.categoryName)?.toString() || '');
+      const mappedCatIds = aliasMap[mapping.categoryName];
+      const mappedCatId = Array.isArray(mappedCatIds) && mappedCatIds.length > 0 ? mappedCatIds[0] : undefined;
+      let coeff = mappedCatId ? coeffByCatId.get(mappedCatId) : undefined;
+      if (coeff === undefined) {
+        const stdName = ALIAS_TO_STANDARD_NAME[mapping.categoryName];
+        coeff = coeffByName.get(stdName || mapping.categoryName);
+      }
+      coeffRow.push(coeff === undefined ? '' : coeff.toString());
     }
     coeffRow.push('其他/说明');
 

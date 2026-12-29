@@ -15,6 +15,7 @@ import {
   uploadWorkOrderImage
 } from '@/service/api';
 import type { OrderNoRule, PaintOrderStatus } from '@/service/api/paint';
+import { fetchPaintVehiclePage } from '@/service/api/paint/vehicle';
 import { useFormRules, useNaiveForm } from '@/hooks/common/form';
 import { useShopOptions } from '@/hooks/business/use-shop-options';
 import { compressDualImage } from '@/utils/image-compress';
@@ -30,6 +31,8 @@ import SvgIcon from '@/components/custom/svg-icon.vue';
 import OcrCanvasModal from './ocr-canvas-modal.vue';
 import PartPickerModal from './part-picker-modal.vue';
 import type { PickerImage, PickerSelection } from './part-picker-modal.vue';
+
+const VIN_SUFFIX_PLATE_RE = /^[A-Z0-9]{6,8}$/;
 
 defineOptions({
   name: 'WorkOrderOperateDrawer'
@@ -63,7 +66,17 @@ const { defaultRequiredRule } = useFormRules();
 
 // 门店走 paint store 共享缓存，全应用只请求一次（原为每次打开抽屉各请求一次）
 const { shops, ensureShops } = useShopOptions();
-const categories = ref<{ id: string; name: string; alias: string; paintCount: number; newPartAddition: number }[]>([]);
+const categories = ref<
+  {
+    id: string;
+    name: string;
+    alias: string;
+    paintCount: number;
+    newPartAddition: number;
+    modelCoefficients?: { keyword: string; coefficient: number }[];
+  }[]
+>([]);
+const shopIgnoreSpecialPaint = ref(false);
 const specialPaints = ref<{ id: string; name: string; multiplier: number }[]>([]);
 const loadingCategories = ref(false);
 const shopHasTemplate = ref(true);
@@ -149,6 +162,17 @@ function createDefaultModel(): FormModel {
   };
 }
 
+const currentShopPriceCfg = computed<Record<string, any>>(() => {
+  const raw = (shops.value.find((s: any) => s.id === model.shopId) as any)?.priceRuleConfig;
+  try {
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+});
+const allowVinSuffixPlate = computed(() => Boolean(currentShopPriceCfg.value.allowVinSuffixPlate));
+const autoGenerateOrderNo = computed(() => Boolean(currentShopPriceCfg.value.autoGenerateOrderNo));
+
 type RuleKey = Extract<keyof FormModel, 'shopId' | 'plateNumber' | 'vin' | 'phone'>;
 
 // 校验正则统一维护在 utils/validators（车牌/手机号/车架号）
@@ -158,12 +182,16 @@ const rules: Record<RuleKey, App.Global.FormRule> = {
   plateNumber: {
     required: true,
     validator: (_rule, value) => {
-      if (!value || !value.trim()) return new Error('请输入车牌号');
+      if (!value || !value.trim())
+        return new Error(allowVinSuffixPlate.value ? '请输入车牌号或车架尾号' : '请输入车牌号');
       const v = value.trim().toUpperCase();
-      if (!plateNumberRegex.test(v)) {
-        return new Error('车牌号格式不正确（普通7位/新能源8位/旧6位，临牌以"临"结尾）');
-      }
-      return true;
+      if (plateNumberRegex.test(v)) return true;
+      if (allowVinSuffixPlate.value && VIN_SUFFIX_PLATE_RE.test(v)) return true;
+      return new Error(
+        allowVinSuffixPlate.value
+          ? '车牌格式不正确；若填车架尾号请输 6~8 位字母数字（不带省份汉字）'
+          : '车牌号格式不正确（普通7位/新能源8位/旧6位，临牌以"临"结尾）'
+      );
     }
   },
   vin: {
@@ -356,9 +384,42 @@ async function loadSpecialPaints() {
 }
 loadSpecialPaints();
 
+// 车架尾号匹配：查询系统内完整 VIN 以该尾号结尾的车辆，唯一命中则返回完整车牌
+async function resolvePlateByVinSuffix(upper: string): Promise<string | null> {
+  if (!upper || !allowVinSuffixPlate.value || !VIN_SUFFIX_PLATE_RE.test(upper)) return null;
+  vehicleLookingUp.value = true;
+  try {
+    const { data } = await fetchPaintVehiclePage({ vin: upper, current: 1, size: 50 });
+    const list: any[] = (data as any)?.records || [];
+    if ((model.plateNumber || '').trim().toUpperCase() !== upper) return null;
+    const plates = new Set<string>();
+    for (const v of list) {
+      const rawVin = String(v.vin || '')
+        .replace(/\*/g, '')
+        .toUpperCase();
+      const plateOk = plateNumberRegex.test(v.plateNumber);
+      const vinOk = v.vin?.includes('*') ? rawVin.endsWith(upper.slice(-6)) : rawVin.endsWith(upper);
+      if (plateOk && vinOk) plates.add(v.plateNumber.toUpperCase());
+    }
+    if (plates.size === 1) return [...plates][0];
+    if (plates.size > 1) window.$message?.warning('该尾号匹配到多台车辆，请核对后输入完整车牌');
+    return null;
+  } finally {
+    vehicleLookingUp.value = false;
+  }
+}
+
 // 车辆主数据：按车牌号查询历史车辆并自动填充空字段
 async function lookupVehicle(plate: string) {
-  if (!plate || !plateNumberRegex.test(plate.toUpperCase())) {
+  const upper = (plate || '').trim().toUpperCase();
+  if (!upper || !plateNumberRegex.test(upper)) {
+    const hitPlate = await resolvePlateByVinSuffix(upper);
+    if (hitPlate) {
+      model.plateNumber = hitPlate;
+      window.$message?.success(`已按车架尾号匹配到车辆：${hitPlate}`);
+      await lookupVehicle(hitPlate);
+      return;
+    }
     vehicleFound.value = null;
     vehicleMatchedFields.value = [];
     return;
@@ -402,6 +463,7 @@ function onPlateNumberInput() {
 }
 
 async function onShopChange(shopId: string, isInit = false) {
+  shopIgnoreSpecialPaint.value = false;
   if (!isInit) {
     categories.value = [];
     model.items = [];
@@ -416,7 +478,7 @@ async function onShopChange(shopId: string, isInit = false) {
   const { data, error } = await fetchShopCategoriesWithStandard(shopId);
   // eslint-disable-next-line no-console
   if (!error && data) {
-    const items = (data as any[]).filter((s: any) => Number(s.coefficient) > 0);
+    const items = (data as any[]).filter((s: any) => Number(s.coefficient) > 0 || s.isGift);
     if (items.length === 0 && (data as any[]).length === 0) {
       shopHasTemplate.value = false;
     } else {
@@ -427,8 +489,15 @@ async function onShopChange(shopId: string, isInit = false) {
       name: s.alias || s.category?.name || '',
       alias: s.alias || '',
       paintCount: Number(s.coefficient) || 0,
-      newPartAddition: Number(s.newPartAddition) || 0
+      newPartAddition: Number(s.newPartAddition) || 0,
+      modelCoefficients: Array.isArray(s.modelCoefficients) ? s.modelCoefficients : []
     }));
+    shopIgnoreSpecialPaint.value = items.some((s: any) => s.ignoreSpecialPaint);
+    if (shopIgnoreSpecialPaint.value) {
+      model.items.forEach(item => {
+        item.specialPaintId = '';
+      });
+    }
     // 部位下拉按本店使用频次排序（失败静默，退回模板顺序）
     fetchCategoryFrequency(shopId)
       .then(({ data: freq }) => {
@@ -580,19 +649,41 @@ function getItemAutoCount(item: OrderItem) {
   });
 }
 
+/** 获取当前车型生效的基础系数与新件加幅（车型专属价格命中时优先） */
+function getEffectiveBaseCoefficients(cat: {
+  paintCount: number;
+  newPartAddition: number;
+  modelCoefficients?: { keyword: string; coefficient: number }[];
+}) {
+  let base = Number(cat.paintCount) || 0;
+  let addition = Number(cat.newPartAddition) || 0;
+  const cm = String((model as any).carModel || '')
+    .replace(/\s+/g, '')
+    .toLowerCase();
+  if (cm && cat.modelCoefficients?.length) {
+    const hit = cat.modelCoefficients.find(
+      m => m.keyword && cm.includes(String(m.keyword).replace(/\s+/g, '').toLowerCase())
+    );
+    if (hit) {
+      base = Number(hit.coefficient) || 0;
+      addition = 0;
+    }
+  }
+  return { base, addition };
+}
+
 /** 幅数算式明细（悬停幅数时展示） */
 function getItemDetail(item: OrderItem) {
   const cat = categories.value.find(c => c.id === item.categoryId);
   if (!cat) return '';
-  const base = Number(cat.paintCount) || 0;
-  const addition = Number(cat.newPartAddition) || 0;
+  const { base, addition } = getEffectiveBaseCoefficients(cat);
   const qty = Number(item.quantity) || 0;
   const newQty = Math.min(Number(item.newPartQuantity) || 0, qty);
   const parts: string[] = [];
   if (qty - newQty > 0) parts.push(`${qty - newQty}×${formatPaintCount(base)}`);
   if (newQty > 0) parts.push(`${newQty}×${formatPaintCount(base + addition)}`);
   let detail = parts.join(' + ') || '0';
-  if (item.specialPaintId) {
+  if (item.specialPaintId && !shopIgnoreSpecialPaint.value) {
     const sp = specialPaints.value.find(s => s.id === item.specialPaintId);
     if (sp && sp.multiplier !== 1) detail = `(${detail})×${formatPaintCount(sp.multiplier)}`;
   }
@@ -646,13 +737,12 @@ function getCategoryPaintCount(
 ) {
   const cat = categories.value.find(c => c.id === item.categoryId);
   if (!cat) return 0;
-  const base = Number.isNaN(cat.paintCount) ? 0 : cat.paintCount;
-  const addition = Number.isNaN(cat.newPartAddition) ? 0 : cat.newPartAddition;
+  const { base, addition } = getEffectiveBaseCoefficients(cat);
   // 非新件幅数 + 新件幅数
   const oldCount = item.quantity - item.newPartQuantity;
   let result = base * oldCount + (base + addition) * item.newPartQuantity;
-  // 特殊车漆倍数
-  if (item.specialPaintId) {
+  // 特殊车漆倍数（门店开启忽略特殊车漆时不乘）
+  if (item.specialPaintId && !shopIgnoreSpecialPaint.value) {
     const sp = specialPaints.value.find(s => s.id === item.specialPaintId);
     if (sp) result *= sp.multiplier;
   }
@@ -1286,7 +1376,7 @@ watch(
                 <div class="wo-field-stack">
                   <NInput
                     v-model:value="model.orderNo"
-                    placeholder="不填则自动生成"
+                    :placeholder="autoGenerateOrderNo ? '留空自动生成（按日期+车牌/尾号）' : '不填则自动生成'"
                     @update:value="ocrOrderNoCorrectionMsg = ''"
                   />
                   <div
@@ -1354,10 +1444,10 @@ watch(
             </div>
 
             <div class="wo-grid-4">
-              <NFormItem label="车牌号" path="plateNumber" required>
+              <NFormItem :label="allowVinSuffixPlate ? '车牌/车架尾号' : '车牌号'" path="plateNumber" required>
                 <NInput
                   v-model:value="model.plateNumber"
-                  placeholder="请输入车牌号"
+                  :placeholder="allowVinSuffixPlate ? '车牌号 或 车架尾号(6~8位)' : '请输入车牌号'"
                   :loading="vehicleLookingUp"
                   @blur="onPlateNumberBlur"
                   @update:value="onPlateNumberInput"
@@ -1543,6 +1633,7 @@ watch(
                     </button>
 
                     <NSelect
+                      v-if="!shopIgnoreSpecialPaint"
                       :value="item.specialPaintId || SPECIAL_PAINT_NONE"
                       :options="itemSpecialPaintOptions"
                       size="small"
@@ -1750,6 +1841,7 @@ watch(
       :mode="partPickerMode"
       :images="pickerImages"
       :categories="categories"
+      :car-model="model.carModel"
       :selected-ids="selectedCategoryIds"
       :frequencies="frequencies"
       @confirm="onPartPickerConfirm"

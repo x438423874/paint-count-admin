@@ -19,6 +19,15 @@ interface Emits {
   (e: 'submitted'): void;
 }
 
+const isPriceCalcShop = computed(() => {
+  try {
+    const raw = (props.rowData as any)?.priceRuleConfig;
+    return Boolean(raw && JSON.parse(raw)?.enabled);
+  } catch {
+    return false;
+  }
+});
+
 const emit = defineEmits<Emits>();
 
 const visible = defineModel<boolean>('visible', {
@@ -136,11 +145,14 @@ watch(visible, () => {
         <NFormItem label="电话">
           <NInput v-model:value="model.phone" placeholder="联系电话" />
         </NFormItem>
-        <NFormItem label="标准模板">
+        <NFormItem
+          label="标准模板"
+          :feedback="isPriceCalcShop ? '已启用价格换算，幅数标准由元价配置直接生成，无需绑定标准模板' : undefined"
+        >
           <NSelect
             v-model:value="model.standardTemplateId"
             :options="templates.map(t => ({ label: t.version ? `${t.name} (v${t.version})` : t.name, value: t.id }))"
-            placeholder="选择关联的标准模板"
+            :placeholder="isPriceCalcShop ? '价格换算模式无需绑定' : '选择关联的标准模板'"
             clearable
           />
         </NFormItem>

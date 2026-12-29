@@ -17,6 +17,81 @@ export function fetchShopCategoriesWithStandard(shopId: string) {
   });
 }
 
+export interface ShopPriceRuleItem {
+  categoryId: string;
+  price: number;
+  isGift?: boolean;
+  /** 最终幅数（系数），null/空 则用参考幅数 */
+  finalCoefficient?: number | null;
+}
+
+export interface ShopPriceModelRule {
+  categoryId: string;
+  keyword: string;
+  price: number;
+  /** 最终幅数（系数），null/空 则用参考幅数 */
+  finalCoefficient?: number | null;
+}
+
+export interface ShopPriceRuleConfig {
+  enabled: boolean;
+  basePaintPrice: number;
+  ignoreSpecialPaint?: boolean;
+  autoGenerateOrderNo?: boolean;
+  allowVinSuffixPlate?: boolean;
+  items: ShopPriceRuleItem[];
+  modelRules: ShopPriceModelRule[];
+  /** 是否存在首次启用价格换算前的门店系数备份 */
+  hasBackup?: boolean;
+}
+
+export function fetchShopPriceConfig(shopId: string) {
+  return request<ShopPriceRuleConfig>({
+    url: `/paint/standard/shop/${shopId}/price-config`,
+    method: 'get'
+  });
+}
+
+export function saveShopPriceConfig(shopId: string, data: ShopPriceRuleConfig & { recalcPendingOrders?: boolean }) {
+  return request<
+    ShopPriceRuleConfig & { recalculatedOrders: number; skippedSealedOrders: number; backupCreated?: boolean }
+  >({
+    url: `/paint/standard/shop/${shopId}/price-config`,
+    method: 'put',
+    data
+  });
+}
+
+export interface ShopPriceRecalcPreview {
+  affectedOrders: number;
+  skippedSealedOrders: number;
+  totalPaintDelta: number;
+  details: Array<{
+    orderId: string;
+    orderNo: string | null;
+    plateNumber: string | null;
+    settlementMonth: string | null;
+    oldTotal: number;
+    newTotal: number;
+    delta: number;
+  }>;
+}
+
+export function previewShopPriceConfigRecalc(shopId: string, data: ShopPriceRuleConfig) {
+  return request<ShopPriceRecalcPreview>({
+    url: `/paint/standard/shop/${shopId}/price-config/recalc-preview`,
+    method: 'post',
+    data
+  });
+}
+
+export function restoreShopPriceConfig(shopId: string) {
+  return request<{ restoredStandards: number; restoredConfig: boolean }>({
+    url: `/paint/standard/shop/${shopId}/price-config/restore`,
+    method: 'post'
+  });
+}
+
 // ==================== 部位管理 ====================
 
 export function createPaintCategory(data: { name: string; code: string; sortOrder?: number; isSpecial?: boolean }) {

@@ -17,6 +17,7 @@ describe('WorkOrderExcelService · 模板导出', () => {
   let prisma: {
     paintShop: { findUnique: jest.Mock };
     paintItemCategory: { findMany: jest.Mock };
+    paintStandard: { findMany: jest.Mock };
     paintStandardTemplateItem: { findMany: jest.Mock };
     paintWorkOrder: { count: jest.Mock; findMany: jest.Mock; findFirst: jest.Mock };
   };
@@ -58,6 +59,7 @@ describe('WorkOrderExcelService · 模板导出', () => {
           { id: 'cat-roof', name: '车顶' },
         ]),
       },
+      paintStandard: { findMany: jest.fn().mockResolvedValue([]) },
       paintStandardTemplateItem: {
         findMany: jest.fn().mockResolvedValue([
           { categoryId: 'cat-door', category: { name: '车门' }, coefficient: 1, newPartAddition: 0 },

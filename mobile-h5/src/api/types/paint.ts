@@ -204,6 +204,7 @@ export interface PageWorkOrderDto {
   isRework?: boolean
   categoryId?: string
   isNewPart?: boolean
+  isAdjustment?: boolean
   /** 精简列表模式：不返回工单项明细 */
   lite?: boolean
   /** 分页结果中一并返回状态计数 */

@@ -6,17 +6,21 @@ const router = useRouter()
 
 const title = computed(() => {
   const nameMap: Record<string, string> = {
-    Home: '漆账本',
-    WorkOrder: '工单列表',
-    WorkOrderDetail: '工单详情',
-    WorkOrderCreate: '新建工单',
-    Statistics: '数据统计',
-    Profile: '我的',
-    Login: '登录',
-    Vehicle: '车辆管理',
-    VehicleEdit: '车辆信息',
-    WorkOrderLog: '操作日志',
-    PendingImage: '图片池',
+    'Home': '漆账本',
+    'WorkOrder': '工单列表',
+    'WorkOrderDetail': '工单详情',
+    'WorkOrderCreate': '新建工单',
+    'Statistics': '数据统计',
+    'Profile': '我的',
+    'Login': '登录',
+    'Vehicle': '车辆管理',
+    'VehicleEdit': '车辆信息',
+    'WorkOrderLog': '操作日志',
+    'PendingImage': '图片池',
+    '/manage/reconcile': '月度对账与封单',
+    '/manage/basic': '部位与模板管理',
+    '/manage/shops': '门店基础设置',
+    '/manage/users': '员工账号权限',
   }
   return nameMap[route.name as string] || '漆账本'
 })

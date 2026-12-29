@@ -1,5 +1,5 @@
 import type { CreateWorkOrderItemDto, PaintSpecialPaint, PaintStandard } from '@/api/types/paint'
-import { computeItemPaintCount } from '@/utils/paint-count'
+import { computeItemPaintCount, resolveStandardForCarModel } from '@/utils/paint-count'
 
 /** 详情页基础状态判断与展示纯函数（从 detail.vue 抽出，便于复用与单测） */
 
@@ -67,11 +67,12 @@ export function getItemAutoPaintCount(
   item: CreateWorkOrderItemDto,
   standards: PaintStandard[],
   specialPaints: PaintSpecialPaint[],
+  carModel?: string | null,
 ): number {
   if (!item.quantity || item.quantity <= 0)
     return 0
   const std = standards.find(s => s.categoryId === item.categoryId)
-  return computeItemPaintCount(item, std, specialPaints)
+  return computeItemPaintCount(item, std, specialPaints, carModel)
 }
 
 export function isPaintOverridden(item: CreateWorkOrderItemDto): boolean {
@@ -94,10 +95,11 @@ export function buildItemFormula(
   item: CreateWorkOrderItemDto,
   standards: PaintStandard[],
   specialPaints: PaintSpecialPaint[],
+  carModel?: string | null,
 ): string {
   if (!item.quantity || item.quantity <= 0)
     return ''
-  const std = standards.find(s => s.categoryId === item.categoryId)
+  const std = resolveStandardForCarModel(standards.find(s => s.categoryId === item.categoryId), carModel)
   if (!std)
     return ''
   const num = (v: number) => String(Number(v.toFixed(2)))
