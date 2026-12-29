@@ -189,6 +189,15 @@ export const generatedRoutes: GeneratedRoute[] = [
         }
       },
       {
+        name: 'paint_excel-template',
+        path: '/paint/excel-template',
+        component: 'view.paint_excel-template',
+        meta: {
+          title: 'paint_excel-template',
+          i18nKey: 'route.paint_excel-template'
+        }
+      },
+      {
         name: 'paint_ocr-alias',
         path: '/paint/ocr-alias',
         component: 'view.paint_ocr-alias',

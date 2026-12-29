@@ -175,6 +175,7 @@ const local: App.I18n.Schema = {
     paint: '喷漆管理',
     paint_category: '部位管理',
     paint_shop: '门店管理',
+    'paint_excel-template': 'Excel 模板',
     'paint_standard-template': '标准模板',
     paint_vehicle: '车辆管理',
     'paint_work-order': '工单管理',

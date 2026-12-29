@@ -47,6 +47,7 @@ import AddPartPicker from '@/components/AddPartPicker.vue'
 import AppActionBar from '@/components/AppActionBar.vue'
 import AppSheet from '@/components/AppSheet.vue'
 import AppPhotoStrip from '@/components/AppPhotoStrip.vue'
+import type { CheckPart } from '@/components/AppPhotoStrip.vue'
 import OrderStatusTag from '@/components/OrderStatusTag.vue'
 import { canAbnormal, canAudit, canDelete, canOcr, canSettle, canUnaudit, canUnsettle, canUpdateWorkOrder } from '@/utils/permission'
 import { earliestTenureDate, getMyScopeCached } from '@/utils/tenure'
@@ -355,6 +356,41 @@ const stripImages = computed(() => {
     thumbUrl: resolveImageUrl(img.thumbnailUrl || img.url),
   }))
 })
+
+// 看图核对部位：全屏查看器底部的部位核对数据（只读展示，勾选不改工单）
+const photoStripRef = ref<InstanceType<typeof AppPhotoStrip> | null>(null)
+
+function formatCheckPaintCount(v: unknown): number {
+  const n = Number(v)
+  return Number.isFinite(n) ? Math.round(n * 100) / 100 : 0
+}
+
+const checkParts = computed<CheckPart[]>(() =>
+  (order.value?.items || []).map(item => ({
+    key: item.id || item.categoryId,
+    name: item.category?.name || item.categoryName || item.categoryId,
+    quantity: item.quantity,
+    newPartQuantity: item.newPartQuantity,
+    specialPaintText: viewSpecialPaintText(item),
+    paintCount: formatCheckPaintCount(item.paintCount),
+  })),
+)
+
+const editCheckParts = computed<CheckPart[]>(() =>
+  editForm.items.map((it, index) => ({
+    key: `edit-${it.categoryId || index}`,
+    name: getEditItemName(index) || `项目${index + 1}`,
+    quantity: it.quantity,
+    newPartQuantity: it.newPartQuantity,
+    specialPaintText: it.specialPaintId ? getSpecialPaintName(it.specialPaintId) : '',
+    paintCount: formatCheckPaintCount(getEditItemAutoPaintCount(it)),
+  })),
+)
+
+/** 从「喷漆项目」标题旁一键进入：全屏大图 + 默认展开部位清单 */
+function openPartCheck() {
+  photoStripRef.value?.openViewer(0, { expandParts: true })
+}
 
 /** 传给添加部位选择器的参照图：已存图用缩略图预览、原图 URL 供查看；待上传图用 blob 预览与 File */
 const pickerImages = computed(() => [
@@ -2001,41 +2037,22 @@ onMounted(async () => {
           <span>返工原因：{{ order.reworkRemark }}</span>
         </div>
 
-        <!-- 照片胶片条 -->
-        <template v-if="!isEditing">
-          <div class="sec-head">
-            <h2>工单照片<span class="cnt">{{ order.images?.length || 0 }}</span></h2>
-            <span v-if="order.images?.length" class="sec-hint">点击查看大图</span>
-          </div>
-          <AppPhotoStrip v-if="stripImages.length" :images="stripImages" />
-          <div v-else class="cc-card photo-empty">
-            <AppEmpty description="暂无照片" hint="可在编辑工单时补充照片" icon="photo-o" />
-          </div>
-        </template>
-        <template v-else-if="!ocrCorrectionMode">
-          <div class="sec-head">
-            <h2>工单照片<span class="cnt">{{ stripImages.length }}</span></h2>
-            <span class="sec-hint">{{ stripImages.length ? '点缩略图看大图 · × 移除' : '保存时可补充照片' }}</span>
-          </div>
-          <AppPhotoStrip
-            :images="stripImages"
-            editable
-            removable
-            compact
-            @add="handleAddImage"
-            @remove="onStripRemove"
-          />
-          <div v-if="editPendingUploads.some(u => u.error)" class="cc-hint-strip err-hint">
-            <van-icon name="warning-o" class="cc-info-ico" />
-            <span>有图片上次上传失败，保存时会重新上传；已成功上传的图片不会重复上传。</span>
-          </div>
-        </template>
-
         <!-- 喷漆项目 · 查看 -->
         <template v-if="!isEditing">
           <div class="sec-head">
             <h2>喷漆项目<span class="cnt">{{ order.items?.length || 0 }}</span></h2>
-            <span class="sec-hint">部位 {{ viewPartCount }}</span>
+            <div class="sec-head-side">
+              <button
+                v-if="stripImages.length && order.items?.length"
+                type="button"
+                class="part-check-btn"
+                @click="openPartCheck"
+              >
+                <van-icon name="photograph" size="13" />
+                对照照片核对
+              </button>
+              <span class="sec-hint">部位 {{ viewPartCount }}</span>
+            </div>
           </div>
           <div v-if="order.items && order.items.length" class="cc-list-card item-list">
             <div v-for="item in order.items" :key="item.id" class="v-item">
@@ -2166,6 +2183,43 @@ onMounted(async () => {
             <button type="button" class="add-entry primary" @click="openAddPart">
               <van-icon name="plus" size="16" /> 添加部位
             </button>
+          </div>
+        </template>
+
+        <!-- 照片预览与核对（位于喷漆项目下方） -->
+        <template v-if="!isEditing">
+          <div class="sec-head">
+            <h2>工单照片<span class="cnt">{{ order.images?.length || 0 }}</span></h2>
+            <span v-if="order.images?.length" class="sec-hint">点击图片放大 · 下方缩略图切换</span>
+          </div>
+          <AppPhotoStrip
+            v-if="stripImages.length"
+            ref="photoStripRef"
+            :images="stripImages"
+            :parts="checkParts"
+            hero
+          />
+          <div v-else class="cc-card photo-empty">
+            <AppEmpty description="暂无照片" hint="可在编辑工单时补充照片" icon="photo-o" />
+          </div>
+        </template>
+        <template v-else-if="!ocrCorrectionMode">
+          <div class="sec-head">
+            <h2>工单照片<span class="cnt">{{ stripImages.length }}</span></h2>
+            <span class="sec-hint">{{ stripImages.length ? '点缩略图看大图 · × 移除' : '保存时可补充照片' }}</span>
+          </div>
+          <AppPhotoStrip
+            :images="stripImages"
+            :parts="editCheckParts"
+            editable
+            removable
+            compact
+            @add="handleAddImage"
+            @remove="onStripRemove"
+          />
+          <div v-if="editPendingUploads.some(u => u.error)" class="cc-hint-strip err-hint">
+            <van-icon name="warning-o" class="cc-info-ico" />
+            <span>有图片上次上传失败，保存时会重新上传；已成功上传的图片不会重复上传。</span>
           </div>
         </template>
 
@@ -3143,6 +3197,28 @@ onMounted(async () => {
   color: var(--signal-action-press);
   font-family: inherit;
   font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.sec-head-side {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.part-check-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 30px;
+  padding: 4px 10px;
+  border: 1px solid var(--signal-action-border);
+  border-radius: 999px;
+  background: var(--signal-action-bg);
+  color: var(--signal-action);
+  font-family: inherit;
+  font-size: 12px;
   font-weight: 600;
   cursor: pointer;
 }

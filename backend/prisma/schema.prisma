@@ -315,6 +315,26 @@ model PaintSpecialPaint {
   @@map("paint_special_paint")
 }
 
+// Excel 表格模板（导入/导出表格版式与列映射，可复用并绑定到多个门店）
+model PaintExcelTemplate {
+  id          String    @id @default(cuid())
+  name        String    @db.VarChar(100)
+  description String?   @db.Text
+  /// 模板配置 JSON（version 2：columns + layout）
+  config      String    @db.Text
+  /// 创建来源：sample=上传样表识别，config=手工配置
+  sourceType  String    @default("config") @map("source_type") @db.VarChar(20)
+  /// 样表文件名（仅展示用）
+  sampleName  String?   @map("sample_name") @db.VarChar(255)
+  isActive    Boolean   @default(true) @map("is_active")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime? @updatedAt @map("updated_at")
+
+  shops PaintShop[]
+
+  @@map("paint_excel_template")
+}
+
 // 门店/店铺
 model PaintShop {
   id                  String    @id @default(cuid())
@@ -325,14 +345,16 @@ model PaintShop {
   phone               String?
   status              Status    @default(ENABLED)
   standardTemplateId  String?   @map("standard_template_id")
-  excelTemplateConfig String?   @map("excel_template_config") @db.Text // JSON: 门店专属Excel模板列映射配置
-  categoryAliasMap    String?   @map("category_alias_map") @db.Text // JSON: 门店部位别名映射（模板部位名称 -> 系统部位ID）
+  excelTemplateId     String?   @map("excel_template_id") // 门店默认绑定的 Excel 表格模板
+  excelTemplateConfig String?   @map("excel_template_config") @db.Text // JSON: 旧版门店专属Excel模板列映射配置（兼容保留）
+  categoryAliasMap    String?   @map("category_alias_map") @db.Text // JSON: 旧版门店部位别名映射（模板部位名称 -> 系统部位ID，兼容保留）
   orderNoRules        String?   @map("order_no_rules") @db.Text // JSON: 门店工单号规则数组
   ocrConfig           String?   @map("ocr_config") @db.Text // JSON: 门店OCR品牌/车型映射配置
   createdAt           DateTime  @default(now()) @map("created_at")
   updatedAt           DateTime? @updatedAt @map("updated_at")
 
   standardTemplate PaintStandardTemplate? @relation(fields: [standardTemplateId], references: [id])
+  excelTemplate    PaintExcelTemplate?   @relation(fields: [excelTemplateId], references: [id], onDelete: SetNull)
   standards        PaintStandard[]
   orders           PaintWorkOrder[]
   categories       PaintItemCategory[]
@@ -340,6 +362,7 @@ model PaintShop {
   userShops        SysUserShop[]
   pendingImages    PaintPendingImage[]
 
+  @@index([excelTemplateId])
   @@map("paint_shop")
 }
 

@@ -21,7 +21,8 @@ const PAINT_MENUS = [
     { id: 111, menuType: 'menu', menuName: 'paint_pending-image', iconType: 1, icon: 'mdi:image-multiple-outline', routeName: 'paint_pending-image', routePath: '/paint/pending-image', component: 'view.paint_pending-image', pathParam: null, status: 'ENABLED', activeMenu: null, hideInMenu: false, pid: 100, order: 8, i18nKey: 'route.paint_pending-image', keepAlive: false, constant: false, href: null, multiTab: false, createdBy: '-1' },
     { id: 112, menuType: 'menu', menuName: 'paint_seal', iconType: 1, icon: 'mdi:lock-check', routeName: 'paint_seal', routePath: '/paint/seal', component: 'view.paint_seal', pathParam: null, status: 'ENABLED', activeMenu: null, hideInMenu: false, pid: 100, order: 99, i18nKey: 'route.paint_seal', keepAlive: false, constant: false, href: null, multiTab: false, createdBy: '-1' },
     { id: 113, menuType: 'menu', menuName: 'paint_adjustment', iconType: 1, icon: 'mdi:calculator-variant', routeName: 'paint_adjustment', routePath: '/paint/adjustment', component: 'view.paint_adjustment', pathParam: null, status: 'ENABLED', activeMenu: null, hideInMenu: false, pid: 100, order: 7, i18nKey: 'route.paint_adjustment', keepAlive: true, constant: false, href: null, multiTab: false, createdBy: 'System' },
-    { id: 155, menuType: 'menu', menuName: 'paint_ocr-alias', iconType: 1, icon: 'mdi:text-recognition', routeName: 'paint_ocr-alias', routePath: '/paint/ocr-alias', component: 'view.paint_ocr-alias', pathParam: null, status: 'ENABLED', activeMenu: null, hideInMenu: false, pid: 100, order: 9, i18nKey: 'route.paint_ocr-alias', keepAlive: false, constant: false, href: null, multiTab: false, createdBy: '-1' }
+    { id: 155, menuType: 'menu', menuName: 'paint_ocr-alias', iconType: 1, icon: 'mdi:text-recognition', routeName: 'paint_ocr-alias', routePath: '/paint/ocr-alias', component: 'view.paint_ocr-alias', pathParam: null, status: 'ENABLED', activeMenu: null, hideInMenu: false, pid: 100, order: 9, i18nKey: 'route.paint_ocr-alias', keepAlive: false, constant: false, href: null, multiTab: false, createdBy: '-1' },
+    { id: 156, menuType: 'menu', menuName: 'paint_excel-template', iconType: 1, icon: 'mdi:file-table-outline', routeName: 'paint_excel-template', routePath: '/paint/excel-template', component: 'view.paint_excel-template', pathParam: null, status: 'ENABLED', activeMenu: null, hideInMenu: false, pid: 100, order: 5, i18nKey: 'route.paint_excel-template', keepAlive: false, constant: false, href: null, multiTab: false, createdBy: '-1' }
 ];
 
 const PAINT_ROLE_MENUS: { roleId: string; menuId: number; domain: string }[] = [
@@ -38,6 +39,7 @@ const PAINT_ROLE_MENUS: { roleId: string; menuId: number; domain: string }[] = [
     { roleId: '1', menuId: 112, domain: 'built-in' },
     { roleId: '1', menuId: 113, domain: 'built-in' },
     { roleId: '1', menuId: 155, domain: 'built-in' },
+    { roleId: '1', menuId: 156, domain: 'built-in' },
     { roleId: '10', menuId: 109, domain: 'built-in' },
     { roleId: '10', menuId: 110, domain: 'built-in' },
     { roleId: '10', menuId: 111, domain: 'built-in' },

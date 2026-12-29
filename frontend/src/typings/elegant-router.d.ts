@@ -35,6 +35,7 @@ declare module "@elegant-router/types" {
     "paint": "/paint";
     "paint_adjustment": "/paint/adjustment";
     "paint_category": "/paint/category";
+    "paint_excel-template": "/paint/excel-template";
     "paint_ocr-alias": "/paint/ocr-alias";
     "paint_pending-image": "/paint/pending-image";
     "paint_scheduled-task": "/paint/scheduled-task";
@@ -117,6 +118,7 @@ declare module "@elegant-router/types" {
     | "manage_user"
     | "paint_adjustment"
     | "paint_category"
+    | "paint_excel-template"
     | "paint_ocr-alias"
     | "paint_pending-image"
     | "paint_scheduled-task"

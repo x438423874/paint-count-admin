@@ -9,3 +9,4 @@ export * from './seal';
 export * from './scheduled';
 export * from './user-shop';
 export * from './ocr-alias';
+export * from './excel-template';

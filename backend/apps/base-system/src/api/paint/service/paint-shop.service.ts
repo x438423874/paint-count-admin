@@ -92,7 +92,7 @@ export class PaintShopService {
     return this.prisma.paintShop.update({
       where: { id: dto.id },
       data,
-      include: { standards: { include: { category: true } }, standardTemplate: true },
+      include: { standards: { include: { category: true } }, standardTemplate: true, excelTemplate: { select: { id: true, name: true } } },
     });
   }
 
@@ -115,6 +115,7 @@ export class PaintShopService {
       include: {
         standards: { include: { category: true } },
         standardTemplate: true,
+        excelTemplate: { select: { id: true, name: true } },
       },
     });
   }
@@ -135,7 +136,7 @@ export class PaintShopService {
         skip,
         take,
         orderBy: { createdAt: 'desc' },
-        include: { standardTemplate: { select: { id: true, name: true } } },
+        include: { standardTemplate: { select: { id: true, name: true } }, excelTemplate: { select: { id: true, name: true } } },
       }),
       this.prisma.paintShop.count({ where }),
     ]);
@@ -146,7 +147,7 @@ export class PaintShopService {
     return this.prisma.paintShop.findMany({
       where: accessibleShopIds ? { id: { in: accessibleShopIds } } : undefined,
       orderBy: { createdAt: 'desc' },
-      include: { standardTemplate: { select: { id: true, name: true } } },
+      include: { standardTemplate: { select: { id: true, name: true } }, excelTemplate: { select: { id: true, name: true } } },
     });
   }
 

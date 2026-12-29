@@ -180,6 +180,7 @@ const local: App.I18n.Schema = {
     paint: 'Paint Manage',
     paint_category: 'Category',
     paint_shop: 'Shop Manage',
+    'paint_excel-template': 'Excel Template',
     'paint_standard-template': 'Standard Template',
     paint_vehicle: 'Vehicle',
     'paint_work-order': 'Work Order',

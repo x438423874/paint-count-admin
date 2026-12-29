@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 
 import { PrismaModule } from '@lib/shared/prisma/prisma.module';
 
+import { PaintExcelTemplateController } from './excel-template/rest/excel-template.controller';
 import { OcrAliasController } from './ocr-alias/rest/ocr-alias.controller';
 import { PendingImageController } from './pending-image/rest/pending-image.controller';
 import { ScheduledTaskController } from './scheduled/rest/scheduled-task.controller';
@@ -12,6 +13,7 @@ import { SealService } from './seal/seal.service';
 import { LlmOcrService } from './service/llm-ocr.service';
 import { OcrService } from './service/ocr.service';
 import { PaintCategoryService } from './service/paint-category.service';
+import { PaintExcelTemplateService } from './service/paint-excel-template.service';
 import { PaintImageService } from './service/paint-image.service';
 import { PaintOcrLearningService } from './service/paint-ocr-learning.service';
 import { PaintPdfExportService } from './service/paint-pdf-export.service';
@@ -59,6 +61,7 @@ import { WorkOrderLogController } from './work-order-log/rest/work-order-log.con
     UploadResignController,
     WorkOrderLogController,
     OcrAliasController,
+    PaintExcelTemplateController,
   ],
   providers: [
     PaintImageService,
@@ -75,6 +78,7 @@ import { WorkOrderLogController } from './work-order-log/rest/work-order-log.con
     PaintStandardService,
     PaintStandardTemplateService,
     PaintCategoryService,
+    PaintExcelTemplateService,
     PaintSpecialPaintService,
     OcrService,
     PaintOcrLearningService,
@@ -99,6 +103,7 @@ import { WorkOrderLogController } from './work-order-log/rest/work-order-log.con
     PaintStandardService,
     PaintStandardTemplateService,
     PaintCategoryService,
+    PaintExcelTemplateService,
     PaintSpecialPaintService,
     OcrService,
     PaintOcrLearningService,

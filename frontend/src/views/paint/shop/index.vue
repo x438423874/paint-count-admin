@@ -20,7 +20,7 @@ import StatusPill from '@/components/paint/StatusPill.vue';
 import StatusTabs from '@/components/paint/StatusTabs.vue';
 import TagMark from '@/components/paint/TagMark.vue';
 import OrderNoRulesModal from '../components/order-no-rules-modal.vue';
-import ExcelConfigModal from '../components/excel-config-modal.vue';
+import ExcelTemplateBindModal from '../components/excel-template-bind-modal.vue';
 import ShopOperateDrawer from './modules/shop-operate-drawer.vue';
 
 // 权限控制：门店的创建/编辑/删除仅超管可操作（后端写接口同样以 isSuperAdmin 兜底）
@@ -40,6 +40,8 @@ interface ShopRow {
   status: string;
   standardTemplateId?: string | null;
   standardTemplate?: { id: string; name: string } | null;
+  excelTemplateId?: string | null;
+  excelTemplate?: { id: string; name: string } | null;
   createdAt?: string;
   updatedAt?: string | null;
 }
@@ -237,6 +239,20 @@ const columns = computed(() => [
     }
   },
   {
+    key: 'excelTemplate',
+    title: 'Excel 模板',
+    minWidth: 160,
+    render: (row: ShopRow) => {
+      if (!row.excelTemplateId && !row.excelTemplate?.name) return <TagMark label="未绑定" />;
+      return (
+        <div class="sp-cell">
+          <span class="sp-cell__main">{row.excelTemplate?.name || '已绑定模板'}</span>
+          <span class="sp-cell__sub">导出/导入按该模板</span>
+        </div>
+      );
+    }
+  },
+  {
     key: 'vehicles',
     title: '本月车辆',
     width: 96,
@@ -384,18 +400,24 @@ function openOrderNoRulesEditor(row: ShopRow) {
   orderNoRulesVisible.value = true;
 }
 
-const excelConfigVisible = ref(false);
-const excelConfigShopId = ref('');
-const excelConfigShopName = ref('');
+const excelTplModal = ref({
+  show: false,
+  shopId: '',
+  shopName: '',
+  currentTemplateId: null as string | null
+});
 
-function openExcelConfigEditor(row: ShopRow) {
-  if (!allowEditShop.value) {
-    window.$message?.warning('无权限配置 Excel 模板');
+function openExcelTemplateModal(row: ShopRow) {
+  if (!allowManageShop.value) {
+    window.$message?.warning('无权限绑定 Excel 模板');
     return;
   }
-  excelConfigShopId.value = row.id;
-  excelConfigShopName.value = row.name;
-  excelConfigVisible.value = true;
+  excelTplModal.value = {
+    show: true,
+    shopId: row.id,
+    shopName: row.name,
+    currentTemplateId: row.excelTemplateId || row.excelTemplate?.id || null
+  };
 }
 
 // ==================== 行操作 ====================
@@ -403,10 +425,10 @@ function openExcelConfigEditor(row: ShopRow) {
 function buildActionItems(_row: ShopRow) {
   const items: { key: string; label: string; danger?: boolean; dividerBefore?: boolean }[] = [];
   if (allowEditShop.value) {
-    items.push({ key: 'excel', label: 'Excel 配置' });
     items.push({ key: 'orderNo', label: '工单号规则' });
   }
   if (allowManageShop.value) {
+    items.push({ key: 'excelTpl', label: 'Excel 模板', dividerBefore: items.length > 0 });
     items.push({ key: 'delete', label: '删除门店', danger: true, dividerBefore: items.length > 0 });
   }
   return items;
@@ -424,8 +446,8 @@ async function handleDelete(row: ShopRow) {
 }
 
 function handleActionSelect(key: string, row: ShopRow) {
-  if (key === 'excel') {
-    openExcelConfigEditor(row);
+  if (key === 'excelTpl') {
+    openExcelTemplateModal(row);
   } else if (key === 'orderNo') {
     openOrderNoRulesEditor(row);
   } else if (key === 'delete') {
@@ -447,7 +469,7 @@ function handleExport() {
     window.$message?.warning('当前没有可导出的门店');
     return;
   }
-  const headers = ['门店名称', '门店编码', '品牌', '地址', '电话', '关联模板', '状态'];
+  const headers = ['门店名称', '门店编码', '品牌', '地址', '电话', '关联模板', 'Excel 模板', '状态'];
   const body = rows.map(row => [
     row.name || '',
     row.code || '',
@@ -455,6 +477,7 @@ function handleExport() {
     row.address || '',
     row.phone || '',
     hasTemplate(row) ? row.standardTemplate?.name || '已关联' : '未关联',
+    row.excelTemplate?.name || (row.excelTemplateId ? '已绑定' : '未绑定'),
     row.status === 'ENABLED' ? '启用' : '停用'
   ]);
   const csv = [headers, ...body].map(r => r.map(cell => `"${String(cell).replace(/"/g, '""')}"`).join(',')).join('\n');
@@ -486,7 +509,8 @@ const recentChanges = computed(() =>
 const templateRules = [
   '门店需关联标准模板后，新建工单才能按模板计算幅数；未关联门店的工单幅数默认为 0。',
   '模板调整只影响之后新建或编辑的工单，已保存工单的幅数快照不回溯。',
-  '未关联模板的门店可在操作列直接点「关联模板」一键绑定，无需进入编辑页。'
+  '未关联模板的门店可在操作列直接点「关联模板」一键绑定，无需进入编辑页。',
+  'Excel 台账模板在「Excel 模板」菜单统一维护，可在行操作「Excel 模板」绑定为该店默认导出/导入模板。'
 ];
 </script>
 
@@ -563,7 +587,7 @@ const templateRules = [
         :single-line="false"
         :pagination="false"
         :row-key="(row: ShopRow) => row.id"
-        :scroll-x="1020"
+        :scroll-x="1180"
         class="sp-table"
       >
         <template #empty>
@@ -669,7 +693,13 @@ const templateRules = [
       :shop-name="orderNoRulesShopName"
     />
 
-    <ExcelConfigModal v-model:show="excelConfigVisible" :shop-id="excelConfigShopId" :shop-name="excelConfigShopName" />
+    <ExcelTemplateBindModal
+      v-model:show="excelTplModal.show"
+      :shop-id="excelTplModal.shopId"
+      :shop-name="excelTplModal.shopName"
+      :current-template-id="excelTplModal.currentTemplateId"
+      @submitted="loadShops"
+    />
   </div>
 </template>
 

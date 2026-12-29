@@ -23,6 +23,9 @@ export interface PaintShop {
   status: ShopStatus;
   standardTemplateId?: string | null;
   standardTemplate?: PaintStandardTemplateBrief | null;
+  /** 门店默认 Excel 模板 */
+  excelTemplateId?: string | null;
+  excelTemplate?: PaintExcelTemplateBrief | null;
   excelTemplateConfig?: string | null;
   createdAt: string;
   updatedAt?: string | null;
@@ -37,6 +40,90 @@ export interface PaintShopListItem {
   status?: string;
   standardTemplateId?: string;
   standardTemplate?: { id: string; name: string };
+  excelTemplateId?: string | null;
+  excelTemplate?: PaintExcelTemplateBrief | null;
+}
+
+/** Excel 模板：列类型 */
+export type PaintExcelColumnKey =
+  | 'seq'
+  | 'date'
+  | 'carModel'
+  | 'plateNumber'
+  | 'orderNo'
+  | 'sa'
+  | 'item'
+  | 'partCount'
+  | 'paintCount'
+  | 'remark';
+
+/** Excel 模板：列定义 */
+export interface PaintExcelTemplateColumn {
+  key: PaintExcelColumnKey;
+  label: string;
+  /** 部位列对应的系统部位 ID（可多选） */
+  categoryIds?: string[];
+  /** 非部位列在系数行显示的文案（如「其他/说明」） */
+  coeffLabel?: string;
+  /** 列宽（字符数） */
+  width?: number;
+}
+
+/** Excel 模板：版式 */
+export interface PaintExcelTemplateLayout {
+  sheetNameTemplate?: string;
+  titleTemplate?: string;
+  subtitle?: boolean;
+  headerRows?: 1 | 2;
+  mergeHeader?: boolean;
+  totalRow?: boolean;
+  totalLabel?: string;
+  dateFormat?: 'yy.m.d' | 'yyyy/m/d';
+  remarkUnmatched?: boolean;
+}
+
+/** Excel 模板：配置 */
+export interface PaintExcelTemplateConfig {
+  version: 2;
+  columns: PaintExcelTemplateColumn[];
+  layout?: PaintExcelTemplateLayout;
+}
+
+/** Excel 模板摘要 */
+export interface PaintExcelTemplateBrief {
+  id: string;
+  name: string;
+}
+
+/** Excel 模板 */
+export interface PaintExcelTemplate {
+  id: string;
+  name: string;
+  description?: string | null;
+  config: PaintExcelTemplateConfig;
+  sourceType: string;
+  sampleName?: string | null;
+  isActive: boolean;
+  columnCount?: number;
+  itemColumnCount?: number;
+  shops?: { id: string; name: string; code?: string }[];
+  createdAt: string;
+  updatedAt?: string | null;
+}
+
+/** 样表识别结果 */
+export interface PaintExcelTemplateDetectResult {
+  config: PaintExcelTemplateConfig;
+  meta: {
+    sheetName: string;
+    headerRow: number;
+    headerRows: 1 | 2;
+    mergeHeader: boolean;
+    mergeCount: number;
+    totalRow: boolean;
+    dataStartRow: number;
+  };
+  fileName?: string;
 }
 
 /** 工单状态 */

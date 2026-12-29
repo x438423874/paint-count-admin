@@ -5,9 +5,15 @@ import * as XLSX from 'xlsx';
 import { MetricsService } from '@lib/shared/metrics/metrics.service';
 import { PrismaService } from '@lib/shared/prisma/prisma.service';
 
-
 import { SealService } from '../seal/seal.service';
 
+import { ALIAS_TO_STANDARD_NAME } from './excel-category-aliases';
+import {
+  type ExcelTemplateColumn,
+  type ExcelTemplateConfigV2,
+  type ExcelTemplateLayout,
+  parseTemplateConfig,
+} from './excel-template.types';
 import { isValidMonthString } from './paint-calculation';
 import { WorkOrderService } from './work-order.service';
 
@@ -40,42 +46,6 @@ const DEFAULT_COLUMN_MAP: { col: string; categoryName: string }[] = [
   { col: 'AE', categoryName: '全车内外' },
   { col: 'AF', categoryName: '全车改色' },
 ];
-
-/** 部位名称别名映射：原始表头名称 -> 系统标准名称列表（系统标准名称必须在 paint_item_category 中存在） */
-const CATEGORY_NAME_ALIASES: Record<string, string[]> = {
-  '机盖': ['前头盖', '头盖', '引擎盖', '发动机盖'],
-  '机盖里外': ['前头盖里外', '头盖里外', '引擎盖里外', '发动机盖里外'],
-  '机盖半喷': ['前头盖半喷', '头盖半喷', '引擎盖半喷'],
-  '后盖': ['尾盖', '尾箱盖', '后备箱盖'],
-  '后盖里外': ['尾盖里外', '尾箱盖里外', '后备箱盖里外'],
-  '后盖半喷': ['尾盖半喷', '尾箱盖半喷'],
-  '前后杠': ['保险杠', '前后保险杠'],
-  '前后杠半喷': ['保险杠半喷', '前后保险杠半喷'],
-  '前后杠下饰板': ['保险杠下饰板', '杠下饰板'],
-  '叶子板': ['翼子板'],
-  '车门': ['门'],
-  '车门里外': ['门里外'],
-  '车门半喷': ['门半喷'],
-  '车顶': ['车顶盖'],
-  '倒车镜': ['后视镜', '反光镜'],
-  '下裙': ['裙边', '侧裙'],
-  '尾翼': ['定风翼'],
-  '门踏板': ['踏板', '迎宾踏板'],
-  '挡泥板': ['泥挡'],
-  '倒车雷达/套': ['雷达', '倒车雷达'],
-  '龙门架': ['水箱框架', '水箱架'],
-  '中网': ['进气格栅'],
-  '后围板': ['后围'],
-  '前护杠': ['护杠'],
-};
-
-/** 反向索引：原始表头名称 -> 系统标准名称 */
-const ALIAS_TO_STANDARD_NAME = Object.entries(CATEGORY_NAME_ALIASES).reduce((acc, [standard, aliases]) => {
-  for (const alias of aliases) {
-    acc[alias] = standard;
-  }
-  return acc;
-}, {} as Record<string, string>);
 
 /** 模板配置结构 */
 export interface ExcelTemplateConfig {
@@ -391,13 +361,22 @@ export class WorkOrderExcelService {
 
     const shop = await this.prisma.paintShop.findUnique({
       where: { id: shopId },
-      include: { standardTemplate: { include: { items: true } } },
+      include: { standardTemplate: { include: { items: true } }, excelTemplate: true },
     });
     if (!shop) throw new BadRequestException('门店不存在');
 
-    // 门店配置若不完整（缺部位列），按当前文件自动识别表头，再回退默认模板
-    const config = await this.resolveConfigForImport(buffer, shopId, shop.excelTemplateConfig);
-    const aliasMap = await this.getCategoryAliasMap(shopId);
+    let config: ExcelTemplateConfig;
+    let aliasMap: Record<string, string[]>;
+    const boundConfig = this.parseBoundTemplate(shop);
+    if (boundConfig) {
+      const mapped = this.templateToLegacyConfig(boundConfig);
+      config = mapped.config;
+      aliasMap = mapped.aliasMap;
+    } else {
+      // 门店配置若不完整（缺部位列），按当前文件自动识别表头，再回退默认模板
+      config = await this.resolveConfigForImport(buffer, shopId, shop.excelTemplateConfig);
+      aliasMap = await this.getCategoryAliasMap(shopId);
+    }
 
     const categories = await this.prisma.paintItemCategory.findMany();
     const categoryMap = new Map(categories.map(c => [c.id, c]));
@@ -443,7 +422,8 @@ export class WorkOrderExcelService {
         let orderDate: string | undefined;
         if (dateCell?.v) {
           const dateStr = String(dateCell.v).trim();
-          const match = dateStr.match(/^(\d{2,4})\.(\d{1,2})\.(\d{1,2})$/);
+          // 兼容 26.11.5 / 2026/11/5 / 2026-11-5 三种写法
+          const match = dateStr.match(/^(\d{2,4})[./-](\d{1,2})[./-](\d{1,2})$/);
           if (match) {
             let year = parseInt(match[1]);
             if (year < 100) year += 2000;
@@ -583,14 +563,446 @@ export class WorkOrderExcelService {
     }
   }
 
+
+  // ==================== 新版 Excel 模板（v2）渲染 ====================
+
+  /** 解析门店当前绑定的启用模板配置，无则返回 null（走旧版门店配置） */
+  private parseBoundTemplate(shop: any): ExcelTemplateConfigV2 | null {
+    if (!shop?.excelTemplate || shop.excelTemplate.isActive === false) return null;
+    return parseTemplateConfig(shop.excelTemplate.config);
+  }
+
+  private renderTemplateText(
+    tpl: string | undefined,
+    ctx: { shopName: string; settlementMonth?: string; orderCount?: number },
+  ): string {
+    if (!tpl) return '';
+    // 未指定结算月（如下载空白导入模板）时，{year}/{month} 回退到当前年月，避免出现空月份
+    const now = new Date();
+    const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const [year = '', monthRaw = ''] = (ctx.settlementMonth || currentMonth).split('-');
+    const month = monthRaw ? String(Number(monthRaw)) : '';
+    return tpl
+      .replace(/\{shop\}/g, ctx.shopName || '')
+      .replace(/\{settlementMonth\}/g, ctx.settlementMonth || '')
+      .replace(/\{year\}/g, year)
+      .replace(/\{month\}/g, month)
+      .replace(/\{count\}/g, ctx.orderCount === undefined ? '' : String(ctx.orderCount));
+  }
+
+  private sanitizeSheetName(name: string): string {
+    const cleaned = (name || '').replace(/[\[\]:*?/\\]/g, ' ').trim();
+    return (cleaned || 'Sheet1').slice(0, 31);
+  }
+
+  private formatTemplateDate(date: Date | string | null | undefined, fmt: 'yy.m.d' | 'yyyy/m/d'): string {
+    if (!date) return '';
+    const d = new Date(date);
+    if (Number.isNaN(d.getTime())) return '';
+    const y = d.getFullYear();
+    const m = d.getMonth() + 1;
+    const day = d.getDate();
+    if (fmt === 'yy.m.d') return `${String(y).slice(2)}.${m}.${day}`;
+    return `${y}/${m}/${day}`;
+  }
+
+  private matchItemToColumn(cat: { id: string; name: string }, col: ExcelTemplateColumn): boolean {
+    if (col.categoryIds && col.categoryIds.length > 0) return col.categoryIds.includes(cat.id);
+    if (cat.name === col.label) return true;
+    const standard = ALIAS_TO_STANDARD_NAME[col.label];
+    return standard ? cat.name === standard : false;
+  }
+
+  private readonly TEMPLATE_DEFAULT_WIDTHS: Record<string, number> = {
+    seq: 5,
+    date: 11,
+    carModel: 10,
+    plateNumber: 12,
+    orderNo: 26,
+    sa: 8,
+    item: 8,
+    partCount: 10,
+    paintCount: 10,
+    remark: 16,
+  };
+
+  /**
+   * 按门店绑定的 Excel 模板（v2）生成台账工作簿
+   * @param templateOnly true 时只输出标题/表头/系数行（用于下载空白导入模板）
+   */
+  private async exportByTemplate(
+    shop: any,
+    tpl: ExcelTemplateConfigV2,
+    settlementMonth?: string,
+    templateOnly = false,
+  ) {
+    const layout: ExcelTemplateLayout = tpl.layout || {};
+    const columns = tpl.columns;
+    const colCount = columns.length;
+    const headerRows: 1 | 2 = layout.headerRows === 1 ? 1 : 2;
+    const mergeHeader = Boolean(layout.mergeHeader) && headerRows === 2;
+    const hasTitle = Boolean(layout.titleTemplate && layout.titleTemplate.trim());
+    const hasSubtitle = Boolean(layout.subtitle);
+    const headerRowNum = 1 + (hasTitle ? 1 : 0) + (hasSubtitle ? 1 : 0);
+    const coeffRowNum = headerRows === 2 ? headerRowNum + 1 : 0;
+    const firstDataRow = headerRowNum + headerRows;
+
+    const where: any = { shopId: shop.id };
+    if (settlementMonth) where.settlementMonth = settlementMonth;
+    const totalOrders = templateOnly ? 0 : await this.prisma.paintWorkOrder.count({ where });
+
+    const categories = await this.prisma.paintItemCategory.findMany();
+    const categoryMap = new Map(categories.map(c => [c.id, c]));
+    const templateItems = shop.standardTemplateId
+      ? await this.prisma.paintStandardTemplateItem.findMany({
+          where: { templateId: shop.standardTemplateId },
+          include: { category: true },
+        })
+      : [];
+    const coeffByCatId = new Map(templateItems.map(t => [t.categoryId, Number(t.coefficient)]));
+    const coeffByName = new Map(templateItems.map(t => [t.category.name, Number(t.coefficient)]));
+    const templateByCatId = new Map(
+      templateItems.map(t => [
+        t.categoryId,
+        { coefficient: Number(t.coefficient), newPartAddition: Number(t.newPartAddition) },
+      ]),
+    );
+
+    const workbook = new ExcelJS.Workbook();
+    workbook.creator = '喷漆幅数统计系统';
+    const sheetName = this.sanitizeSheetName(
+      this.renderTemplateText(layout.sheetNameTemplate || 'Sheet1', {
+        shopName: shop.name,
+        settlementMonth,
+        orderCount: totalOrders,
+      }),
+    );
+    const ws = workbook.addWorksheet(sheetName);
+
+    // 标题 / 副标题
+    if (hasTitle) {
+      const titleRow = ws.addRow([
+        this.renderTemplateText(layout.titleTemplate, {
+          shopName: shop.name,
+          settlementMonth,
+          orderCount: totalOrders,
+        }),
+      ]);
+      ws.mergeCells(1, 1, 1, colCount);
+      titleRow.getCell(1).font = { size: 14, bold: true };
+      titleRow.getCell(1).alignment = { horizontal: 'center', vertical: 'middle' };
+    }
+    if (hasSubtitle) {
+      const subRowNum = hasTitle ? 2 : 1;
+      const subRow = ws.addRow([`总件数：${totalOrders}`, ...new Array(Math.max(0, colCount - 1)).fill('')]);
+      ws.mergeCells(subRowNum, 1, subRowNum, colCount);
+      subRow.getCell(1).alignment = { horizontal: 'left', vertical: 'middle' };
+    }
+
+    // 表头
+    const headerRow = ws.addRow(columns.map(c => c.label));
+    headerRow.eachCell(cell => {
+      cell.font = { bold: true };
+      cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+    });
+
+    // 系数行（跟随门店绑定的标准模板）
+    if (headerRows === 2) {
+      const coeffValues = columns.map(col => {
+        if (col.key === 'item') {
+          let coeff: number | undefined;
+          const firstCatId = col.categoryIds?.[0];
+          if (firstCatId) coeff = coeffByCatId.get(firstCatId);
+          if (coeff === undefined) {
+            coeff = coeffByName.get(col.label);
+            if (coeff === undefined && ALIAS_TO_STANDARD_NAME[col.label]) {
+              coeff = coeffByName.get(ALIAS_TO_STANDARD_NAME[col.label]);
+            }
+          }
+          return coeff === undefined ? '' : coeff;
+        }
+        return col.coeffLabel || '';
+      });
+      ws.addRow(coeffValues);
+      if (mergeHeader) {
+        columns.forEach((col, idx) => {
+          if (col.key !== 'item' && !col.coeffLabel) {
+            ws.mergeCells(headerRowNum, idx + 1, coeffRowNum, idx + 1);
+          }
+        });
+      }
+    }
+
+    const itemCols = columns.map((col, idx) => ({ col, idx })).filter(x => x.col.key === 'item');
+    const paintCountIdx = columns.findIndex(c => c.key === 'paintCount');
+    const partCountIdx = columns.findIndex(c => c.key === 'partCount');
+    const remarkIdx = columns.findIndex(c => c.key === 'remark');
+    const remarkUnmatched = Boolean(layout.remarkUnmatched);
+    const dateFmt = layout.dateFormat === 'yy.m.d' ? 'yy.m.d' : 'yyyy/m/d';
+
+    const itemTotals: number[] = new Array(itemCols.length).fill(0);
+    let grandTotal = 0;
+    let partGrandTotal = 0;
+    let index = 0;
+    const BATCH_SIZE = 500;
+    let skip = 0;
+    if (!templateOnly) {
+      do {
+        const batch = await this.prisma.paintWorkOrder.findMany({
+          where,
+          include: { items: true },
+          orderBy: [{ orderDate: 'asc' }, { id: 'asc' }],
+          skip,
+          take: BATCH_SIZE,
+        });
+        if (batch.length === 0) break;
+
+        for (const order of batch) {
+          const itemSums: number[] = new Array(itemCols.length).fill(0);
+          let orderTotal = 0;
+          let partTotal = 0;
+          let unmatchedTotal = 0;
+          const unmatchedItems: string[] = [];
+          const modifiedItems: string[] = [];
+
+          for (const item of order.items || []) {
+            const cat = categoryMap.get(item.categoryId);
+            if (!cat) continue;
+            const qty = Number(item.paintCount) || 0;
+            const quantity = Number(item.quantity) || 0;
+            orderTotal += qty;
+            partTotal += quantity;
+
+            if (remarkUnmatched) {
+              const tplItem = templateByCatId.get(item.categoryId);
+              if (tplItem) {
+                const newPartQty = Number(item.newPartQuantity) || 0;
+                const oldPartQty = quantity - newPartQty;
+                let standard =
+                  tplItem.coefficient * oldPartQty + (tplItem.coefficient + tplItem.newPartAddition) * newPartQty;
+                if (item.specialPaintMultiplier) standard *= Number(item.specialPaintMultiplier);
+                if (Math.abs(qty - standard) > 0.01) {
+                  modifiedItems.push(`${cat.name} ${standard.toFixed(1)}→${qty.toFixed(1)}幅`);
+                }
+              }
+            }
+
+            let matchedAny = false;
+            itemCols.forEach((x, i) => {
+              if (this.matchItemToColumn(cat, x.col)) {
+                itemSums[i] += qty;
+                matchedAny = true;
+              }
+            });
+            if (!matchedAny) {
+              unmatchedTotal += qty;
+              if (remarkUnmatched) unmatchedItems.push(`${cat.name}${qty.toFixed(1)}幅`);
+            }
+          }
+
+          const rowValues: any[] = columns.map(col => {
+            switch (col.key) {
+              case 'seq':
+                return index + 1;
+              case 'date':
+                return this.formatTemplateDate(order.orderDate, dateFmt);
+              case 'carModel':
+                return order.carModel || '';
+              case 'plateNumber':
+                return order.plateNumber || '';
+              case 'orderNo':
+                return order.orderNo || '';
+              case 'sa':
+                return '';
+              case 'partCount':
+                return partTotal > 0 ? partTotal : '';
+              case 'remark':
+                return remarkUnmatched
+                  ? unmatchedTotal > 0
+                    ? Number(unmatchedTotal.toFixed(2))
+                    : ''
+                  : order.remark || '';
+              default:
+                return '';
+            }
+          });
+
+          itemCols.forEach((x, i) => {
+            rowValues[x.idx] = itemSums[i] > 0 ? Number(itemSums[i].toFixed(2)) : '';
+            itemTotals[i] += itemSums[i];
+          });
+
+          if (paintCountIdx >= 0) {
+            const rowNum = firstDataRow + index;
+            if (itemCols.length > 0) {
+              const refs: string[] = [];
+              const contiguous = itemCols.every((x, i) => i === 0 || x.idx === itemCols[i - 1].idx + 1);
+              if (contiguous) {
+                const startLetter = ws.getColumn(itemCols[0].idx + 1).letter;
+                const endLetter = ws.getColumn(itemCols[itemCols.length - 1].idx + 1).letter;
+                refs.push(`${startLetter}${rowNum}:${endLetter}${rowNum}`);
+              } else {
+                itemCols.forEach(x => refs.push(`${ws.getColumn(x.idx + 1).letter}${rowNum}`));
+              }
+              const coveredByRemark = remarkUnmatched && remarkIdx >= 0;
+              if (coveredByRemark) {
+                refs.push(`${ws.getColumn(remarkIdx + 1).letter}${rowNum}`);
+              }
+              // 未匹配部位没有可落列时，用常量补足，保证公式重算结果与缓存值一致
+              let formula = `SUM(${refs.join(',')})`;
+              if (!coveredByRemark && unmatchedTotal > 0) {
+                formula += `+${Number(unmatchedTotal.toFixed(2))}`;
+              }
+              rowValues[paintCountIdx] = { formula, result: orderTotal };
+            } else {
+              rowValues[paintCountIdx] = Number(orderTotal.toFixed(2));
+            }
+          }
+          grandTotal += orderTotal;
+          partGrandTotal += partTotal;
+
+          const row = ws.addRow(rowValues);
+          row.alignment = { vertical: 'middle' };
+
+          if (remarkIdx >= 0 && remarkUnmatched) {
+            const noteParts = [...unmatchedItems, ...modifiedItems];
+            if (order.remark) noteParts.push(`备注：${order.remark}`);
+            if (noteParts.length > 0) row.getCell(remarkIdx + 1).note = noteParts.join('；');
+          }
+          index++;
+        }
+        skip += batch.length;
+        batch.length = 0;
+      } while (index < totalOrders);
+    }
+
+    // 合计行
+    if (layout.totalRow && !templateOnly && totalOrders > 0) {
+      const totalRowValues: any[] = new Array(colCount).fill('');
+      totalRowValues[0] = layout.totalLabel || '合计';
+      const lastDataRow = firstDataRow + totalOrders - 1;
+      const buildSum = (colIdx: number, result: number) => {
+        const letter = ws.getColumn(colIdx + 1).letter;
+        return { formula: `SUM(${letter}${firstDataRow}:${letter}${lastDataRow})`, result: Number(result.toFixed(2)) };
+      };
+      itemCols.forEach((x, i) => {
+        totalRowValues[x.idx] = buildSum(x.idx, itemTotals[i]);
+      });
+      if (partCountIdx >= 0) totalRowValues[partCountIdx] = buildSum(partCountIdx, partGrandTotal);
+      if (paintCountIdx >= 0) totalRowValues[paintCountIdx] = buildSum(paintCountIdx, grandTotal);
+      if (remarkIdx >= 0 && remarkUnmatched) {
+        const remarkTotal = grandTotal - itemTotals.reduce((a, b) => a + b, 0);
+        totalRowValues[remarkIdx] = buildSum(remarkIdx, remarkTotal);
+      }
+      const totalRow = ws.addRow(totalRowValues);
+      totalRow.alignment = { vertical: 'middle' };
+      totalRow.eachCell(cell => {
+        cell.font = { bold: true };
+      });
+    }
+
+    // 列宽 / 数字格式
+    columns.forEach((col, idx) => {
+      const column = ws.getColumn(idx + 1);
+      column.width = col.width || this.TEMPLATE_DEFAULT_WIDTHS[col.key] || 10;
+      if (col.key === 'item' || col.key === 'paintCount' || (col.key === 'remark' && remarkUnmatched)) {
+        column.numFmt = '0.0';
+      } else if (col.key === 'partCount') {
+        column.numFmt = '0.##';
+      }
+    });
+
+    // 边框
+    for (let r = 1; r <= ws.rowCount; r++) {
+      for (let c = 1; c <= colCount; c++) {
+        ws.getCell(r, c).border = {
+          top: { style: 'thin', color: { argb: 'FF000000' } },
+          bottom: { style: 'thin', color: { argb: 'FF000000' } },
+          left: { style: 'thin', color: { argb: 'FF000000' } },
+          right: { style: 'thin', color: { argb: 'FF000000' } },
+        };
+      }
+    }
+
+    const buffer = await workbook.xlsx.writeBuffer();
+    return buffer as unknown as Buffer;
+  }
+
+  /** 把 v2 模板配置映射为旧版导入解析结构（复用旧版逐行解析逻辑） */
+  private templateToLegacyConfig(config: ExcelTemplateConfigV2) {
+    const layout = config.layout || {};
+    const hasTitle = Boolean(layout.titleTemplate && layout.titleTemplate.trim());
+    const hasSubtitle = Boolean(layout.subtitle);
+    const headerRows = layout.headerRows === 1 ? 1 : 2;
+    const dataStartRow = (hasTitle ? 1 : 0) + (hasSubtitle ? 1 : 0) + headerRows;
+    const fields: ExcelTemplateConfig['fields'] = {
+      date: '',
+      carModel: '',
+      plateNumber: '',
+      orderNo: '',
+      paintCount: '',
+      remark: '',
+    };
+    const items: { col: string; categoryName: string }[] = [];
+    const aliasMap: Record<string, string[]> = {};
+
+    config.columns.forEach((col, idx) => {
+      const letter = XLSX.utils.encode_col(idx);
+      switch (col.key) {
+        case 'date':
+          if (!fields.date) fields.date = letter;
+          break;
+        case 'carModel':
+          if (!fields.carModel) fields.carModel = letter;
+          break;
+        case 'plateNumber':
+          if (!fields.plateNumber) fields.plateNumber = letter;
+          break;
+        case 'orderNo':
+          if (!fields.orderNo) fields.orderNo = letter;
+          break;
+        case 'paintCount':
+          if (!fields.paintCount) fields.paintCount = letter;
+          break;
+        case 'remark':
+          if (!fields.remark) fields.remark = letter;
+          break;
+        case 'item':
+          items.push({ col: letter, categoryName: col.label });
+          if (col.categoryIds && col.categoryIds.length > 0) aliasMap[col.label] = col.categoryIds;
+          break;
+        default:
+          break;
+      }
+    });
+
+    const legacy: ExcelTemplateConfig = {
+      dataStartRow,
+      headerRow: dataStartRow - headerRows,
+      coefficientRow: headerRows === 2 ? dataStartRow - 1 : undefined,
+      fields,
+      items,
+      summaryMode: items.length === 0,
+    };
+    return { config: legacy, aliasMap };
+  }
+
   /**
    * 导出Excel台账（按门店专属模板格式）
    * @param mode detail=明细（含各部位列），summary=汇总（只含总幅数）
    */
   async exportExcel(shopId: string, settlementMonth?: string, mode: 'detail' | 'summary' = 'detail') {
     const isSummary = mode === 'summary';
-    const shop = await this.prisma.paintShop.findUnique({ where: { id: shopId } });
+    const shop = await this.prisma.paintShop.findUnique({ where: { id: shopId }, include: { excelTemplate: true } });
     if (!shop) throw new BadRequestException('门店不存在');
+
+    // 明细台账：门店绑定启用模板时按模板版式导出
+    if (!isSummary) {
+      const boundConfig = this.parseBoundTemplate(shop);
+      if (boundConfig) {
+        return this.exportByTemplate(shop, boundConfig, settlementMonth);
+      }
+    }
 
     const config = await this.getTemplateConfig(shopId);
     const aliasMap = await this.getCategoryAliasMap(shopId);
@@ -880,8 +1292,13 @@ export class WorkOrderExcelService {
    * 下载导入模板（按门店专属配置）
    */
   async downloadTemplate(shopId: string) {
-    const shop = await this.prisma.paintShop.findUnique({ where: { id: shopId } });
+    const shop = await this.prisma.paintShop.findUnique({ where: { id: shopId }, include: { excelTemplate: true } });
     if (!shop) throw new BadRequestException('门店不存在');
+
+    const boundConfig = this.parseBoundTemplate(shop);
+    if (boundConfig) {
+      return this.exportByTemplate(shop, boundConfig, undefined, true);
+    }
 
     const config = await this.getTemplateConfig(shopId);
     const wb = XLSX.utils.book_new();
