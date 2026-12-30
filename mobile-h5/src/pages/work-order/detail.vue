@@ -307,6 +307,10 @@ const editShopPriceCfg = computed<Record<string, any>>(() => {
 })
 const editAllowVinSuffixPlate = computed(() => Boolean(editShopPriceCfg.value.allowVinSuffixPlate))
 const editStandards = ref<PaintStandard[]>([])
+/** 正在进行的部位标准加载任务：编辑态加载中点「添加部位」时等它结束再自动打开 */
+let standardsLoadTask: Promise<void> | null = null
+/** 点击「添加部位」后正在等待部位标准加载（按钮显示加载中，避免首次点击被吞） */
+const addPartWaiting = ref(false)
 const specialPaints = ref<PaintSpecialPaint[]>([])
 // 编辑模式下的总幅数（项目 + 标准 + 特殊车漆）
 const editIgnoreSpecialPaint = computed(() => editStandards.value.some(s => (s as any).ignoreSpecialPaint))
@@ -888,23 +892,48 @@ async function loadSpecialPaints(shopId?: string) {
 }
 
 async function loadEditStandards() {
-  if (!order.value?.shopId)
+  const shopId = order.value?.shopId
+  if (!shopId)
     return
-  try {
-    const res = await getShopCategoriesWithStandard(order.value.shopId)
-    editStandards.value = (res as any as PaintStandard[]).filter(s => Number(s.coefficient) > 0 || (s as any).isGift)
-    // 清理与自动计算值一致的 overridePaintCount
-    editForm.items.forEach((item) => {
-      if (item.overridePaintCount !== undefined && item.overridePaintCount !== null && item.categoryId) {
-        const autoCount = getEditItemAutoPaintCount(item)
-        if (Math.abs(item.overridePaintCount - autoCount) < 0.01) {
-          item.overridePaintCount = undefined
+  const task = (async () => {
+    try {
+      const res = await getShopCategoriesWithStandard(shopId)
+      editStandards.value = (res as any as PaintStandard[]).filter(s => Number(s.coefficient) > 0 || (s as any).isGift)
+      // 清理与自动计算值一致的 overridePaintCount
+      editForm.items.forEach((item) => {
+        if (item.overridePaintCount !== undefined && item.overridePaintCount !== null && item.categoryId) {
+          const autoCount = getEditItemAutoPaintCount(item)
+          if (Math.abs(item.overridePaintCount - autoCount) < 0.01) {
+            item.overridePaintCount = undefined
+          }
         }
-      }
-    })
+      })
+    }
+    catch {
+      editStandards.value = []
+    }
+  })()
+  standardsLoadTask = task
+  try {
+    await task
   }
-  catch {
-    editStandards.value = []
+  finally {
+    if (standardsLoadTask === task)
+      standardsLoadTask = null
+  }
+}
+
+/** 部位标准仍在加载时等它完成（加载中首次点击「添加部位」不用再点第二次） */
+async function waitStandardsLoaded() {
+  while (standardsLoadTask) {
+    const task = standardsLoadTask
+    try {
+      await task
+    }
+    finally {
+      if (standardsLoadTask === task)
+        standardsLoadTask = null
+    }
   }
 }
 
@@ -1468,7 +1497,10 @@ function onEditQuantityChange(index: number) {
 /** 添加项目前的公共校验：标准已加载且还有未选部位 */
 function ensureAddItemReady(): boolean {
   if (editStandards.value.length === 0) {
-    showNotify({ type: 'warning', message: '部位标准加载中，请稍后重试' })
+    showNotify({
+      type: 'warning',
+      message: standardsLoadTask ? '部位标准加载中，请稍后重试' : '该门店未配置部位标准，请联系管理员',
+    })
     return false
   }
   const selectedIds = new Set(editForm.items.map(i => i.categoryId).filter(Boolean) as string[])
@@ -1481,7 +1513,19 @@ function ensureAddItemReady(): boolean {
 }
 
 /** 添加部位：统一入口（内部按是否有照片默认「对照照片 / 列表挑选」） */
-function openAddPart() {
+async function openAddPart() {
+  if (addPartWaiting.value)
+    return
+  // 进入编辑后部位标准仍在加载：首次点击直接等加载完成并自动打开，无需再点一次
+  if (editStandards.value.length === 0 && standardsLoadTask) {
+    addPartWaiting.value = true
+    try {
+      await waitStandardsLoaded()
+    }
+    finally {
+      addPartWaiting.value = false
+    }
+  }
   if (!ensureAddItemReady())
     return
   void loadPartFrequencies(order.value?.shopId)
@@ -1540,7 +1584,10 @@ function focusEditItem(index: number) {
   }, 1600)
 }
 
-function openCategoryPicker(index: number) {
+async function openCategoryPicker(index: number) {
+  // 部位标准仍在加载时先等加载完成，避免弹出空的选择器（首次点击无选项）
+  if (editStandards.value.length === 0 && standardsLoadTask)
+    await waitStandardsLoaded()
   editingItemIndex.value = index
   showCategoryPicker.value = true
 }
@@ -2238,8 +2285,10 @@ onMounted(async () => {
             还没有喷漆项目，点击下方「添加部位」开始。
           </div>
           <div class="add-item-row is-single">
-            <button type="button" class="add-entry primary" @click="openAddPart">
-              <van-icon name="plus" size="16" /> 添加部位
+            <button type="button" class="add-entry primary" :disabled="addPartWaiting" @click="openAddPart">
+              <van-loading v-if="addPartWaiting" size="16" color="currentColor" />
+              <van-icon v-else name="plus" size="16" />
+              {{ addPartWaiting ? '部位加载中…' : '添加部位' }}
             </button>
           </div>
         </template>
@@ -3831,6 +3880,11 @@ onMounted(async () => {
 
     &:active {
       background: var(--neutral-100);
+    }
+
+    &:disabled {
+      cursor: default;
+      opacity: 0.85;
     }
 
     &.primary {

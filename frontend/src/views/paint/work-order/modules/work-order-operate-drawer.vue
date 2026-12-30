@@ -83,10 +83,11 @@ const shopPriceConfig = ref<any>(null);
 const showAmountPreview = computed(
   () => isSuperAdmin() && Boolean(shopPriceConfig.value?.enabled && shopPriceConfig.value?.showAmount !== false)
 );
-const amountPreview = computed(() => previewItemsAmount(shopPriceConfig.value, model.items, model.carModel));
 const specialPaints = ref<{ id: string; name: string; multiplier: number }[]>([]);
 const loadingCategories = ref(false);
 const shopHasTemplate = ref(true);
+/** 点击「添加部位」后正在等待门店部位加载（按钮显示加载中，避免首次点击被吞） */
+const partPickerWaiting = ref(false);
 const orderNoRules = ref<OrderNoRule[]>([]);
 const ocrOrderNoCandidates = ref<string[]>([]);
 const ocrOrderNoOriginal = ref('');
@@ -148,6 +149,7 @@ interface FormModel {
 }
 
 const model: FormModel = reactive(createDefaultModel());
+const amountPreview = computed(() => previewItemsAmount(shopPriceConfig.value, model.items, model.carModel));
 
 function createDefaultModel(): FormModel {
   return {
@@ -789,7 +791,39 @@ interface ImageItem {
 const images = ref<ImageItem[]>([]);
 const uploadingImage = ref(false);
 
-function openPartPicker() {
+/** 等待门店部位加载结束（编辑初始化时部位仍在加载，先等它完成再打开弹层，避免首次点击被吞） */
+function waitCategoriesLoaded(): Promise<void> {
+  if (!loadingCategories.value) return Promise.resolve();
+  return new Promise<void>(resolve => {
+    let stop: (() => void) | null = null;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const finish = () => {
+      if (stop) stop();
+      if (timer) clearTimeout(timer);
+      resolve();
+    };
+    stop = watch(loadingCategories, loading => {
+      if (!loading) finish();
+    });
+    // 兜底：极端情况下 loading 未复位，最多等 8 秒后继续走正常校验提示
+    timer = setTimeout(finish, 8000);
+  });
+}
+
+async function openPartPicker() {
+  if (!model.shopId) {
+    window.$message?.warning('请先选择门店');
+    return;
+  }
+  if (partPickerWaiting.value) return;
+  if (loadingCategories.value) {
+    partPickerWaiting.value = true;
+    try {
+      await waitCategoriesLoaded();
+    } finally {
+      partPickerWaiting.value = false;
+    }
+  }
   if (!ensurePartPickerReady()) return;
   // 默认直接挑选，有工单图片时可在弹层内切到「对照图片」
   partPickerMode.value = 'plain';
@@ -1539,14 +1573,17 @@ watch(
               <button
                 type="button"
                 class="is-primary wo-add-entry wo-add-single"
-                :disabled="!model.shopId || loadingCategories"
+                :disabled="!model.shopId || partPickerWaiting"
                 @click="openPartPicker"
               >
                 <span class="wo-add-entry__ico">
-                  <SvgIcon icon="mdi:plus" />
+                  <SvgIcon
+                    :icon="partPickerWaiting ? 'mdi:loading' : 'mdi:plus'"
+                    :class="{ 'wo-spin': partPickerWaiting }"
+                  />
                 </span>
                 <span class="wo-add-entry__txt">
-                  <b>添加部位</b>
+                  <b>{{ partPickerWaiting ? '部位加载中…' : '添加部位' }}</b>
                   <small>弹层内可切换「直接挑选 / 对照图片」</small>
                 </span>
               </button>
