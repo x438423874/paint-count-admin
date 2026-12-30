@@ -2,6 +2,7 @@
 import { computed, reactive, ref, watch } from 'vue';
 import { NAlert, NButton, NCheckbox, NDivider, NInput, NInputNumber, NModal, NSelect, NSwitch, NTable } from 'naive-ui';
 import {
+  ensureShopHalfSprayCategory,
   fetchPaintCategoryList,
   fetchShopPriceConfig,
   previewShopPriceConfigRecalc,
@@ -15,6 +16,10 @@ interface ItemRow {
   price: number | null;
   isGift: boolean;
   finalCoefficient: number | null;
+  /** 合并统计到的主部位 ID（半喷等部位导出时并入主部位列） */
+  mergeToCategoryId?: string | null;
+  /** 合并比例（默认 0.5） */
+  mergeRatio?: number | null;
 }
 
 interface ModelRuleRow {
@@ -38,6 +43,9 @@ const loading = ref(false);
 const submitting = ref(false);
 const hasBackup = ref(false);
 const categories = ref<{ id: string; name: string; code?: string }[]>([]);
+const halfPickerVisible = ref(false);
+const halfMainId = ref<string | null>(null);
+const halfAdding = ref(false);
 
 const model = reactive({
   enabled: false,
@@ -110,7 +118,10 @@ async function loadData() {
         price: Number(it.price) || 0,
         isGift: Boolean(it.isGift),
         finalCoefficient:
-          it.finalCoefficient !== null && it.finalCoefficient !== undefined ? Number(it.finalCoefficient) : null
+          it.finalCoefficient !== null && it.finalCoefficient !== undefined ? Number(it.finalCoefficient) : null,
+        mergeToCategoryId: it.mergeToCategoryId || null,
+        mergeRatio:
+          it.mergeToCategoryId && it.mergeRatio !== null && it.mergeRatio !== undefined ? Number(it.mergeRatio) : null
       }));
       model.modelRules = (cfg.modelRules || []).map(r => ({
         categoryId: r.categoryId,
@@ -139,11 +150,121 @@ watch(visible, show => {
 function addItem() {
   const used = new Set(model.items.map(i => i.categoryId));
   const next = categories.value.find(c => !used.has(c.id));
-  model.items.push({ categoryId: next?.id || '', price: 165, isGift: false, finalCoefficient: null });
+  model.items.push({
+    categoryId: next?.id || '',
+    price: 165,
+    isGift: false,
+    finalCoefficient: null,
+    mergeToCategoryId: null,
+    mergeRatio: null
+  });
 }
 
 function removeItem(idx: number) {
+  const removed = model.items[idx];
   model.items.splice(idx, 1);
+  // 被删除部位若是其他行的合并目标，同步清除合并设置，避免保存时报错
+  if (removed?.categoryId) {
+    for (const row of model.items) {
+      if (row.mergeToCategoryId === removed.categoryId) {
+        row.mergeToCategoryId = null;
+        row.mergeRatio = null;
+      }
+    }
+  }
+}
+
+/** 「合并统计到」可选主部位：当前已配置的部位（不含自身，合并部位不能再作为主部位） */
+function mergeTargetOptions(row: ItemRow) {
+  const seen = new Set<string>();
+  const opts: { label: string; value: string }[] = [];
+  for (const it of model.items) {
+    if (it.categoryId && it.categoryId !== row.categoryId && !it.mergeToCategoryId && !seen.has(it.categoryId)) {
+      seen.add(it.categoryId);
+      const cat = categories.value.find(c => c.id === it.categoryId);
+      if (cat) opts.push({ label: cat.name, value: it.categoryId });
+    }
+  }
+  return opts;
+}
+
+function onMergeTargetChange(row: ItemRow, val: string | null) {
+  row.mergeToCategoryId = val || null;
+  if (val) {
+    const r = Number(row.mergeRatio);
+    if (!Number.isFinite(r) || r <= 0 || r > 1) row.mergeRatio = 0.5;
+  } else {
+    row.mergeRatio = null;
+  }
+}
+
+/** 可添加半喷部位的主部位：已配置、非合并部位、且尚未配置其半喷部位 */
+const halfMainOptions = computed(() => {
+  const targeted = new Set(model.items.map(i => i.mergeToCategoryId).filter(Boolean) as string[]);
+  const seen = new Set<string>();
+  const opts: { label: string; value: string }[] = [];
+  for (const it of model.items) {
+    if (it.categoryId && !it.mergeToCategoryId && !targeted.has(it.categoryId) && !seen.has(it.categoryId)) {
+      seen.add(it.categoryId);
+      const cat = categories.value.find(c => c.id === it.categoryId);
+      if (cat && !cat.name.includes('半喷')) {
+        opts.push({ label: cat.name, value: it.categoryId });
+      }
+    }
+  }
+  return opts;
+});
+
+function openHalfSprayPicker() {
+  if (!halfMainOptions.value.length) {
+    window.$message?.warning('请先添加并配置主部位（如 前后杠）的元价行，再添加半喷部位');
+    return;
+  }
+  halfMainId.value = halfMainOptions.value[0].value;
+  halfPickerVisible.value = true;
+}
+
+async function confirmAddHalfSpray() {
+  const mainId = halfMainId.value;
+  const mainRow = model.items.find(i => i.categoryId === mainId && !i.mergeToCategoryId);
+  if (!mainRow) {
+    window.$message?.warning('请选择要半喷的主部位');
+    return;
+  }
+  halfAdding.value = true;
+  try {
+    const { data, error } = await ensureShopHalfSprayCategory(props.shopId, mainRow.categoryId);
+    if (error || !data) return;
+    const halfCat = data.category;
+    if (!categories.value.some(c => c.id === halfCat.id)) categories.value.push(halfCat);
+    if (model.items.some(i => i.categoryId === halfCat.id)) {
+      window.$message?.warning(`「${halfCat.name}」已在元价配置中，无需重复添加`);
+      halfPickerVisible.value = false;
+      return;
+    }
+    const mainPrice = mainRow.isGift ? 0 : Number(mainRow.price) || 0;
+    const mainEff = effectiveCoeff(mainPrice, mainRow.isGift, mainRow.finalCoefficient);
+    const rawRatio = Number(data.mergeRatio);
+    const ratio = Number.isFinite(rawRatio) && rawRatio > 0 && rawRatio <= 1 ? rawRatio : 0.5;
+    const halfPrice = roundHalfUp(mainPrice * ratio, 2);
+    const halfCoeff = roundHalfUp(mainEff * ratio, 4);
+    model.items.push({
+      categoryId: halfCat.id,
+      price: halfPrice,
+      isGift: false,
+      finalCoefficient: halfCoeff,
+      mergeToCategoryId: mainRow.categoryId,
+      mergeRatio: ratio
+    });
+    halfPickerVisible.value = false;
+    halfMainId.value = null;
+    const mainName = categories.value.find(c => c.id === mainRow.categoryId)?.name || '';
+    window.$message?.success(
+      `已添加「${halfCat.name}」：单价 ${halfPrice} 元、最终幅数 ${halfCoeff} 幅，导出合并到「${mainName}」按 ${ratio} 计`
+    );
+  } finally {
+    halfAdding.value = false;
+  }
 }
 
 function onGiftChange(row: ItemRow, val: boolean) {
@@ -197,7 +318,9 @@ function buildPayload() {
       price: it.isGift ? 0 : Number(it.price) || 0,
       isGift: Boolean(it.isGift),
       finalCoefficient:
-        it.finalCoefficient === null || it.finalCoefficient === undefined ? null : Number(it.finalCoefficient)
+        it.finalCoefficient === null || it.finalCoefficient === undefined ? null : Number(it.finalCoefficient),
+      mergeToCategoryId: it.mergeToCategoryId || undefined,
+      mergeRatio: it.mergeToCategoryId ? Number(it.mergeRatio ?? 0.5) : undefined
     })),
     modelRules: model.modelRules.map(r => ({
       categoryId: r.categoryId,
@@ -250,6 +373,27 @@ function validateItemRows(): boolean {
   return true;
 }
 
+function validateMergeRows(): boolean {
+  const rowByCat = new Map(model.items.filter(i => i.categoryId).map(i => [i.categoryId, i]));
+  for (const it of model.items.filter(row => row.mergeToCategoryId)) {
+    const target = rowByCat.get(it.mergeToCategoryId as string);
+    if (!target) {
+      window.$message?.warning('合并统计的目标部位不存在，请重新选择或清除合并设置');
+      return false;
+    }
+    if (target.mergeToCategoryId) {
+      window.$message?.warning('合并统计只支持一级合并，目标部位不能同时是合并部位');
+      return false;
+    }
+    const ratio = Number(it.mergeRatio);
+    if (!Number.isFinite(ratio) || ratio <= 0 || ratio > 1) {
+      window.$message?.warning('合并统计比例必须为大于 0 且不超过 1 的数字（半喷填 0.5）');
+      return false;
+    }
+  }
+  return true;
+}
+
 function validateModelRules(): boolean {
   for (const r of model.modelRules) {
     if (!r.categoryId || !r.keyword.trim()) {
@@ -271,7 +415,7 @@ function validateConfig(): boolean {
     window.$message?.warning('请填写大于 0 的默认金额（元/幅）');
     return false;
   }
-  return validateItemRows() && validateModelRules();
+  return validateItemRows() && validateMergeRows() && validateModelRules();
 }
 
 async function confirmSave(): Promise<boolean> {
@@ -302,7 +446,7 @@ async function handleSave() {
     const backupTip = data.backupCreated ? '，已备份启用前系数' : '';
     window.$message?.success(`${model.enabled ? '幅数标准（系数）已更新' : '配置已保存'}${extra}${backupTip}`);
     visible.value = false;
-    void refreshShops();
+    refreshShops().catch(() => undefined);
     emit('submitted');
   } finally {
     submitting.value = false;
@@ -375,7 +519,9 @@ async function handleRestore() {
         <div class="pr-field">
           <span class="pr-label">显示产值金额</span>
           <NSwitch v-model:value="model.showAmount" />
-          <span class="pr-hint">开启后仅超级管理员可见本车金额与当月金额（管理员、负责人、员工均不可见）；关闭后所有人隐藏金额</span>
+          <span class="pr-hint">
+            开启后仅超级管理员可见本车金额与当月金额（管理员、负责人、员工均不可见）；关闭后所有人隐藏金额
+          </span>
         </div>
       </div>
 
@@ -390,6 +536,11 @@ async function handleRestore() {
           <b>最终幅数留空就用参考幅数</b>
           ；填了最终幅数后，以后修改默认金额重算也不会覆盖它。保存后建单自动按最终生效幅数计算，单张工单仍可手改幅数。
         </div>
+        <div>
+          <b>合并统计到</b>
+          ：用于半喷等按比例计幅的部位（如「前后杠半喷」合并到「前后杠」、比例 0.5）。导出 Excel 时不单独成列，数量 ×
+          比例并入主部位列，合计部位也按折算数量统计；建单、算幅、金额仍按该部位自身系数计算。
+        </div>
       </NAlert>
 
       <template v-if="model.enabled">
@@ -397,13 +548,14 @@ async function handleRestore() {
         <NTable size="small" :bordered="false" :single-line="false">
           <thead>
             <tr>
-              <th style="width: 180px">部位</th>
-              <th style="width: 60px">赠送</th>
-              <th style="width: 115px">单价（元）</th>
-              <th style="width: 90px">参考幅数</th>
-              <th style="width: 175px">最终幅数（留空用参考）</th>
-              <th style="width: 95px">实际执行幅数</th>
-              <th style="width: 55px">操作</th>
+              <th style="width: 155px">部位</th>
+              <th style="width: 48px">赠送</th>
+              <th style="width: 100px">单价（元）</th>
+              <th style="width: 70px">参考幅数</th>
+              <th style="width: 130px">最终幅数（留空用参考）</th>
+              <th style="width: 80px">实际执行幅数</th>
+              <th style="width: 165px">合并统计到（导出用）</th>
+              <th style="width: 50px">操作</th>
             </tr>
           </thead>
           <tbody>
@@ -442,20 +594,67 @@ async function handleRestore() {
               </td>
               <td class="pr-num">{{ effectiveCoeff(row.price, row.isGift, row.finalCoefficient).toFixed(2) }}</td>
               <td>
+                <div class="pr-merge-cell">
+                  <NSelect
+                    v-model:value="row.mergeToCategoryId"
+                    :options="mergeTargetOptions(row)"
+                    placeholder="不合并"
+                    size="small"
+                    clearable
+                    filterable
+                    @update:value="val => onMergeTargetChange(row, val)"
+                  />
+                  <div v-if="row.mergeToCategoryId" class="pr-merge-ratio">
+                    <span class="pr-hint">比例</span>
+                    <NInputNumber
+                      v-model:value="row.mergeRatio"
+                      :min="0.01"
+                      :max="1"
+                      :step="0.05"
+                      :precision="2"
+                      size="small"
+                      style="width: 86px"
+                    />
+                  </div>
+                </div>
+              </td>
+              <td>
                 <NButton size="tiny" quaternary type="error" @click="removeItem(idx)">删除</NButton>
               </td>
             </tr>
             <tr v-if="!model.items.length">
-              <td colspan="7" class="pr-empty">暂未配置部位，点击下方按钮从原系统部位中添加</td>
+              <td colspan="8" class="pr-empty">暂未配置部位，点击下方按钮从原系统部位中添加</td>
             </tr>
           </tbody>
         </NTable>
         <div class="pr-add-row">
           <NButton size="small" dashed @click="addItem">+ 添加部位</NButton>
+          <NButton size="small" dashed type="primary" @click="openHalfSprayPicker">+ 添加半喷部位</NButton>
           <span class="pr-hint">
-            提示：给师傅最终按「个/幅」整数或 0.5 档结算的部位，直接在「最终幅数」填 1、0.5 等即可；赠送部位默认 0
-            幅，填了最终幅数也可给师傅计幅。
+            提示：给师傅最终按「个/幅」整数或 0.5 档结算的部位，可直接在「最终幅数」填
+            1、0.5；「添加半喷部位」会按主部位半价、半系数自动生成一行，导出时数量 × 0.5 并入主部位列。
           </span>
+        </div>
+        <div v-if="halfPickerVisible" class="pr-half-picker">
+          <span class="pr-hint">选择要半喷的主部位：</span>
+          <NSelect
+            v-model:value="halfMainId"
+            :options="halfMainOptions"
+            size="small"
+            filterable
+            placeholder="选择主部位（如 前后杠）"
+            style="width: 200px"
+          />
+          <NButton
+            size="small"
+            type="primary"
+            :loading="halfAdding"
+            :disabled="!halfMainId"
+            @click="confirmAddHalfSpray"
+          >
+            确定添加
+          </NButton>
+          <NButton size="small" @click="halfPickerVisible = false">取消</NButton>
         </div>
 
         <NDivider title-placement="left" class="pr-divider">车型专属价格（可选，如全车喷漆按车型一口价）</NDivider>
@@ -600,9 +799,33 @@ async function handleRestore() {
 
 .pr-add-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: 8px 12px;
   margin-top: 6px;
+}
+
+.pr-merge-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pr-merge-ratio {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pr-half-picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--w-surf, #f8fafc);
 }
 
 .pr-recalc-box {

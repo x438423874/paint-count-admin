@@ -11,6 +11,19 @@ export interface PriceRuleItemInput {
   isGift?: boolean;
   /** 最终幅数（系数）：实际给师傅结算的幅数标准，留空/null 则使用参考幅数（单价÷默认金额） */
   finalCoefficient?: number | null;
+  /**
+   * 合并统计到的主部位 ID（如「前后杠半喷」→「前后杠」）。
+   * 仅影响 Excel 导出：该部位不单独成列，数量 × mergeRatio 后并入主部位列；建单、算幅、金额均按本部位自身系数计算。
+   */
+  mergeToCategoryId?: string;
+  /** 合并比例（0~1，默认 0.5）：半喷为 0.5，导出时主部位列按「数量 × 比例」累计 */
+  mergeRatio?: number;
+}
+
+/** 导出合并统计规则 */
+export interface PriceMergeRule {
+  mergeToCategoryId: string;
+  mergeRatio: number;
 }
 
 /** 车型专属价格规则（如全车喷漆按具体车型一口价/台） */
@@ -66,6 +79,14 @@ export function parseOptionalFinalCoefficient(value: unknown): number | null {
   return roundHalfUp(n, 4);
 }
 
+/** 解析可选合并比例：空/非法返回 null；合法范围 (0, 1]，保留最多 4 位小数 */
+export function parseOptionalMergeRatio(value: unknown): number | null {
+  if (value === null || value === undefined || value === '') return null;
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0 || n > 1) return null;
+  return roundHalfUp(n, 4);
+}
+
 /** 安全解析门店 JSON 配置，非法/为空时返回默认未启用配置 */
 export function parseShopPriceRuleConfig(raw?: string | null): ShopPriceRuleConfig {
   const fallback = getDefaultPriceRuleConfig();
@@ -86,12 +107,21 @@ export function parseShopPriceRuleConfig(raw?: string | null): ShopPriceRuleConf
       items: Array.isArray(parsed.items)
         ? parsed.items
             .filter((it: any) => it && typeof it.categoryId === 'string' && it.categoryId.trim())
-            .map((it: any) => ({
-              categoryId: it.categoryId.trim(),
-              price: Number.isFinite(Number(it.price)) && Number(it.price) >= 0 ? Number(it.price) : 0,
-              isGift: Boolean(it.isGift),
-              finalCoefficient: parseOptionalFinalCoefficient(it.finalCoefficient),
-            }))
+            .map((it: any) => {
+              const categoryId = it.categoryId.trim();
+              const rawMergeTo = typeof it.mergeToCategoryId === 'string' ? it.mergeToCategoryId.trim() : '';
+              const mergeToCategoryId = rawMergeTo && rawMergeTo !== categoryId ? rawMergeTo : undefined;
+              const parsedRatio = parseOptionalMergeRatio(it.mergeRatio);
+              return {
+                categoryId,
+                price: Number.isFinite(Number(it.price)) && Number(it.price) >= 0 ? Number(it.price) : 0,
+                isGift: Boolean(it.isGift),
+                finalCoefficient: parseOptionalFinalCoefficient(it.finalCoefficient),
+                ...(mergeToCategoryId
+                  ? { mergeToCategoryId, mergeRatio: parsedRatio ?? 0.5 }
+                  : {}),
+              };
+            })
         : [],
       modelRules: Array.isArray(parsed.modelRules)
         ? parsed.modelRules
@@ -113,6 +143,28 @@ export function parseShopPriceRuleConfig(raw?: string | null): ShopPriceRuleConf
 export function computePriceCoefficient(price: number, basePaintPrice: number, isGift?: boolean): number {
   if (isGift || price <= 0 || basePaintPrice <= 0) return 0;
   return roundHalfUp(price / basePaintPrice, 4);
+}
+
+/**
+ * 读取门店导出合并统计规则（categoryId → 主部位与比例）
+ * 仅启用价格换算且主部位同时配置在同一元价配置中时生效；老门店/未配置门店返回空 Map，导出行为不变
+ */
+export function getPriceMergeRuleMap(
+  config: ShopPriceRuleConfig | null | undefined,
+): Map<string, PriceMergeRule> {
+  const map = new Map<string, PriceMergeRule>();
+  if (!config?.enabled || !Array.isArray(config.items)) return map;
+  const itemIds = new Set(config.items.map(it => it.categoryId));
+  for (const it of config.items) {
+    const target = typeof it.mergeToCategoryId === 'string' ? it.mergeToCategoryId.trim() : '';
+    if (!target || target === it.categoryId) continue;
+    if (!itemIds.has(target)) continue;
+    map.set(it.categoryId, {
+      mergeToCategoryId: target,
+      mergeRatio: parseOptionalMergeRatio(it.mergeRatio) ?? 0.5,
+    });
+  }
+  return map;
 }
 
 /** 最终生效系数：最终幅数已填（非空，含手填 0）优先；否则用参考幅数 */

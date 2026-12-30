@@ -5,6 +5,7 @@ import { PrismaService } from '@lib/shared/prisma/prisma.service';
 import {
   computeEffectiveCoefficient,
   parseOptionalFinalCoefficient,
+  parseOptionalMergeRatio,
   parseShopPriceRuleConfig,
   type ShopPriceRuleConfig,
 } from './price-rule-config';
@@ -178,6 +179,69 @@ export class PaintStandardService {
   }
 
   /**
+   * 添加半喷部位：查找或创建「{主部位}半喷」部位分类（优先复用系统已有半喷部位，如「前后杠半喷」）
+   * 仅创建/复用部位分类，不修改元价配置；前端拿到 category 后在元价表追加半喷行（单价、系数按主部位折算）
+   */
+  async ensureHalfSprayCategory(
+    shopId: string,
+    mainCategoryId: string,
+  ): Promise<{ category: { id: string; name: string; code: string }; created: boolean; mergeRatio: number }> {
+    const shop = await this.prisma.paintShop.findUnique({ where: { id: shopId }, select: { id: true } });
+    if (!shop) throw new NotFoundException('门店不存在');
+    const mainId = String(mainCategoryId || '').trim();
+    if (!mainId) throw new BadRequestException('请先选择主部位');
+    const main = await this.prisma.paintItemCategory.findUnique({ where: { id: mainId } });
+    if (!main || (main.shopId && main.shopId !== shopId)) {
+      throw new NotFoundException('主部位不存在');
+    }
+    if (/半喷/.test(main.name)) {
+      throw new BadRequestException('半喷部位不能再添加半喷');
+    }
+
+    const halfName = `${main.name}半喷`;
+    // 优先复用同名全局半喷部位（如 前后杠半喷 / 车门半喷 / 机盖半喷）
+    let category = await this.prisma.paintItemCategory.findFirst({
+      where: { shopId: null, name: halfName },
+      orderBy: { sortOrder: 'asc' },
+    });
+    let created = false;
+    if (!category) {
+      const baseCode = String(main.code || main.id)
+        .toUpperCase()
+        .replace(/[^A-Z0-9_]/g, '_')
+        .slice(0, 40);
+      let halfCode = `${baseCode}_HALF`.slice(0, 50);
+      // 全局编码唯一性校验：已被其他部位占用时追加序号，避免撞码
+      for (let i = 1; i <= 20; i++) {
+        const taken = await this.prisma.paintItemCategory.findFirst({ where: { code: halfCode }, select: { id: true, name: true } });
+        if (!taken) break;
+        if (taken.name === halfName) {
+          category = await this.prisma.paintItemCategory.findUnique({ where: { id: taken.id } });
+          break;
+        }
+        halfCode = `${baseCode}_HALF_${i + 1}`.slice(0, 50);
+      }
+      if (!category) {
+        category = await this.prisma.paintItemCategory.create({
+          data: {
+            name: halfName,
+            code: halfCode,
+            sortOrder: (main.sortOrder || 0) + 1,
+            isSpecial: false,
+            shopId: null,
+          },
+        });
+        created = true;
+      }
+    }
+    return {
+      category: { id: category.id, name: category.name, code: category.code },
+      created,
+      mergeRatio: 0.5,
+    };
+  }
+
+  /**
    * 保存「按元价换算幅数标准」配置并重新计算部位幅数标准（系数）
    * - 系数 = 元价 ÷ 默认金额（4 位小数），赠送部位系数为 0
    * - 同步写入门店系数表 PaintStandard 与门店标准模板项，保证算幅、前端预览、Excel 系数行一致
@@ -211,11 +275,26 @@ export class PaintStandardService {
           throw new BadRequestException('最终幅数必须为 0~9999 之间的数字');
         }
       }
+      const categoryId = String(it?.categoryId || '').trim();
+      const rawMergeTo = typeof it?.mergeToCategoryId === 'string' ? it.mergeToCategoryId.trim() : '';
+      const mergeToCategoryId = rawMergeTo && rawMergeTo !== categoryId ? rawMergeTo : undefined;
+      let mergeRatio: number | undefined;
+      if (mergeToCategoryId) {
+        const rawRatio: unknown = it?.mergeRatio;
+        if (rawRatio !== null && rawRatio !== undefined && rawRatio !== '') {
+          const n = Number(rawRatio);
+          if (!Number.isFinite(n) || n <= 0 || n > 1) {
+            throw new BadRequestException('合并统计比例必须为大于 0 且不超过 1 的数字');
+          }
+        }
+        mergeRatio = parseOptionalMergeRatio(rawRatio) ?? 0.5;
+      }
       return {
-        categoryId: String(it?.categoryId || '').trim(),
+        categoryId,
         price: Number(it?.price),
         isGift: Boolean(it?.isGift),
         finalCoefficient: parseOptionalFinalCoefficient(rawFinal),
+        ...(mergeToCategoryId ? { mergeToCategoryId, mergeRatio } : {}),
       };
     });
     for (const it of items) {
@@ -227,6 +306,17 @@ export class PaintStandardService {
     const itemIds = items.map(it => it.categoryId);
     if (new Set(itemIds).size !== itemIds.length) {
       throw new BadRequestException('同一部位不能重复配置价格');
+    }
+    const itemIdSet = new Set(itemIds);
+    const mergedSourceIds = new Set(items.filter(it => it.mergeToCategoryId).map(it => it.categoryId));
+    for (const it of items) {
+      if (!it.mergeToCategoryId) continue;
+      if (!itemIdSet.has(it.mergeToCategoryId)) {
+        throw new BadRequestException('合并统计的目标部位必须在当前元价配置中');
+      }
+      if (mergedSourceIds.has(it.mergeToCategoryId)) {
+        throw new BadRequestException('合并统计只支持一级合并，目标部位不能同时是合并部位');
+      }
     }
 
     const rawModelRules = Array.isArray(input.modelRules) ? input.modelRules : [];

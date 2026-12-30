@@ -4,6 +4,7 @@ import { showConfirmDialog, showDialog, showNotify } from 'vant'
 import PopupPicker from '@/components/PopupPicker.vue'
 import { useShopOptions } from '@/composables/useShopOptions'
 import {
+  ensureShopHalfSprayCategory,
   getCategories,
   getShopPriceConfig,
   previewShopPriceConfigRecalc,
@@ -17,6 +18,10 @@ interface ItemRow {
   price: number | string
   isGift: boolean
   finalCoefficient: number | string | null
+  /** 合并统计到的主部位 ID（半喷等部位导出时并入主部位列） */
+  mergeToCategoryId?: string
+  /** 合并比例（默认 0.5） */
+  mergeRatio?: number | string | null
 }
 
 interface ModelRuleRow {
@@ -147,11 +152,114 @@ function onShopConfirm(id: string) {
 function addItem() {
   const used = new Set(form.items.map(i => i.categoryId))
   const next = categories.value.find(c => !used.has(c.id))
-  form.items.push({ categoryId: next?.id || '', price: 165, isGift: false, finalCoefficient: '' })
+  form.items.push({
+    categoryId: next?.id || '',
+    price: 165,
+    isGift: false,
+    finalCoefficient: '',
+    mergeToCategoryId: '',
+    mergeRatio: null,
+  })
 }
 
 function removeItem(index: number) {
+  const removed = form.items[index]
   form.items.splice(index, 1)
+  // 被删除部位若是其他行的合并目标，同步清除合并设置，避免保存时报错
+  if (removed?.categoryId) {
+    for (const row of form.items) {
+      if (row.mergeToCategoryId === removed.categoryId) {
+        row.mergeToCategoryId = ''
+        row.mergeRatio = null
+      }
+    }
+  }
+}
+
+/** 「合并统计到」可选主部位：已配置部位（不含自身，合并部位不能再作为主部位） */
+function openMergeTargetPicker(row: ItemRow) {
+  const opts: { text: string, value: string }[] = [{ text: '不合并（导出独立成列）', value: '__none__' }]
+  const seen = new Set<string>()
+  for (const it of form.items) {
+    if (!it.categoryId || it.categoryId === row.categoryId) continue
+    if (it.mergeToCategoryId) continue
+    if (seen.has(it.categoryId)) continue
+    seen.add(it.categoryId)
+    const name = categoryName(it.categoryId)
+    if (!name || name.includes('半喷')) continue
+    opts.push({ text: name, value: it.categoryId })
+  }
+  openCategoryPicker('合并统计到（导出并入主部位列）', opts, (id) => {
+    if (id === '__none__') {
+      row.mergeToCategoryId = ''
+      row.mergeRatio = null
+      return
+    }
+    row.mergeToCategoryId = id
+    const r = Number(row.mergeRatio)
+    if (!Number.isFinite(r) || r <= 0 || r > 1) row.mergeRatio = 0.5
+  })
+}
+
+/** 可添加半喷部位的主部位：已配置、非合并部位、且尚未配置其半喷部位 */
+function halfMainOptions() {
+  const targeted = new Set(form.items.map(i => i.mergeToCategoryId).filter(Boolean) as string[])
+  const seen = new Set<string>()
+  const opts: { text: string, value: string }[] = []
+  for (const it of form.items) {
+    if (!it.categoryId || it.mergeToCategoryId) continue
+    if (targeted.has(it.categoryId) || seen.has(it.categoryId)) continue
+    seen.add(it.categoryId)
+    const name = categoryName(it.categoryId)
+    if (!name || name.includes('半喷')) continue
+    opts.push({ text: name, value: it.categoryId })
+  }
+  return opts
+}
+
+function openHalfSprayPicker() {
+  const opts = halfMainOptions()
+  if (!opts.length) {
+    showNotify({ type: 'warning', message: '请先添加并配置主部位（如 前后杠）的元价行，再添加半喷部位' })
+    return
+  }
+  openCategoryPicker('选择要半喷的主部位', opts, async (mainId) => {
+    const mainRow = form.items.find(i => i.categoryId === mainId && !i.mergeToCategoryId)
+    if (!mainRow) return
+    try {
+      const res = await ensureShopHalfSprayCategory(currentShopId.value, mainRow.categoryId)
+      const halfCat = res?.category
+      if (!halfCat?.id) return
+      if (!categories.value.some(c => c.id === halfCat.id)) {
+        categories.value.push({ id: halfCat.id, name: halfCat.name, code: halfCat.code })
+      }
+      if (form.items.some(i => i.categoryId === halfCat.id)) {
+        showNotify({ type: 'warning', message: `「${halfCat.name}」已在元价配置中，无需重复添加` })
+        return
+      }
+      const mainPrice = mainRow.isGift ? 0 : Number(mainRow.price) || 0
+      const mainEff = effectiveCoeff(mainPrice, mainRow.isGift, mainRow.finalCoefficient)
+      const rawRatio = Number(res.mergeRatio)
+      const ratio = Number.isFinite(rawRatio) && rawRatio > 0 && rawRatio <= 1 ? rawRatio : 0.5
+      const halfPrice = Math.round((mainPrice * ratio + 1e-9) * 100) / 100
+      const halfCoeff = round4(mainEff * ratio)
+      form.items.push({
+        categoryId: halfCat.id,
+        price: halfPrice,
+        isGift: false,
+        finalCoefficient: String(halfCoeff),
+        mergeToCategoryId: mainRow.categoryId,
+        mergeRatio: ratio,
+      })
+      showNotify({
+        type: 'success',
+        message: `已添加「${halfCat.name}」：单价 ${halfPrice} 元、最终幅数 ${halfCoeff} 幅，导出合并到「${categoryName(mainRow.categoryId)}」按 ${ratio} 计`,
+      })
+    }
+    catch {
+      // 拦截器已弹出错误提示
+    }
+  })
 }
 
 function onGiftChange(row: ItemRow, val: boolean) {
@@ -187,6 +295,8 @@ async function loadConfig() {
       price: Number(it.price) || 0,
       isGift: Boolean(it.isGift),
       finalCoefficient: it.finalCoefficient !== null && it.finalCoefficient !== undefined ? String(it.finalCoefficient) : '',
+      mergeToCategoryId: it.mergeToCategoryId || '',
+      mergeRatio: it.mergeToCategoryId && it.mergeRatio !== null && it.mergeRatio !== undefined ? Number(it.mergeRatio) : null,
     }))
     form.modelRules = (cfg?.modelRules || []).map(r => ({
       categoryId: r.categoryId,
@@ -217,6 +327,8 @@ function buildPayload() {
       price: it.isGift ? 0 : Number(it.price) || 0,
       isGift: Boolean(it.isGift),
       finalCoefficient: hasFinalValue(it.finalCoefficient) ? Number(it.finalCoefficient) : null,
+      mergeToCategoryId: it.mergeToCategoryId || undefined,
+      mergeRatio: it.mergeToCategoryId ? Number(it.mergeRatio ?? 0.5) : undefined,
     })),
     modelRules: form.modelRules.map(r => ({
       categoryId: r.categoryId,
@@ -279,6 +391,24 @@ async function handleSave() {
     if (new Set(ids).size !== ids.length) {
       showNotify({ type: 'warning', message: '同一部位重复配置，请合并后保存' })
       return
+    }
+    const rowByCat = new Map(form.items.filter(i => i.categoryId).map(i => [i.categoryId, i]))
+    for (const it of form.items) {
+      if (!it.mergeToCategoryId) continue
+      const target = rowByCat.get(it.mergeToCategoryId)
+      if (!target) {
+        showNotify({ type: 'warning', message: '合并统计的目标部位不存在，请重新选择或清除合并设置' })
+        return
+      }
+      if (target.mergeToCategoryId) {
+        showNotify({ type: 'warning', message: '合并统计只支持一级合并，目标部位不能同时是合并部位' })
+        return
+      }
+      const ratio = Number(it.mergeRatio)
+      if (!Number.isFinite(ratio) || ratio <= 0 || ratio > 1) {
+        showNotify({ type: 'warning', message: '合并统计比例必须为大于 0 且不超过 1 的数字（半喷填 0.5）' })
+        return
+      }
     }
     for (const r of form.modelRules) {
       if (!r.categoryId || !r.keyword.trim()) {
@@ -478,6 +608,7 @@ onMounted(async () => {
           <div class="mcard list-card">
             <div class="sub-tip">
               参考幅数＝单价÷默认金额；最终幅数用于给师傅结算（可取整如 0.5、1、2），留空就用参考幅数。填了最终幅数的部位不受后续改默认金额影响。
+              半喷等部位可设「合并统计到」主部位与比例，导出 Excel 时不单独成列、数量×比例并入主部位列。
             </div>
             <div v-for="(row, idx) in form.items" :key="idx" class="item-block">
               <div class="item-head">
@@ -520,13 +651,39 @@ onMounted(async () => {
                 </div>
                 <span class="preview-text">按 {{ effectiveCoeff(row.price, row.isGift, row.finalCoefficient).toFixed(2) }} 幅</span>
               </div>
+              <div class="merge-row">
+                <span class="small-label">合并统计到</span>
+                <button
+                  type="button"
+                  class="merge-select-btn"
+                  :class="{ placeholder: !row.mergeToCategoryId }"
+                  @click="openMergeTargetPicker(row)"
+                >
+                  {{ row.mergeToCategoryId ? (categoryName(row.mergeToCategoryId) || '请选择主部位') : '不合并（导出独立成列）' }}
+                </button>
+                <template v-if="row.mergeToCategoryId">
+                  <span class="small-label">比例</span>
+                  <input
+                    v-model="row.mergeRatio"
+                    type="number"
+                    inputmode="decimal"
+                    class="ratio-input"
+                    placeholder="0.5"
+                  >
+                </template>
+              </div>
             </div>
             <div v-if="!form.items.length" class="empty-tip">
               暂未配置部位，点击下方按钮添加
             </div>
-            <van-button class="add-btn" plain block type="primary" size="small" icon="plus" @click="addItem">
-              添加部位
-            </van-button>
+            <div class="add-btn-row">
+              <van-button class="add-btn" plain block type="primary" size="small" icon="plus" @click="addItem">
+                添加部位
+              </van-button>
+              <van-button class="add-btn" plain block type="primary" size="small" icon="plus" @click="openHalfSprayPicker">
+                添加半喷部位
+              </van-button>
+            </div>
           </div>
 
           <!-- 车型专属价格 -->
@@ -900,7 +1057,54 @@ onMounted(async () => {
   color: var(--text-tertiary, #969799);
 }
 
+.merge-row {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--color-border, #ebedf0);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.merge-select-btn {
+  flex: 1;
+  min-width: 0;
+  max-width: 200px;
+  padding: 5px 8px;
+  border: 1px solid var(--color-border, #dcdee0);
+  border-radius: 6px;
+  background: var(--color-surface, #fff);
+  font-size: 13px;
+  color: var(--text-primary, #323233);
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.merge-select-btn.placeholder {
+  color: #969799;
+}
+
+.ratio-input {
+  width: 64px;
+  padding: 5px 8px;
+  border: 1px solid var(--color-border, #dcdee0);
+  border-radius: 6px;
+  font-size: 13px;
+  background: var(--color-surface, #fff);
+  outline: none;
+}
+
+.add-btn-row {
+  display: flex;
+  gap: 8px;
+}
+
 .add-btn {
+  flex: 1;
+  min-width: 0;
   margin-top: 4px;
 }
 

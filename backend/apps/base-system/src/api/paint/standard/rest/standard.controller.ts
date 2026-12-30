@@ -97,6 +97,18 @@ export class PaintStandardController {
     return ApiRes.success({ ...config, recalculatedOrders, skippedSealedOrders });
   }
 
+  @Post('shop/:shopId/price-config/half-spray-category')
+  @ApiOperation({ summary: '添加半喷部位：查找或创建「主部位+半喷」部位分类（超管或管理员）' })
+  async ensureHalfSprayCategory(
+    @Param('shopId') shopId: string,
+    @Body() body: { mainCategoryId: string },
+    @Request() req: AuthenticatedRequest,
+  ) {
+    await this.assertCanManagePriceConfig(req.user.uid);
+    const data = await this.standardService.ensureHalfSprayCategory(shopId, body?.mainCategoryId);
+    return ApiRes.success(data);
+  }
+
   @Post('shop/:shopId/price-config/recalc-preview')
   @ApiOperation({ summary: '预览保存元价配置将影响的未审核工单（超管或管理员，不写库）' })
   async previewPriceConfigRecalc(

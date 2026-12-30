@@ -23,6 +23,10 @@ export interface ShopPriceRuleItem {
   isGift?: boolean;
   /** 最终幅数（系数），null/空 则用参考幅数 */
   finalCoefficient?: number | null;
+  /** 合并统计到的主部位 ID（半喷等部位导出时不单独成列，按比例并入主部位列） */
+  mergeToCategoryId?: string | null;
+  /** 合并比例（0~1，默认 0.5） */
+  mergeRatio?: number | null;
 }
 
 export interface ShopPriceModelRule {
@@ -91,6 +95,22 @@ export function restoreShopPriceConfig(shopId: string) {
   return request<{ restoredStandards: number; restoredConfig: boolean }>({
     url: `/paint/standard/shop/${shopId}/price-config/restore`,
     method: 'post'
+  });
+}
+
+export interface ShopHalfSprayCategoryResult {
+  category: { id: string; name: string; code: string };
+  created: boolean;
+  /** 默认合并比例（半喷 0.5） */
+  mergeRatio: number;
+}
+
+/** 添加半喷部位：查找或创建「主部位+半喷」部位分类（仅返回分类，不保存配置） */
+export function ensureShopHalfSprayCategory(shopId: string, mainCategoryId: string) {
+  return request<ShopHalfSprayCategoryResult>({
+    url: `/paint/standard/shop/${shopId}/price-config/half-spray-category`,
+    method: 'post',
+    data: { mainCategoryId }
   });
 }
 

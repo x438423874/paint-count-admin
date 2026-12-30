@@ -203,6 +203,10 @@ export interface ShopPriceRuleItem {
   price: number
   isGift?: boolean
   finalCoefficient?: number | null
+  /** 合并统计到的主部位 ID（半喷等部位导出时并入主部位列） */
+  mergeToCategoryId?: string | null
+  /** 合并比例（0~1，默认 0.5） */
+  mergeRatio?: number | null
 }
 
 export interface ShopPriceModelRule {
@@ -260,6 +264,14 @@ export function previewShopPriceConfigRecalc(shopId: string, data: ShopPriceRule
 export function restoreShopPriceConfig(shopId: string) {
   return request.post<{ restoredStandards: number, restoredConfig: boolean }>(
     `/paint/standard/shop/${shopId}/price-config/restore`,
+  )
+}
+
+/** 添加半喷部位：查找或创建「主部位+半喷」部位分类（仅返回分类，不保存配置） */
+export function ensureShopHalfSprayCategory(shopId: string, mainCategoryId: string) {
+  return request.post<{ category: { id: string, name: string, code: string }, created: boolean, mergeRatio: number }>(
+    `/paint/standard/shop/${shopId}/price-config/half-spray-category`,
+    { mainCategoryId },
   )
 }
 

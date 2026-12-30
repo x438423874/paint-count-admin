@@ -15,6 +15,7 @@ import {
   parseTemplateConfig,
 } from './excel-template.types';
 import { isValidMonthString } from './paint-calculation';
+import { getPriceMergeRuleMap, parseShopPriceRuleConfig } from './price-rule-config';
 import { WorkOrderService } from './work-order.service';
 
 /** 默认列映射（作为后备） */
@@ -619,6 +620,18 @@ export class WorkOrderExcelService {
     return standard ? cat.name === standard : false;
   }
 
+  /** 旧版模板配置（无 v2 列定义）按别名映射/名称匹配列索引；未匹配返回 -1 */
+  private findLegacyColumnIndex(
+    cat: { id: string; name: string },
+    config: ExcelTemplateConfig,
+    aliasMap: Record<string, string[]>,
+  ): number {
+    for (let i = 0; i < config.items.length; i++) {
+      if (aliasMap[config.items[i].categoryName]?.includes(cat.id)) return i;
+    }
+    return config.items.findIndex(m => m.categoryName === cat.name);
+  }
+
   private readonly TEMPLATE_DEFAULT_WIDTHS: Record<string, number> = {
     seq: 5,
     date: 11,
@@ -698,6 +711,8 @@ export class WorkOrderExcelService {
 
     const categories = await this.prisma.paintItemCategory.findMany();
     const categoryMap = new Map(categories.map(c => [c.id, c]));
+    // 导出合并统计规则（半喷等部位按比例并入主部位列；未启用价格换算/未配置时为空，行为不变）
+    const mergeRuleMap = getPriceMergeRuleMap(parseShopPriceRuleConfig(shop.priceRuleConfig));
     const { coeffByCatId, coeffByName, templateByCatId } = await this.loadCoefficientSources(
       shop.id,
       shop.standardTemplateId,
@@ -824,6 +839,25 @@ export class WorkOrderExcelService {
             const qty = Number(item.paintCount) || 0;
             const quantity = Number(item.quantity) || 0;
             orderTotal += qty;
+
+            // 半喷等合并统计部位：不单独成列，数量按比例并入主部位列；合计部位按折算数量累计，不进未匹配备注
+            const mergeRule = mergeRuleMap.get(item.categoryId);
+            const mergeTargetCat = mergeRule ? categoryMap.get(mergeRule.mergeToCategoryId) : undefined;
+            if (mergeRule && mergeTargetCat) {
+              const mergedValue = useQuantity ? quantity * mergeRule.mergeRatio : qty;
+              let targetMatched = false;
+              itemCols.forEach((x, i) => {
+                if (this.matchItemToColumn(mergeTargetCat, x.col)) {
+                  itemSums[i] += mergedValue;
+                  targetMatched = true;
+                }
+              });
+              if (targetMatched) {
+                partTotal += quantity * mergeRule.mergeRatio;
+                continue;
+              }
+            }
+
             partTotal += quantity;
 
             if (remarkUnmatched) {
@@ -1097,6 +1131,8 @@ export class WorkOrderExcelService {
     const aliasMap = await this.getCategoryAliasMap(shopId);
     const categories = await this.prisma.paintItemCategory.findMany();
     const categoryMap = new Map(categories.map(c => [c.id, c]));
+    // 导出合并统计规则（半喷等部位按比例并入主部位列；未启用价格换算/未配置时为空，行为不变）
+    const mergeRuleMap = getPriceMergeRuleMap(parseShopPriceRuleConfig(shop.priceRuleConfig));
 
     const where: any = { shopId };
     if (settlementMonth) where.settlementMonth = settlementMonth;
@@ -1193,6 +1229,7 @@ export class WorkOrderExcelService {
         const unmatchedItems: string[] = [];
         const modifiedItems: string[] = [];
         let orderTotal = 0;
+        let unmatchedTotal = 0;
 
         for (const item of order.items) {
           const cat = categoryMap.get(item.categoryId);
@@ -1200,6 +1237,18 @@ export class WorkOrderExcelService {
 
           const qty = Number(item.paintCount);
           orderTotal += qty;
+
+          // 半喷等合并统计部位：明细导出并入主部位列（列值为幅数），不参与手改检测与未匹配备注
+          const mergeRule = mergeRuleMap.get(item.categoryId);
+          const mergeTargetCat = mergeRule ? categoryMap.get(mergeRule.mergeToCategoryId) : undefined;
+          if (mergeTargetCat && !isSummary) {
+            const targetColIndex = this.findLegacyColumnIndex(mergeTargetCat, config, aliasMap);
+            if (targetColIndex >= 0) {
+              const prevQty = Number(itemValues[targetColIndex]) || 0;
+              itemValues[targetColIndex] = prevQty + qty;
+              continue;
+            }
+          }
 
           // 检测手动修改过幅数的部位：用标准模板公式反推应得幅数，与实存 paintCount 比对
           const tpl = templateByCatId.get(item.categoryId);
@@ -1217,18 +1266,8 @@ export class WorkOrderExcelService {
           // 汇总模式不需要填部位列
           if (isSummary) continue;
 
-          // 优先按门店别名映射匹配模板列
-          let colIndex = -1;
-          for (let i = 0; i < config.items.length; i++) {
-            if (aliasMap[config.items[i].categoryName]?.includes(cat.id)) {
-              colIndex = i;
-              break;
-            }
-          }
-          // 未命中别名映射时按名称精确匹配
-          if (colIndex < 0) {
-            colIndex = config.items.findIndex(m => m.categoryName === cat.name);
-          }
+          // 优先按门店别名映射匹配模板列，未命中时按名称精确匹配
+          const colIndex = this.findLegacyColumnIndex(cat, config, aliasMap);
 
           if (colIndex >= 0) {
             // 同一合并列可能对应多个工单项（如下裙/包角/尾翼），须累加而非覆盖
@@ -1236,21 +1275,9 @@ export class WorkOrderExcelService {
             itemValues[colIndex] = prevQty + qty;
           } else {
             unmatchedItems.push(`${cat.name}${qty.toFixed(1)}幅`);
+            unmatchedTotal += qty;
           }
         }
-
-        // 备注显示未匹配部位的总幅数（表格中没有列的部位），0 幅时不填数字
-        const unmatchedTotal = isSummary
-          ? 0
-          : order.items
-              .filter(item => {
-                const cat = categoryMap.get(item.categoryId);
-                if (!cat) return false;
-                const aliasMatched = config.items.some(m => aliasMap[m.categoryName]?.includes(cat.id));
-                const nameMatched = config.items.some(m => m.categoryName === cat.name);
-                return !aliasMatched && !nameMatched;
-              })
-              .reduce((sum, item) => sum + Number(item.paintCount), 0);
 
         const remark = unmatchedTotal > 0 ? unmatchedTotal : '';
 
