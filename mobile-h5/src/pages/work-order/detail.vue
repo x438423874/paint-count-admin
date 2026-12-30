@@ -2313,14 +2313,15 @@ onMounted(async () => {
         <template v-else-if="!ocrCorrectionMode">
           <div class="sec-head">
             <h2>工单照片<span class="cnt">{{ stripImages.length }}</span></h2>
-            <span class="sec-hint">{{ stripImages.length ? '点缩略图看大图 · × 移除' : '保存时可补充照片' }}</span>
+            <span class="sec-hint">{{ stripImages.length ? '点击图片放大 · 缩略图切换 · × 移除' : '保存时可补充照片' }}</span>
           </div>
           <AppPhotoStrip
+            ref="photoStripRef"
             :images="stripImages"
             :parts="editCheckParts"
+            hero
             editable
             removable
-            compact
             @add="handleAddImage"
             @remove="onStripRemove"
           />

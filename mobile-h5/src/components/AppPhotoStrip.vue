@@ -630,7 +630,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="photo-strip-wrap">
-    <!-- 查看态大图预览模式：主图 + 缩略图切换 -->
+    <!-- 查看态/编辑态大图预览模式：主图 + 缩略图切换（编辑态可增删） -->
     <template v-if="hero">
       <div v-if="heroImage" class="hero-card">
         <div
@@ -645,7 +645,30 @@ onBeforeUnmount(() => {
         >
           <img :key="heroImage.key" :src="heroImage.url" :alt="heroImage.caption || `图 ${active + 1}`" class="hero-img">
         </div>
+        <span
+          v-if="removable"
+          class="hero-del"
+          role="button"
+          tabindex="0"
+          :aria-label="`删除第 ${active + 1} 张图片`"
+          @click.stop="emit('remove', active)"
+          @keydown.enter.stop="emit('remove', active)"
+        >
+          <van-icon name="cross" size="12" />
+          移除
+        </span>
+        <span v-if="removable" class="hero-idx">图 {{ active + 1 }} / {{ images.length }}</span>
       </div>
+      <button
+        v-else-if="editable"
+        type="button"
+        class="hero-empty-add"
+        @click="emit('add')"
+      >
+        <van-icon name="photo-o" size="28" />
+        <b>添加工单照片</b>
+        <small>支持多选，保存时上传</small>
+      </button>
       <div class="photo-strip hero-film">
         <button
           v-for="(img, i) in images"
@@ -658,6 +681,27 @@ onBeforeUnmount(() => {
         >
           <img :src="img.thumbUrl || img.url" :alt="img.caption || `图 ${i + 1}`" loading="lazy">
           <span class="idx">图 {{ i + 1 }}</span>
+          <span
+            v-if="removable"
+            class="thumb-del"
+            role="button"
+            tabindex="0"
+            :aria-label="`删除第 ${i + 1} 张图片`"
+            @click.stop="emit('remove', i)"
+            @keydown.enter.stop="emit('remove', i)"
+          >
+            <van-icon name="cross" size="11" />
+          </span>
+        </button>
+        <button
+          v-if="editable"
+          type="button"
+          class="thumb-add"
+          :aria-label="addLabel"
+          @click="emit('add')"
+        >
+          <van-icon name="plus" size="20" />
+          <span>{{ addLabel }}</span>
         </button>
       </div>
     </template>
@@ -1028,11 +1072,79 @@ onBeforeUnmount(() => {
 
 /* ===== 查看态大图预览卡（无叠加控件，按宽度自适应铺满显示） ===== */
 .hero-card {
+  position: relative;
   margin-bottom: 8px;
   border-radius: 14px;
   overflow: hidden;
   background: var(--color-surface-alt);
   border: 1px solid var(--color-border);
+}
+
+.hero-del {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 28px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(11, 21, 38, 0.68);
+  color: var(--text-invert);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+
+  &::after {
+    content: '';
+    position: absolute;
+    inset: -8px;
+  }
+}
+
+.hero-idx {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(11, 21, 38, 0.66);
+  color: var(--text-invert);
+  font-family: var(--font-number);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.4;
+  pointer-events: none;
+}
+
+.hero-empty-add {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 124px;
+  margin-bottom: 8px;
+  border: 1px dashed var(--color-border-strong);
+  border-radius: 14px;
+  background: var(--color-surface-alt);
+  color: var(--signal-action);
+  font-family: inherit;
+  cursor: pointer;
+
+  b {
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--text-regular);
+  }
+
+  small {
+    font-size: 11.5px;
+    color: var(--text-secondary);
+  }
 }
 
 .hero-stage {
@@ -1049,10 +1161,15 @@ onBeforeUnmount(() => {
 }
 
 .hero-film {
-  .thumb {
+  .thumb,
+  .thumb-add {
     width: 64px;
     height: 64px;
     border-radius: 10px;
+  }
+
+  .thumb-add {
+    font-size: 11.5px;
   }
 }
 
