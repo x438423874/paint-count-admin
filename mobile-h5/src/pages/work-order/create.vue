@@ -3,6 +3,7 @@ import { createOrderFromPending, createWorkOrder, fetchOrderNoRules, fetchVehicl
 import type { MyScope, OrderNoRule } from '@/api/paint'
 import type { CreateWorkOrderItemDto, PaintSpecialPaint, PaintStandard, PaintVehicle } from '@/api/types/paint'
 import { compressImage } from '@/utils/image-compress'
+import { pickImageFiles } from '@/utils/pick-files'
 import { analyzeOrderNoErrors } from '@/utils/order-no-rule'
 import { phoneRegex, plateNumberRegex, vinRegex } from '@/utils/validators'
 import { fetchPaintVehiclePage } from '@/api/paint'
@@ -628,26 +629,25 @@ function startUpload() {
   pickFilesAndUpload()
 }
 
-function pickFilesAndUpload() {
-  const input = document.createElement('input')
-  input.type = 'file'
-  input.accept = 'image/*'
-  // 不设置 capture，允许用户选择"拍照"或"从相册选择"
-  input.multiple = true
-  input.onchange = async (e: Event) => {
-    const files = Array.from((e.target as HTMLInputElement).files || [])
-    if (files.length === 0)
-      return
-    await batchQuickCreate(files)
-  }
-  input.click()
-}
-
 // 批量快速创建相关状态
 const batchCreating = ref(false)
 const batchProgress = ref({ current: 0, total: 0, success: 0, failed: 0 })
 const batchResults = ref<Array<{ fileName: string, success: boolean, message: string }>>([])
 const showBatchResult = ref(false)
+
+function pickFilesAndUpload() {
+  pickImageFiles({
+    multiple: true,
+    onFiles: (files) => {
+      batchQuickCreate(files).catch((err) => {
+        // 兜底：异常时也要关掉 loading（forbidClick 会锁住页面）并给出提示
+        closeToast()
+        batchCreating.value = false
+        showNotify({ type: 'danger', message: err?.message || '上传失败，请重试' })
+      })
+    },
+  })
+}
 
 async function batchQuickCreate(files: File[]) {
   if (uploadMode.value === 'create' && !allowDirectCreate.value) {
@@ -758,60 +758,60 @@ function handleOcrRecognize() {
     showNotify({ type: 'warning', message: '请先选择门店' })
     return
   }
-  const input = document.createElement('input')
-  input.type = 'file'
-  input.accept = 'image/*'
-  // 不设置 capture，允许用户选择"拍照"或"从相册选择"
-  input.onchange = async (e: Event) => {
-    const file = (e.target as HTMLInputElement).files?.[0]
-    if (!file)
-      return
-    ocrLoading.value = true
-    try {
-      const compressed = await compressImage(file)
-      const result = await ocrRecognizeImage(compressed, form.shopId)
+  pickImageFiles({
+    onFiles: (files) => {
+      const file = files[0]
+      if (file)
+        recognizeForForm(file).catch(() => undefined)
+    },
+  })
+}
 
-      // 基础字段填充统一走 applyOcrFields（仅填充空白字段，与详情页口径一致）
-      const { filledMessages, orderNoCorrected, vinCorrected } = applyOcrFields(form, result)
+async function recognizeForForm(file: File) {
+  ocrLoading.value = true
+  try {
+    const compressed = await compressImage(file)
+    const result = await ocrRecognizeImage(compressed, form.shopId)
 
-      if (filledMessages.length > 0) {
-        showNotify({ type: 'success', message: `已填充 ${filledMessages.join('、')}` })
-      }
+    // 基础字段填充统一走 applyOcrFields（仅填充空白字段，与详情页口径一致）
+    const { filledMessages, orderNoCorrected, vinCorrected } = applyOcrFields(form, result)
 
-      // 工单号修正提示：OCR 识别的工单号不符合规则，后端已自动修正
-      if (orderNoCorrected) {
-        showNotify({ type: 'warning', message: `工单号已自动修正为 ${orderNoCorrected}` })
-      }
-
-      // VIN 车架号修正提示：OCR 识别的 VIN 含易混淆字符（O↔0、I↔1、Q↔0），后端已自动修正
-      if (vinCorrected) {
-        ocrVinCorrectionMsg.value = `OCR识别车架号含易混淆字符，已自动修正：「${vinCorrected.original}」→「${vinCorrected.corrected}」`
-        showNotify({ type: 'warning', message: ocrVinCorrectionMsg.value })
-      }
-      else {
-        ocrVinCorrectionMsg.value = ''
-      }
-
-      // OCR 填充完车牌后，触发车辆主数据查询，自动补全 OCR 未识别到的空字段
-      if (form.plateNumber && form.plateNumber.trim()) {
-        // 重置匹配状态，强制重新查询（OCR 可能更新了车牌）
-        vehicleFound.value = null
-        vehicleMatchedFields.value = []
-        await lookupVehicle(form.plateNumber)
-      }
-
-      if (filledMessages.length === 0 && !orderNoCorrected) {
-        showNotify({ type: 'warning', message: '未识别到有效信息或所有字段已填写' })
-      }
+    if (filledMessages.length > 0) {
+      showNotify({ type: 'success', message: `已填充 ${filledMessages.join('、')}` })
     }
-    catch {
-      showNotify({ type: 'danger', message: 'OCR 识别失败，请重试或手动填写' })
+
+    // 工单号修正提示：OCR 识别的工单号不符合规则，后端已自动修正
+    if (orderNoCorrected) {
+      showNotify({ type: 'warning', message: `工单号已自动修正为 ${orderNoCorrected}` })
     }
-    finally {
-      ocrLoading.value = false
+
+    // VIN 车架号修正提示：OCR 识别的 VIN 含易混淆字符（O↔0、I↔1、Q↔0），后端已自动修正
+    if (vinCorrected) {
+      ocrVinCorrectionMsg.value = `OCR识别车架号含易混淆字符，已自动修正：「${vinCorrected.original}」→「${vinCorrected.corrected}」`
+      showNotify({ type: 'warning', message: ocrVinCorrectionMsg.value })
+    }
+    else {
+      ocrVinCorrectionMsg.value = ''
+    }
+
+    // OCR 填充完车牌后，触发车辆主数据查询，自动补全 OCR 未识别到的空字段
+    if (form.plateNumber && form.plateNumber.trim()) {
+      // 重置匹配状态，强制重新查询（OCR 可能更新了车牌）
+      vehicleFound.value = null
+      vehicleMatchedFields.value = []
+      await lookupVehicle(form.plateNumber)
+    }
+
+    if (filledMessages.length === 0 && !orderNoCorrected) {
+      showNotify({ type: 'warning', message: '未识别到有效信息或所有字段已填写' })
     }
   }
-  input.click()
+  catch {
+    showNotify({ type: 'danger', message: 'OCR 识别失败，请重试或手动填写' })
+  }
+  finally {
+    ocrLoading.value = false
+  }
 }
 
 // ===== 未保存拦截（V2 P0-3） =====

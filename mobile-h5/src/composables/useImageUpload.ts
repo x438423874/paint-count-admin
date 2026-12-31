@@ -47,7 +47,8 @@ export async function uploadCompressed(
 ): Promise<UploadAttemptResult> {
   const { maxRetry = 2, retryDelay = 2000 } = options
   const compressed = await compressImage(file)
-  const thumbnail = await compressThumbnail(file, compressed)
+  // 缩略图直接从已压缩主图生成，避免 iOS 再次解码原始大图（内存占用翻倍、多张连传易崩）
+  const thumbnail = await compressThumbnail(compressed, compressed)
   for (let attempt = 0; ; attempt++) {
     try {
       await doUpload(compressed, thumbnail)

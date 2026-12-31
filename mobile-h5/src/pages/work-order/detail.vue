@@ -23,6 +23,7 @@ import {
 } from '@/api/paint'
 import type { CreateWorkOrderItemDto, PaintSpecialPaint, PaintStandard, PaintVehicle, PaintWorkOrder } from '@/api/types/paint'
 import { compressImage } from '@/utils/image-compress'
+import { pickImageFiles } from '@/utils/pick-files'
 import { resolveImageUrl } from '@/utils/image-url'
 import { phoneRegex, plateNumberRegex } from '@/utils/validators'
 import { computeTotalPaintCount, formatAutoPaintCount, getPaintDecimalLength, normalizeOverridePaintCount, resolveStandardForCarModel } from '@/utils/paint-count'
@@ -1782,24 +1783,19 @@ async function handleUnsettle() {
 }
 
 function handleAddImage() {
-  const input = document.createElement('input')
-  input.type = 'file'
-  input.accept = 'image/*'
-  input.multiple = true
-  input.onchange = (e: Event) => {
-    const files = (e.target as HTMLInputElement).files
-    if (!files)
-      return
-    for (const file of Array.from(files)) {
-      const previewUrl = URL.createObjectURL(file)
-      editPendingUploads.value.push({
-        key: `up-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        file,
-        previewUrl,
-      })
-    }
-  }
-  input.click()
+  pickImageFiles({
+    multiple: true,
+    onFiles: (files) => {
+      for (const file of files) {
+        const previewUrl = URL.createObjectURL(file)
+        editPendingUploads.value.push({
+          key: `up-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          file,
+          previewUrl,
+        })
+      }
+    },
+  })
 }
 
 /** 胶片条删除：已存图记入待删除队列，待上传图直接从队列移除 */
