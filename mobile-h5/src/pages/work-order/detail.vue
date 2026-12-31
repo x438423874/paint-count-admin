@@ -4382,6 +4382,22 @@ onMounted(async () => {
   }
 }
 
+/* iOS < 15 / 旧版安卓 WebView 不支持 aspect-ratio：用 padding-bottom 撑成正方形 */
+@supports not (aspect-ratio: 1) {
+  .picker-item {
+    height: 0;
+    padding-bottom: 100%;
+
+    img {
+      position: absolute;
+      top: 0;
+      right: 0;
+      bottom: 0;
+      left: 0;
+    }
+  }
+}
+
 .picker-index {
   position: absolute;
   left: 5px;

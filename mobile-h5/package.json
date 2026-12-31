@@ -75,6 +75,14 @@
     "pre-commit": "pnpm lint-staged",
     "commit-msg": "pnpm commitlint $1"
   },
+  "browserslist": [
+    "iOS >= 13",
+    "Safari >= 13",
+    "Android >= 8",
+    "Chrome >= 80",
+    "> 0.5%",
+    "not dead"
+  ],
   "lint-staged": {
     "*": "eslint --fix"
   }

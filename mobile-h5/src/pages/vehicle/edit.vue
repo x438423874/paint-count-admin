@@ -16,6 +16,14 @@ import AppActionBar from '@/components/AppActionBar.vue'
 const route = useRoute()
 const router = useRouter()
 
+/** 返回上一页；直接打开/PWA 冷启动无历史时回车辆列表，避免点击无反应 */
+function goBack() {
+  if (window.history.state?.back)
+    history.back()
+  else
+    router.replace({ name: 'Vehicle' })
+}
+
 const mode = computed(() => route.query.mode === 'edit' ? 'edit' : 'add')
 // 权限控制（响应式）：新增 vehicle:create / 编辑 vehicle:update / 删除 vehicle:delete
 const allowCreate = computed(() => canManageVehicle())
@@ -171,7 +179,7 @@ async function handleSave() {
       showNotify({ type: 'success', message: '保存成功' })
     }
     sessionStorage.setItem('vehicle-list-need-refresh', '1')
-    router.back()
+    goBack()
   }
   catch (e: any) {
     showNotify({ type: 'danger', message: e?.message || '保存失败' })
@@ -195,7 +203,7 @@ async function handleDelete() {
     await deletePaintVehicle(vehicleId.value)
     showNotify({ type: 'success', message: '删除成功' })
     sessionStorage.setItem('vehicle-list-need-refresh', '1')
-    router.back()
+    goBack()
   }
   catch {
     // 用户取消或删除失败
@@ -226,7 +234,8 @@ onMounted(() => {
       class="cc-navbar"
       :title="mode === 'add' ? '新增车辆' : '编辑车辆'"
       left-arrow
-      @click-left="router.back()"
+      safe-area-inset-top
+      @click-left="goBack()"
     >
       <template v-if="mode === 'edit' && vehicleId" #right>
         <button

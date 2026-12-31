@@ -15,8 +15,9 @@ import {
 import type { MyScope } from '@/api/paint'
 import type { PageResult, PaintCategory, PaintOrderStatus, PaintWorkOrder, WorkOrderStatusCounts } from '@/api/types/paint'
 import { getMyScopeCached, getMyScopeSync, latestTenureMonth, monthInTenure } from '@/utils/tenure'
-import { showNotify } from 'vant'
+import { showDialog, showNotify } from 'vant'
 import { compressImage } from '@/utils/image-compress'
+import { saveBlobFile } from '@/utils/save-file'
 import { fetchImageAsFile } from '@/composables/useImageUpload'
 import { recentMonthOptions } from '@/utils/month-options'
 import {
@@ -462,14 +463,17 @@ async function doExport(mode: 'detail' | 'summary') {
   exporting.value = true
   try {
     const blob: any = await exportWorkOrderExcel(searchForm.shopId, searchForm.settlementMonth || undefined, mode)
-    const url = URL.createObjectURL(blob instanceof Blob ? blob : new Blob([blob]))
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `${getShopName(searchForm.shopId) || '工单'}_${mode === 'summary' ? '幅数汇总' : '台账明细'}_${searchForm.settlementMonth || '全部'}.xlsx`
-    document.body.appendChild(a)
-    a.click()
-    a.remove()
-    URL.revokeObjectURL(url)
+    const filename = `${getShopName(searchForm.shopId) || '工单'}_${mode === 'summary' ? '幅数汇总' : '台账明细'}_${searchForm.settlementMonth || '全部'}.xlsx`
+    const saved = saveBlobFile(blob instanceof Blob ? blob : new Blob([blob]), filename)
+    if (!saved) {
+      // 微信内置浏览器不支持 blob 下载，引导用户在系统浏览器打开后再导出
+      showDialog({
+        title: '微信内暂不支持直接下载',
+        message: '请点击右上角「···」选择「在浏览器打开」，再重新导出表格。',
+        confirmButtonText: '我知道了',
+      })
+      return
+    }
     showNotify({ type: 'success', message: '已开始下载' })
   }
   catch (e: any) {
@@ -1902,7 +1906,7 @@ onActivated(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 14px 0 4px;
+  padding: calc(14px + env(safe-area-inset-top)) 0 4px;
 }
 
 /* 搜索框 */

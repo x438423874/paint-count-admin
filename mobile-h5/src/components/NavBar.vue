@@ -42,7 +42,7 @@ const hideNavBar = computed(() => {
 const showNav = computed(() => !hideNavBar.value && !isRoot.value)
 
 function onBack() {
-  if (window.history.state.back) {
+  if (window.history.state?.back) {
     history.back()
   }
   else {
@@ -57,6 +57,7 @@ function onBack() {
     :title="title"
     :fixed="true"
     :left-arrow="showLeftArrow"
+    safe-area-inset-top
     placeholder
     clickable
     class="cc-navbar"

@@ -794,6 +794,10 @@ function onConfirm() {
 <style lang="less" scoped>
 .part-picker {
   position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   inset: 0;
   z-index: 210; /* 高于详情页 fixed action-bar 的 z-index:100 */
   display: flex;
@@ -813,7 +817,10 @@ function onConfirm() {
   display: flex;
   flex-direction: column;
   width: 100%;
+  /* 先写 vh 兜底：iOS < 15.4 / 旧版安卓 WebView / 旧版微信内核不支持 dvh，会整条声明失效 */
+  height: 93vh;
   height: 93dvh;
+  max-height: 93vh;
   max-height: 93dvh;
   padding-bottom: env(safe-area-inset-bottom);
   border-radius: 24px 24px 0 0;
@@ -821,7 +828,9 @@ function onConfirm() {
   overflow: hidden;
 
   &.is-zoomed {
+    height: 100vh;
     height: 100dvh;
+    max-height: 100vh;
     max-height: 100dvh;
     padding-bottom: 0;
     border-radius: 0;
@@ -959,6 +968,10 @@ function onConfirm() {
 
 .ref-view {
   position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   inset: 0;
   display: flex;
   align-items: center;
@@ -1062,6 +1075,10 @@ function onConfirm() {
   &::after {
     content: '';
     position: absolute;
+    top: -5px;
+    right: -2px;
+    bottom: -5px;
+    left: -2px;
     inset: -5px -2px;
   }
   &:active {
@@ -1088,6 +1105,10 @@ function onConfirm() {
   &::after {
     content: '';
     position: absolute;
+    top: -4px;
+    right: -2px;
+    bottom: -4px;
+    left: -2px;
     inset: -4px -2px;
   }
 }
@@ -1374,6 +1395,10 @@ function onConfirm() {
   &::after {
     content: '';
     position: absolute;
+    top: -5px;
+    right: -2px;
+    bottom: -5px;
+    left: -2px;
     inset: -5px -2px;
   }
   &:active {
@@ -1400,6 +1425,10 @@ function onConfirm() {
   &::after {
     content: '';
     position: absolute;
+    top: -5px;
+    right: -2px;
+    bottom: -5px;
+    left: -2px;
     inset: -5px -2px;
   }
   &:active {
@@ -1409,6 +1438,7 @@ function onConfirm() {
 
 /* 展开态约 5–6 行（30dvh，上限 240px），收起态整个列表隐藏只留汇总条 */
 .pick-list {
+  max-height: min(30vh, 240px);
   max-height: min(30dvh, 240px);
   margin-bottom: 0;
   border: 1px solid var(--color-border);

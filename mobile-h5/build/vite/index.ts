@@ -107,21 +107,24 @@ export function createVitePlugins(mode: string) {
         name: '漆账本',
         short_name: '漆账本',
         description: '漆账本 PAINTLEDGER - 移动端工作台',
+        lang: 'zh-CN',
         theme_color: '#ffffff',
         background_color: '#ffffff',
+        // 图标必须用相对路径：manifest 在 /paint/h5/ 下，写 /pwa-*.png 会指向站点根目录导致 404
+        // （安卓/鸿蒙 Chrome 安装 PWA 时会因图标加载失败不弹安装提示或显示空白图标）
         icons: [
           {
-            src: '/pwa-192x192.png',
+            src: 'pwa-192x192.png',
             sizes: '192x192',
             type: 'image/png',
           },
           {
-            src: '/pwa-512x512.png',
+            src: 'pwa-512x512.png',
             sizes: '512x512',
             type: 'image/png',
           },
           {
-            src: '/pwa-512x512.png',
+            src: 'pwa-512x512.png',
             sizes: '512x512',
             type: 'image/png',
             purpose: 'any maskable',

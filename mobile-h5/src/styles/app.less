@@ -8,6 +8,10 @@ html {
   background: var(--color-bg);
   font-size: var(--van-font-size-lg);
   color-scheme: light;
+  /* 横竖屏切换时禁止 iOS/安卓自动调整字号（避免横屏文字突然放大） */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
 }
 
 body {
@@ -16,6 +20,8 @@ body {
   color: var(--text-regular);
   background: var(--color-bg);
   -webkit-tap-highlight-color: transparent;
+  /* 禁止双击缩放（iOS/安卓一致），图片查看器内部会显式改为 touch-action: none */
+  touch-action: manipulation;
 }
 
 #app {

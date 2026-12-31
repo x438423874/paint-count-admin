@@ -2,7 +2,16 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <!-- maximum-scale/user-scalable 防止 iOS Safari 聚焦输入框时自动放大页面（安卓/鸿蒙不受影响） -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <!-- 禁止 iOS 把工单号、电话、日期等自动识别成可点击链接（会改文字颜色并弹出拨号） -->
+    <meta name="format-detection" content="telephone=no, email=no, address=no" />
+    <!-- iOS 添加到主屏幕（PWA 全屏）与安卓/鸿蒙 Web App 能力声明 -->
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="漆账本" />
+    <meta name="theme-color" content="#ffffff" />
     <link rel="apple-touch-icon" href="/pwa-192x192.png" />
     <link rel="mask-icon" href="/safari-pinned-tab.svg" color="#f6d2d2" />
     <meta name="msapplication-TileColor" content="#f6d2d2" />

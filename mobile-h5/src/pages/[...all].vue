@@ -2,7 +2,7 @@
 const router = useRouter()
 
 function onBack() {
-  if (window.history.state.back)
+  if (window.history.state?.back)
     history.back()
   else
     router.replace('/')

@@ -125,6 +125,22 @@ function releaseCanvas(canvas: HTMLCanvasElement) {
 
 function canvasToBlob(canvas: HTMLCanvasElement, quality: number): Promise<Blob> {
   return new Promise((resolve, reject) => {
+    // 极旧内核（旧版安卓 WebView / 微信 X5）没有 canvas.toBlob，退回 dataURL 转 Blob
+    if (typeof canvas.toBlob !== 'function') {
+      try {
+        const dataUrl = canvas.toDataURL('image/jpeg', quality)
+        const base64 = dataUrl.split(',')[1] || ''
+        const binary = atob(base64)
+        const bytes = new Uint8Array(binary.length)
+        for (let i = 0; i < binary.length; i++)
+          bytes[i] = binary.charCodeAt(i)
+        resolve(new Blob([bytes], { type: 'image/jpeg' }))
+      }
+      catch (err) {
+        reject(err instanceof Error ? err : new Error('Canvas toBlob 失败'))
+      }
+      return
+    }
     canvas.toBlob(
       (blob) => {
         if (blob)

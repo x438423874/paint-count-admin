@@ -96,7 +96,11 @@ function onTicketClick(order: Record<string, any>) {
 }
 
 function goBack() {
-  router.back()
+  // 直接打开/PWA 冷启动时没有上一页历史，退回车辆列表而不是无响应
+  if (window.history.state?.back)
+    history.back()
+  else
+    router.replace({ name: 'Vehicle' })
 }
 
 onMounted(() => {
@@ -114,6 +118,7 @@ onMounted(() => {
       class="cc-navbar"
       title="历史工单"
       left-arrow
+      safe-area-inset-top
       @click-left="goBack"
     />
 

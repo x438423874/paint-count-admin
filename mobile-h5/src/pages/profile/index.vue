@@ -379,7 +379,7 @@ function clearCache() {
 }
 
 .page-head {
-  padding: 14px 0 6px;
+  padding: calc(14px + env(safe-area-inset-top)) 0 6px;
 }
 
 .profile-card {

@@ -1027,6 +1027,10 @@ onBeforeUnmount(() => {
     &::after {
       content: '';
       position: absolute;
+      top: -8px;
+      right: -8px;
+      bottom: -8px;
+      left: -8px;
       inset: -8px;
     }
   }
@@ -1101,6 +1105,10 @@ onBeforeUnmount(() => {
   &::after {
     content: '';
     position: absolute;
+    top: -8px;
+    right: -8px;
+    bottom: -8px;
+    left: -8px;
     inset: -8px;
   }
 }
@@ -1180,6 +1188,10 @@ onBeforeUnmount(() => {
 
 .cc-viewer {
   position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   inset: 0;
   z-index: 3000;
   display: flex;
@@ -1255,6 +1267,10 @@ onBeforeUnmount(() => {
 
 .zoom-layer {
   position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   inset: 0;
   transform-origin: 50% 50%;
   transition: transform 0.22s ease-out;

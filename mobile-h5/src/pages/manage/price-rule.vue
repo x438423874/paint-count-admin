@@ -34,6 +34,14 @@ interface ModelRuleRow {
 const router = useRouter()
 const { shopColumns, refreshShops } = useShopOptions({ includeAll: false })
 
+/** 返回上一页；直接打开/PWA 冷启动无历史时回首页，避免点击无反应 */
+function goBack() {
+  if (window.history.state?.back)
+    history.back()
+  else
+    router.replace('/')
+}
+
 const categories = ref<PaintCategory[]>([])
 const currentShopId = ref('')
 const loading = ref(false)
@@ -506,7 +514,7 @@ onMounted(async () => {
       title="门店元价设置"
 
       left-arrow placeholder safe-area-inset-top fixed
-      @click-left="router.back()"
+      @click-left="goBack()"
     />
 
     <div class="mpr-body" :class="{ 'has-restore': hasBackup }">
