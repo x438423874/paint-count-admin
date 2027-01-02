@@ -37,6 +37,10 @@ export class LlmOcrService {
    *  说明：LLM 原始输出仅依赖图片内容；门店字段映射在 OcrService 按当前 shop 重新进行，
    *  故以 buffer 作为缓存键是语义安全的——重复上传/重试可零成本复用结果。单实例有效，多实例建议换 Redis。 */
   private readonly cache = new Map<string, { value: LlmOcrResult; expires: number }>();
+  /** 是否在识别前自动检测文字方向并转正（默认开启；LLM_OCR_AUTO_ROTATE=false 可关闭） */
+  private readonly autoRotate: boolean;
+  /** 图片方向检测缓存：key=sha256(buffer)，value=顺时针需旋转角度（0/90/180/270） */
+  private readonly rotationCache = new Map<string, 0 | 90 | 180 | 270>();
 
   constructor(private readonly configService: ConfigService) {
     this.apiUrl = this.configService.get<string>('LLM_OCR_API_URL') || 'https://api.minimaxi.com/v1/chat/completions';
@@ -61,7 +65,8 @@ export class LlmOcrService {
     // 0/未配置 = 原样发送。建议 1280~1600 之间取值，需用真实工单照片验证识别质量后再启用。
     this.maxPixelWidth = Number(this.configService.get<string>('LLM_OCR_MAX_WIDTH')) || 0;
     this.fallbackModel = this.configService.get<string>('LLM_OCR_FALLBACK_MODEL') || 'MiniMax-M4';
-    this.logger.log(`OCR配置: apiUrl=${this.apiUrl}, model=${this.model}, ${this.alwaysReason ? `推理=${this.reasoningEffort}` : '推理=关闭'}, fallback=${this.fallbackModel}, timeout=${this.timeoutMs}ms, cacheTtl=${this.cacheTtlMs}ms, maxPixelWidth=${this.maxPixelWidth || '关闭'}`);
+    this.autoRotate = (this.configService.get<string>('LLM_OCR_AUTO_ROTATE') || 'true').toLowerCase() !== 'false';
+    this.logger.log(`OCR配置: apiUrl=${this.apiUrl}, model=${this.model}, ${this.alwaysReason ? `推理=${this.reasoningEffort}` : '推理=关闭'}, fallback=${this.fallbackModel}, timeout=${this.timeoutMs}ms, cacheTtl=${this.cacheTtlMs}ms, maxPixelWidth=${this.maxPixelWidth || '关闭'}, autoRotate=${this.autoRotate ? '开启' : '关闭'}`);
   }
 
   async recognize(imageBuffer: Buffer): Promise<LlmOcrResult> {
@@ -70,6 +75,23 @@ export class LlmOcrService {
     if (cached) {
       this.logger.log('OCR命中内容缓存(免外部调用)');
       return cached;
+    }
+
+    // ⓪ 自动方向校正：倒放/横放的图片直接识别容易漏字错字（如车牌少一位、字段错行），
+    //    先检测文字方向，需要旋转时把副本转正后再识别（不改动落盘原图）
+    let recognitionBuffer = imageBuffer;
+    let rotatedUpfront = false;
+    if (this.autoRotate) {
+      const rotation = await this.detectRotationCached(imageBuffer);
+      if (rotation === 90 || rotation === 180 || rotation === 270) {
+        try {
+          recognitionBuffer = await this.rotateImage(imageBuffer, rotation);
+          rotatedUpfront = true;
+          this.logger.warn(`OCR检测到图片需顺时针旋转${rotation}°，已自动转正后识别`);
+        } catch (e) {
+          this.logger.warn(`OCR自动转正失败，使用原图识别: ${e instanceof Error ? e.message : e}`);
+        }
+      }
     }
 
     // 分阶段识别（成本从低到高）：
@@ -81,7 +103,7 @@ export class LlmOcrService {
 
     // ① 主模型识别（单次，解析失败不重试同输入）
     try {
-      result = await this.callLlm(imageBuffer);
+      result = await this.callLlm(recognitionBuffer);
     } catch (e) {
       lastError = e;
       this.logger.warn(`OCR主模型识别失败: ${e instanceof Error ? e.message : e}，进入兜底流程`);
@@ -91,7 +113,7 @@ export class LlmOcrService {
     if (result && !this.hasBasicInfo(result)) {
       this.logger.warn('OCR未识别到基础信息，主模型重试一次');
       try {
-        const retry = await this.callLlm(imageBuffer);
+        const retry = await this.callLlm(recognitionBuffer);
         if (this.hasBasicInfo(retry)) result = retry;
       } catch (e) {
         this.logger.warn(`OCR主模型重试仍失败: ${e instanceof Error ? e.message : e}`);
@@ -102,7 +124,7 @@ export class LlmOcrService {
     if (!this.hasBasicInfo(result)) {
       this.logger.warn(`OCR主模型未识别到基础信息，改用兜底模型 ${this.fallbackModel}`);
       try {
-        const fallback = await this.callLlm(imageBuffer, this.fallbackModel);
+        const fallback = await this.callLlm(recognitionBuffer, this.fallbackModel);
         if (this.hasBasicInfo(fallback) || !result) {
           this.logger.log('兜底模型识别成功');
           result = fallback;
@@ -112,12 +134,12 @@ export class LlmOcrService {
       }
     }
 
-    // ④ 仍无基础信息：疑似图片横放/倒放（EXIF 缺失时无法自动纠正），检测方向并旋转后重试
-    if (!this.hasBasicInfo(result)) {
-      const rotation = await this.detectTextRotation(imageBuffer);
-      if (rotation) {
+    // ④ 仍无基础信息：前置方向检测未命中或失败时再兜底检测一次，旋转后重试
+    if (!this.hasBasicInfo(result) && !rotatedUpfront) {
+      const rotation = await this.detectTextRotation(recognitionBuffer);
+      if (rotation === 90 || rotation === 180 || rotation === 270) {
         this.logger.warn(`OCR检测到图片需顺时针旋转${rotation}°才正，旋转后重试`);
-        const rotated = await this.rotateImage(imageBuffer, rotation);
+        const rotated = await this.rotateImage(recognitionBuffer, rotation);
         try {
           const rotatedResult = await this.callLlm(rotated, this.fallbackModel);
           if (this.hasBasicInfo(rotatedResult) || !result) {
@@ -270,8 +292,8 @@ export class LlmOcrService {
     }
   }
 
-  /** 判断图片文字方向：顺时针旋转多少度才正（0/90/180/270），失败或已正返回 null */
-  private async detectTextRotation(buffer: Buffer): Promise<90 | 180 | 270 | null> {
+  /** 判断图片文字方向：顺时针旋转多少度才正（0/90/180/270）；失败返回 null */
+  private async detectTextRotation(buffer: Buffer): Promise<0 | 90 | 180 | 270 | null> {
     try {
       const payload = await this.downscaleForOrientation(buffer);
       const base64 = `data:image/jpeg;base64,${payload.toString('base64')}`;
@@ -306,11 +328,27 @@ export class LlmOcrService {
         .trim();
       const parsed = this.parseJsonObject(content);
       const rotation = Number(parsed.rotation);
-      if (rotation === 90 || rotation === 180 || rotation === 270) return rotation;
+      if (rotation === 0 || rotation === 90 || rotation === 180 || rotation === 270) return rotation;
       return null;
     } catch {
       return null;
     }
+  }
+
+  /** 带缓存的方向检测：同一张图多次识别/重试不重复调用模型；检测失败不缓存，留给后续兜底 */
+  private async detectRotationCached(buffer: Buffer): Promise<0 | 90 | 180 | 270 | null> {
+    const key = createHash('sha256').update(buffer).digest('hex');
+    const hit = this.rotationCache.get(key);
+    if (hit !== undefined) return hit;
+    const rotation = await this.detectTextRotation(buffer);
+    if (rotation !== null) {
+      if (this.rotationCache.size > 2000) {
+        const firstKey = this.rotationCache.keys().next().value;
+        if (firstKey) this.rotationCache.delete(firstKey);
+      }
+      this.rotationCache.set(key, rotation);
+    }
+    return rotation;
   }
 
   /** 顺时针旋转图片副本（只影响送识别的副本，不改动落盘原图） */
