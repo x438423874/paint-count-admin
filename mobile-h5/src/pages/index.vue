@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { getStatisticsOverview, getWorkOrderPage, getLatestSettlementMonth } from '@/api/paint'
-import type { StatisticsOverview, PaintWorkOrder, PageResult } from '@/api/types/paint'
+import { getLatestSettlementMonth, getPendingImageStatusCounts, getStatisticsOverview, getWorkOrderPage } from '@/api/paint'
+import type { PageResult, PaintWorkOrder, StatisticsOverview } from '@/api/types/paint'
 import { canAccessPendingImage, canAccessVehicle, canCreateWorkOrder } from '@/utils/permission'
-import { monthInTenure, latestTenureMonth, getMyScopeCached } from '@/utils/tenure'
+import { getMyScopeCached, latestTenureMonth, monthInTenure } from '@/utils/tenure'
 import type { MyScope } from '@/api/paint'
 import { useShopOptions } from '@/composables/useShopOptions'
 import { useUserStore } from '@/stores'
@@ -26,6 +26,8 @@ const shopName = ref('全部门店')
 const recentOrders = ref<PaintWorkOrder[]>([])
 const orderTotal = ref(0)
 const overview = ref<StatisticsOverview | null>(null)
+// 图片池识别失败数量（跨月份统计，不点进图片池也能在首页看到提醒）
+const pendingFailed = ref(0)
 const loading = ref(false)
 const refreshing = ref(false)
 // 四态（V2 P0-2）：分别记录统计 / 最近工单失败，保留上次成功数据，不渲染假 0（F03）
@@ -50,9 +52,12 @@ const canSwitchShop = computed(() => !singleShop.value && shops.value.length > 1
 
 const greeting = computed(() => {
   const h = new Date().getHours()
-  if (h < 6) return '夜深了'
-  if (h < 12) return '上午好'
-  if (h < 18) return '下午好'
+  if (h < 6)
+    return '夜深了'
+  if (h < 12)
+    return '上午好'
+  if (h < 18)
+    return '下午好'
   return '晚上好'
 })
 
@@ -75,22 +80,41 @@ const roleLabel = computed(() => {
     ROLE_VIEWER: '只读用户',
   }
   for (const r of roles) {
-    if (map[r]) return map[r]
+    if (map[r])
+      return map[r]
   }
   return roles[0] || '门店成员'
 })
 
 const monthTag = computed(() => {
   const m = selectedMonth.value
-  if (!m) return ''
+  if (!m)
+    return ''
   const mm = Number(m.split('-')[1])
   return `${mm} 月结算`
 })
 
 const todoTotal = computed(() => {
-  if (!overview.value) return 0
-  return Number(overview.value.pendingOrders || 0) + Number(overview.value.abnormalOrders || 0)
+  const orderTodo = overview.value
+    ? Number(overview.value.pendingOrders || 0) + Number(overview.value.abnormalOrders || 0)
+    : 0
+  return orderTodo + pendingFailed.value
 })
+
+/** 加载图片池识别失败数量（无权限或失败时保持上次结果，不打扰主流程） */
+async function loadPendingFailed() {
+  if (!allowImagePool.value) {
+    pendingFailed.value = 0
+    return
+  }
+  try {
+    const res: any = await getPendingImageStatusCounts(selectedShopId.value || undefined)
+    pendingFailed.value = Number(res?.FAILED || 0)
+  }
+  catch {
+    // 忽略，保留上次值
+  }
+}
 
 async function initDefaultMonth() {
   try {
@@ -129,6 +153,7 @@ async function loadData() {
   ])
   if (seq !== reqSeq)
     return
+  void loadPendingFailed()
 
   if (overviewRes.status === 'fulfilled') {
     overview.value = (overviewRes.value as any as StatisticsOverview) || null
@@ -192,6 +217,10 @@ function goToImagePool() {
   router.push({ name: 'PendingImage' })
 }
 
+function goToPendingFailed() {
+  router.push({ name: 'PendingImage', query: { status: 'FAILED' } })
+}
+
 function goToLog() {
   router.push('/work-order-log')
 }
@@ -202,12 +231,14 @@ function goToProfile() {
 
 // 携带状态筛选跳转工单列表（工单页 onMounted/onActivated 读取该标记）
 function goToOrderListWithStatus(status?: string) {
-  if (status) sessionStorage.setItem('work-order-status-query', status)
+  if (status)
+    sessionStorage.setItem('work-order-status-query', status)
   router.push({ name: 'WorkOrder' })
 }
 
 function formatOrderDate(dateStr?: string) {
-  if (!dateStr) return '-'
+  if (!dateStr)
+    return '-'
   return dateStr.slice(5, 10)
 }
 
@@ -219,10 +250,13 @@ function orderMeta(order: PaintWorkOrder) {
 }
 
 function formatCount(val?: number | string | null) {
-  if (val === undefined || val === null || val === '') return '0'
+  if (val === undefined || val === null || val === '')
+    return '0'
   const num = Number(val)
-  if (Number.isNaN(num)) return '0'
-  if (Number.isInteger(num)) return String(num)
+  if (Number.isNaN(num))
+    return '0'
+  if (Number.isInteger(num))
+    return String(num)
   return num.toFixed(1).replace(/\.0$/, '')
 }
 
@@ -232,6 +266,11 @@ onMounted(async () => {
   initSingleShop()
   await initDefaultMonth()
   loadData()
+})
+
+// 从图片池/其他页面返回首页时刷新失败提醒，避免处理完仍显示旧数量
+onActivated(() => {
+  void loadPendingFailed()
 })
 </script>
 
@@ -254,7 +293,9 @@ onMounted(async () => {
             {{ greeting }}，{{ displayName }}
           </h1>
           <div class="greet-sub">
-            {{ roleLabel }}<template v-if="shopName"> · {{ shopName }}</template>
+            {{ roleLabel }}<template v-if="shopName">
+              · {{ shopName }}
+            </template>
           </div>
         </header>
 
@@ -319,7 +360,7 @@ onMounted(async () => {
         </button>
 
         <!-- 需要处理 -->
-        <template v-if="overview">
+        <template v-if="overview || pendingFailed > 0">
           <div class="cc-sec">
             <h2>
               需要处理
@@ -329,7 +370,22 @@ onMounted(async () => {
 
           <template v-if="todoTotal > 0">
             <button
-              v-if="overview.pendingOrders > 0"
+              v-if="pendingFailed > 0"
+              type="button"
+              class="task"
+              @click="goToPendingFailed"
+            >
+              <span class="task-ico red">
+                <van-icon name="warning-o" size="19" />
+              </span>
+              <span class="task-main">
+                <span class="task-title"><b>{{ pendingFailed }}</b> 张图片识别失败</span>
+                <span class="task-sub">上传的工单图片未识别成功，点击查看并重试</span>
+              </span>
+              <span class="task-go">去处理 <van-icon name="arrow" size="13" /></span>
+            </button>
+            <button
+              v-if="overview && overview.pendingOrders > 0"
               type="button"
               class="task"
               @click="goToOrderListWithStatus('PENDING')"
@@ -344,7 +400,7 @@ onMounted(async () => {
               <span class="task-go">去审核 <van-icon name="arrow" size="13" /></span>
             </button>
             <button
-              v-if="overview.abnormalOrders > 0"
+              v-if="overview && overview.abnormalOrders > 0"
               type="button"
               class="task"
               @click="goToOrderListWithStatus('ABNORMAL')"
@@ -365,7 +421,7 @@ onMounted(async () => {
             </span>
             <span class="task-main">
               <span class="task-title">待办已清空</span>
-              <span class="task-sub">本月没有待审核或异常工单</span>
+              <span class="task-sub">本月没有待审核、异常工单及识别失败图片</span>
             </span>
           </div>
         </template>
@@ -387,6 +443,7 @@ onMounted(async () => {
           <button v-if="allowImagePool" type="button" class="tool" @click="goToImagePool">
             <span class="tool-ico"><van-icon name="photo-o" size="19" /></span>
             图片池
+            <span v-if="pendingFailed > 0" class="tool-badge">{{ pendingFailed }}</span>
           </button>
           <button v-if="allowVehicle" type="button" class="tool" @click="goToVehicle">
             <span class="tool-ico"><van-icon name="logistics" size="19" /></span>
@@ -859,6 +916,7 @@ onMounted(async () => {
 }
 
 .tool {
+  position: relative;
   flex: 1;
   min-width: 0;
   display: flex;
@@ -879,6 +937,23 @@ onMounted(async () => {
   &:active {
     background: var(--color-surface-alt);
   }
+}
+
+.tool-badge {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--signal-danger);
+  color: #fff;
+  font-family: var(--font-number);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
 }
 
 .tool-ico {

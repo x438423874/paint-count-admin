@@ -29,6 +29,8 @@ export class LlmOcrService {
   private readonly alwaysReason: boolean;
   private readonly reasoningEffort: string;
   private readonly timeoutMs: number;
+  /** 推理模型（M4 兜底）单独的超时：推理耗时远高于 M3，沿用 60s 会把正常请求误杀 */
+  private readonly reasoningTimeoutMs: number;
   private readonly cacheTtlMs: number;
   private readonly maxPixelWidth: number;
   /** 主模型识别为空时的兜底模型（默认 M4 推理模型，仅空结果时才调用，控制成本） */
@@ -60,13 +62,14 @@ export class LlmOcrService {
     // M4-low 实测 21~33s、medium 约 60s；默认超时按模型给足余量，也可由 .env 覆盖
     this.timeoutMs = Number(this.configService.get<string>('LLM_OCR_TIMEOUT_MS'))
       || (this.alwaysReason ? 180000 : 60000);
+    this.reasoningTimeoutMs = Number(this.configService.get<string>('LLM_OCR_REASONING_TIMEOUT_MS')) || 180000;
     this.cacheTtlMs = Number(this.configService.get<string>('LLM_OCR_CACHE_TTL_MS')) || 24 * 60 * 60 * 1000;
     // 发送前降采样长边（视觉 token 按图片分辨率计费，缩小长边可显著降低成本）。
     // 0/未配置 = 原样发送。建议 1280~1600 之间取值，需用真实工单照片验证识别质量后再启用。
     this.maxPixelWidth = Number(this.configService.get<string>('LLM_OCR_MAX_WIDTH')) || 0;
     this.fallbackModel = this.configService.get<string>('LLM_OCR_FALLBACK_MODEL') || 'MiniMax-M4';
     this.autoRotate = (this.configService.get<string>('LLM_OCR_AUTO_ROTATE') || 'true').toLowerCase() !== 'false';
-    this.logger.log(`OCR配置: apiUrl=${this.apiUrl}, model=${this.model}, ${this.alwaysReason ? `推理=${this.reasoningEffort}` : '推理=关闭'}, fallback=${this.fallbackModel}, timeout=${this.timeoutMs}ms, cacheTtl=${this.cacheTtlMs}ms, maxPixelWidth=${this.maxPixelWidth || '关闭'}, autoRotate=${this.autoRotate ? '开启' : '关闭'}`);
+    this.logger.log(`OCR配置: apiUrl=${this.apiUrl}, model=${this.model}, ${this.alwaysReason ? `推理=${this.reasoningEffort}` : '推理=关闭'}, fallback=${this.fallbackModel}, timeout=${this.timeoutMs}ms, reasoningTimeout=${this.reasoningTimeoutMs}ms, cacheTtl=${this.cacheTtlMs}ms, maxPixelWidth=${this.maxPixelWidth || '关闭'}, autoRotate=${this.autoRotate ? '开启' : '关闭'}`);
   }
 
   async recognize(imageBuffer: Buffer): Promise<LlmOcrResult> {
@@ -185,7 +188,7 @@ export class LlmOcrService {
     const maxTokens = 500;
 
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), this.timeoutMs);
+    const timeout = setTimeout(() => controller.abort(), useReasoning ? this.reasoningTimeoutMs : this.timeoutMs);
 
     try {
       const response = await fetch(this.apiUrl, {
@@ -298,7 +301,7 @@ export class LlmOcrService {
       const payload = await this.downscaleForOrientation(buffer);
       const base64 = `data:image/jpeg;base64,${payload.toString('base64')}`;
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 30000);
+      const timeout = setTimeout(() => controller.abort(), 15000);
       const response = await fetch(this.apiUrl, {
         method: 'POST',
         headers: {

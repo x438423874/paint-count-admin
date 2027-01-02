@@ -484,6 +484,10 @@ export function retryOcrPendingImage(id: string) {
   return request.post<PaintPendingImage>(`/paint/pending-image/${id}/retry-ocr`, {}, { timeout: 120000 })
 }
 
+export function retryFailedPendingImages(params: { shopId?: string, settlementMonth?: string } = {}) {
+  return request.post<{ total: number, retried: number, skipped: number }>('/paint/pending-image/retry-failed', params, { timeout: 120000 })
+}
+
 export function deletePendingImage(id: string) {
   return request.delete(`/paint/pending-image/${id}`)
 }

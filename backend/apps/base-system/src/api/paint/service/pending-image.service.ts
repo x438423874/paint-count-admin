@@ -42,6 +42,18 @@ export class PendingImageService implements OnApplicationBootstrap {
 
   private readonly userNameCache = new Map<string, string>();
 
+  /**
+   * OCR 任务队列：批量上传时若同时发起几十路「方向检测 + 主模型 + 兜底模型」请求，
+   * 会打满模型接口导致大量 60s 超时（This operation was aborted）被误判为识别失败。
+   * 改为进程内 FIFO 限流（默认并发 2，可用 OCR_QUEUE_CONCURRENCY 调整），
+   * 单张失败不影响队列，逐张稳定识别。
+   */
+  private readonly ocrConcurrency = Math.max(1, Number(process.env.OCR_QUEUE_CONCURRENCY) || 2);
+  private readonly ocrMaxAutoRetry = Math.max(0, Number(process.env.OCR_MAX_AUTO_RETRY) || 1);
+  private readonly ocrQueue: Array<{ pendingId: string; shopId: string; buffer: Buffer; attempt: number }> = [];
+  private readonly ocrQueuedIds = new Set<string>();
+  private activeOcrCount = 0;
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly workOrderLogService: WorkOrderLogService,
@@ -105,16 +117,59 @@ export class PendingImageService implements OnApplicationBootstrap {
     });
 
     // 3. 异步 OCR（不阻塞上传响应，失败仅更新状态，不影响上传成功）
-    void this.processOcr(pending.id, shopId, buffer);
+    this.enqueueOcr(pending.id, shopId, buffer);
 
     return this.findById(pending.id);
   }
 
+  /** 将 OCR 任务放入进程内队列（按 pendingId 去重，避免重复识别同一张图） */
+  private enqueueOcr(pendingId: string, shopId: string, buffer: Buffer, attempt = 0): void {
+    if (this.ocrQueuedIds.has(pendingId)) return;
+    this.ocrQueuedIds.add(pendingId);
+    this.ocrQueue.push({ pendingId, shopId, buffer, attempt });
+    if (this.ocrQueue.length > 1) {
+      this.logger.log(`图片池 OCR 队列: 等待 ${this.ocrQueue.length} 张，进行中 ${this.activeOcrCount}/${this.ocrConcurrency}`);
+    }
+    this.pumpOcrQueue();
+  }
+
+  /** 启动空闲的 OCR worker，直到队列为空或达到并发上限 */
+  private pumpOcrQueue(): void {
+    while (this.activeOcrCount < this.ocrConcurrency && this.ocrQueue.length > 0) {
+      const task = this.ocrQueue.shift()!;
+      this.activeOcrCount++;
+      void this.processOcr(task.pendingId, task.shopId, task.buffer, task.attempt)
+        .catch(() => {})
+        .finally(() => {
+          this.activeOcrCount--;
+          this.ocrQueuedIds.delete(task.pendingId);
+          this.pumpOcrQueue();
+        });
+    }
+  }
+
+  /** 是否为可自动重试的临时错误（超时/网络/限流/服务端 5xx） */
+  private isTransientOcrError(error: unknown): boolean {
+    const msg = error instanceof Error ? error.message : String(error);
+    return /aborted|timeout|超时|fetch failed|network|ECONN|ETIMEDOUT|ENOTFOUND|socket|429|rate.?limit|too many|5\d\d/i.test(msg);
+  }
+
+  /** 把 OCR 异常转成用户可读的失败原因（写入 matchRemark，列表直接展示） */
+  private describeOcrError(error: unknown): string {
+    const msg = error instanceof Error ? error.message : String(error);
+    if (/aborted|timeout|超时/i.test(msg)) return 'OCR 识别失败：模型响应超时，请重试';
+    if (/fetch failed|network|ECONN|ETIMEDOUT|ENOTFOUND|socket|429|rate.?limit|too many|5\d\d/i.test(msg)) {
+      return 'OCR 识别失败：模型服务繁忙，请稍后重试';
+    }
+    if (/JSON|解析/i.test(msg)) return 'OCR 识别失败：返回结果解析失败，请重试';
+    return 'OCR 识别失败，请重试';
+  }
+
   /**
    * 后台异步 OCR：标记 PROCESSING → 识别 → 写入结果 → 自动匹配。
-   * 任何异常都落入 FAILED，保证记录可重试、不会卡死。
+   * 临时错误（超时/网络）自动延迟重试；重试后仍失败或不可重试错误才落 FAILED。
    */
-  private async processOcr(pendingId: string, shopId: string, buffer: Buffer): Promise<void> {
+  private async processOcr(pendingId: string, shopId: string, buffer: Buffer, attempt = 0): Promise<void> {
     try {
       await this.prisma.paintPendingImage.update({
         where: { id: pendingId },
@@ -187,11 +242,20 @@ export class PendingImageService implements OnApplicationBootstrap {
           .catch(() => {});
       }
     } catch (e) {
-      this.logger.warn(`图片池 OCR 失败 pendingId=${pendingId}: ${e instanceof Error ? e.message : e}`);
+      const msg = e instanceof Error ? e.message : String(e);
+      if (this.isTransientOcrError(e) && attempt < this.ocrMaxAutoRetry) {
+        this.logger.warn(`图片池 OCR 临时失败，稍后自动重试(${attempt + 1}/${this.ocrMaxAutoRetry}) pendingId=${pendingId}: ${msg}`);
+        setTimeout(() => {
+          this.enqueueOcr(pendingId, shopId, buffer, attempt + 1);
+        }, 5000 * (attempt + 1));
+        return;
+      }
+      const remark = this.describeOcrError(e);
+      this.logger.warn(`图片池 OCR 失败 pendingId=${pendingId}: ${msg}`);
       await this.prisma.paintPendingImage
         .update({
           where: { id: pendingId },
-          data: { ocrStatus: OcrStatus.FAILED, status: PendingImageStatus.FAILED, matchRemark: 'OCR 识别失败' },
+          data: { ocrStatus: OcrStatus.FAILED, status: PendingImageStatus.FAILED, matchRemark: remark },
         })
         .catch(() => {});
     }
@@ -836,8 +900,39 @@ export class PendingImageService implements OnApplicationBootstrap {
       data: { ocrStatus: OcrStatus.PROCESSING, status: PendingImageStatus.PENDING, matchRemark: 'OCR 重试中' },
     });
 
-    void this.processOcr(pendingId, pending.shopId, buffer);
+    this.enqueueOcr(pendingId, pending.shopId, buffer);
     return { id: pendingId };
+  }
+
+  /** 批量重试识别失败的图片（按当前数据权限/门店/月份范围） */
+  async retryFailed(params: { shopId?: string; settlementMonth?: string; accessibleShopIds?: string[] | null }) {
+    const where: Prisma.PaintPendingImageWhereInput = { status: PendingImageStatus.FAILED };
+    if (params.shopId) {
+      where.shopId = params.shopId;
+    } else if (params.accessibleShopIds !== null && params.accessibleShopIds !== undefined) {
+      if (params.accessibleShopIds.length === 0) return { total: 0, retried: 0, skipped: 0 };
+      where.shopId = { in: params.accessibleShopIds };
+    }
+    if (params.settlementMonth) where.settlementMonth = params.settlementMonth;
+
+    const failed = await this.prisma.paintPendingImage.findMany({
+      where,
+      select: { id: true },
+      orderBy: { createdAt: 'asc' },
+      take: 200,
+    });
+    let retried = 0;
+    let skipped = 0;
+    for (const item of failed) {
+      try {
+        await this.retryOcr(item.id);
+        retried++;
+      } catch {
+        skipped++;
+      }
+    }
+    if (retried > 0) this.logger.log(`图片池批量重试失败图片: 提交 ${retried} 张，跳过 ${skipped} 张`);
+    return { total: failed.length, retried, skipped };
   }
 
   /**
@@ -857,7 +952,7 @@ export class PendingImageService implements OnApplicationBootstrap {
       for (const s of stuck) {
         try {
           const buffer = await this.readPendingBuffer(s.url);
-          void this.processOcr(s.id, s.shopId, buffer);
+          this.enqueueOcr(s.id, s.shopId, buffer);
         } catch {
           // 文件缺失则标记为失败，避免反复重试
           await this.prisma.paintPendingImage

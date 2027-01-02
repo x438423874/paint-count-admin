@@ -298,6 +298,26 @@ export class PendingImageController {
     return ApiRes.success(data);
   }
 
+  /** 批量重试所有识别失败的图片（按当前数据权限 / 门店 / 月份范围） */
+  @Post('retry-failed')
+  @UsePermissions({ resource: 'paint:pending-image', action: 'retry' })
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: '批量重试识别失败的图片' })
+  async retryFailed(
+    @Body('shopId') shopId: string | undefined,
+    @Body('settlementMonth') settlementMonth: string | undefined,
+    @Req() request: AuthenticatedRequest,
+  ) {
+    if (shopId) await this.userShopService.assertShopAccess(request.user.uid, shopId);
+    const accessibleShopIds = await this.userShopService.getAccessibleShopIds(request.user.uid);
+    const data = await this.pendingImageService.retryFailed({
+      shopId: shopId || undefined,
+      settlementMonth: settlementMonth || undefined,
+      accessibleShopIds,
+    });
+    return ApiRes.success(data);
+  }
+
   /** 重新 OCR */
   @Post(':id/retry-ocr')
   @UsePermissions({ resource: 'paint:pending-image', action: 'retry' })

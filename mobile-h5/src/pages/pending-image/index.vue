@@ -9,6 +9,7 @@ import {
   getPendingImageStatusCounts,
   getWorkOrderPage,
   manualMatchPendingImage,
+  retryFailedPendingImages,
   retryOcrPendingImage,
   uploadPendingImage,
 } from '@/api/paint'
@@ -49,6 +50,9 @@ const loadFailed = ref(false)
 const loadError = ref('')
 
 const counts = reactive<PendingImageStatusCounts>({ PENDING: 0, MATCHED: 0, NEEDS_REVIEW: 0, MANUAL: 0, FAILED: 0, total: 0 })
+const failedCount = computed(() => Number(counts.FAILED || 0))
+const reviewCount = computed(() => Number(counts.NEEDS_REVIEW || 0))
+const retryingAll = ref(false)
 
 const statusOptions: { label: string, value: PendingImageStatus | '' }[] = [
   { label: '全部', value: '' },
@@ -116,49 +120,64 @@ function ocrFilledCount(item: PaintPendingImage) {
 // 轮询：存在“识别中”卡片时，每 3s 原地刷新状态（保留滚动位置），全部完成自动停止
 let pollTimer: ReturnType<typeof setInterval> | null = null
 const hasRecognizing = computed(() => list.value.some(it => ocrState(it) === 'processing'))
+const processingCount = computed(() => list.value.filter(it => ocrState(it) === 'processing').length)
+// 记录本轮是否出现过“识别中”，用于识别完成后给出结果提示
+let wasRecognizing = false
+
+/** 识别全部结束后的结果提示（失败数量来自最新计数） */
+function onRecognizeFinished() {
+  if (failedCount.value > 0) {
+    showNotify({ type: 'warning', message: `识别完成，有 ${failedCount.value} 张识别失败，请查看并重试`, duration: 4000 })
+  }
+  else {
+    showNotify({ type: 'success', message: '图片识别完成' })
+  }
+}
 
 async function pollStatuses() {
   try {
+    // 关键：轮询固定拉第 1 页（覆盖已加载的全部卡片），不能用 current（它是“下一页”页码，
+    // 之前误用 current 导致轮询永远拉空页、识别中的卡片永不更新、还无限轮询）
+    const pollSize = Math.max(size, list.value.length || size)
     const res: any = await getPendingImagePage({
-      current: current.value,
-      size,
+      current: 1,
+      size: pollSize,
       shopId: selectedShopId.value || undefined,
       settlementMonth: selectedMonth.value || undefined,
       status: (selectedStatus.value || undefined) as any,
       keyword: keyword.value || undefined,
     })
     const records = (res?.records || []) as PaintPendingImage[]
-    const map = new Map(records.map(r => [r.id, r]))
-    for (const it of list.value) {
-      const upd = map.get(it.id)
-      if (upd) {
-        it.ocrStatus = upd.ocrStatus
-        it.status = upd.status
-        it.ocrOrderNo = upd.ocrOrderNo
-        it.ocrPlateNumber = upd.ocrPlateNumber
-        it.ocrCarModel = upd.ocrCarModel
-        it.matchedOrderId = upd.matchedOrderId
-        it.matchRemark = upd.matchRemark
-        it.order = upd.order
-      }
-    }
+    const total = Number(res?.total || 0)
+    list.value = records
+    // 已识别并自动归类/建单的图片会从图片池删除，直接用最新记录替换列表即可同步移除；
+    // 重新对齐下一页页码，后续上滑加载用去重避免与已加载记录重复
+    current.value = Math.floor(records.length / size) + 1
+    finished.value = records.length >= total || records.length < pollSize
   }
   catch {
     // 轮询失败忽略，下一轮继续
   }
   await loadCounts()
-  if (!hasRecognizing.value)
+  if (!hasRecognizing.value) {
     stopPolling()
+    if (wasRecognizing) {
+      wasRecognizing = false
+      onRecognizeFinished()
+    }
+  }
 }
 
 function startPollingIfNeeded() {
   // 页面不可见时暂停轮询，回到前台再继续
   if (typeof document !== 'undefined' && document.hidden)
     return
-  if (hasRecognizing.value && !pollTimer) {
-    pollTimer = setInterval(pollStatuses, 3000)
+  if (hasRecognizing.value) {
+    wasRecognizing = true
+    if (!pollTimer)
+      pollTimer = setInterval(pollStatuses, 3000)
   }
-  else if (!hasRecognizing.value && pollTimer) {
+  else if (pollTimer) {
     stopPolling()
   }
 }
@@ -229,7 +248,9 @@ async function loadData(reset = false) {
     if (token !== loadToken)
       return // 已有更新的请求，丢弃本次过期结果
     const records = res?.records || []
-    list.value.push(...records)
+    const existingIds = new Set(list.value.map((it: PaintPendingImage) => it.id))
+    const freshRecords = records.filter((r: PaintPendingImage) => !existingIds.has(r.id))
+    list.value.push(...freshRecords)
     if (list.value.length >= (res?.total || 0) || records.length === 0) {
       finished.value = true
     }
@@ -299,6 +320,49 @@ function setStatus(idx: number) {
     return
   activeStatus.value = idx
   onStatusChange(idx)
+}
+
+/** 按状态值切换页签（顶部提醒条 / 首页任务跳转用） */
+function jumpToStatus(status: PendingImageStatus | '') {
+  const idx = statusOptions.findIndex(o => o.value === status)
+  if (idx >= 0)
+    setStatus(idx)
+}
+
+/** 一键重试全部识别失败的图片 */
+async function onRetryAllFailed() {
+  if (!canPending('retry')) {
+    showNotify({ type: 'warning', message: '无重试识别权限' })
+    return
+  }
+  if (retryingAll.value)
+    return
+  retryingAll.value = true
+  try {
+    const res: any = await retryFailedPendingImages({
+      shopId: selectedShopId.value || undefined,
+      settlementMonth: selectedMonth.value || undefined,
+    })
+    const retried = Number(res?.retried || 0)
+    if (retried > 0) {
+      showNotify({ type: 'success', message: `已提交 ${retried} 张重新识别，正在后台处理…` })
+      // 重试后状态变为“识别中”，失败页签会清空；切到全部页签可直接看到识别进度
+      if (selectedStatus.value === 'FAILED')
+        jumpToStatus('')
+      else
+        onRefresh()
+    }
+    else {
+      showNotify({ type: 'primary', message: '暂无识别失败的图片' })
+      onRefresh()
+    }
+  }
+  catch (e: any) {
+    showNotify({ type: 'danger', message: e?.message || '批量重试失败' })
+  }
+  finally {
+    retryingAll.value = false
+  }
 }
 
 function onSearch() {
@@ -718,6 +782,12 @@ function openOrigin(item: PaintPendingImage) {
 }
 
 onMounted(async () => {
+  const route = useRoute()
+  const queryStatus = String(route.query.status || '')
+  if (queryStatus && statusOptions.some(o => o.value === queryStatus)) {
+    selectedStatus.value = queryStatus as PendingImageStatus
+    activeStatus.value = statusOptions.findIndex(o => o.value === queryStatus)
+  }
   const shops = await ensureShops()
   // 仅绑定 1 个门店时自动选中（沿用原 loadShops 副作用）
   if (shops.length === 1 && !selectedShopId.value)
@@ -797,6 +867,49 @@ onUnmounted(() => {
       {{ !selectedShopId ? '请先选择门店' : '请先选择结算月份' }}后再上传图片
     </p>
 
+    <!-- 识别异常提醒：不点进图片池也能第一时间知道有失败/待确认 -->
+    <div
+      v-if="failedCount > 0 && selectedStatus !== 'FAILED'"
+      class="alert-banner danger"
+      role="button"
+      tabindex="0"
+      @click="jumpToStatus('FAILED')"
+    >
+      <span class="alert-ico"><van-icon name="warning-o" size="18" /></span>
+      <span class="alert-main">
+        <b>有 {{ failedCount }} 张图片识别失败</b>
+        <span>未生成工单，需重试识别或手动修正</span>
+      </span>
+      <button
+        v-if="canPending('retry')"
+        type="button"
+        class="alert-btn"
+        :disabled="retryingAll"
+        @click.stop="onRetryAllFailed"
+      >
+        {{ retryingAll ? '提交中…' : '全部重试' }}
+      </button>
+      <van-icon name="arrow" size="14" class="alert-arrow" />
+    </div>
+    <div
+      v-if="reviewCount > 0 && selectedStatus !== 'NEEDS_REVIEW'"
+      class="alert-banner info"
+      role="button"
+      tabindex="0"
+      @click="jumpToStatus('NEEDS_REVIEW')"
+    >
+      <span class="alert-ico"><van-icon name="info-o" size="18" /></span>
+      <span class="alert-main">
+        <b>有 {{ reviewCount }} 张图片待确认归类</b>
+        <span>命中多个候选工单，需人工确认</span>
+      </span>
+      <van-icon name="arrow" size="14" class="alert-arrow" />
+    </div>
+    <div v-if="processingCount > 0" class="recognize-strip">
+      <van-loading size="14" />
+      <span>正在识别 {{ processingCount }} 张图片，完成后自动更新…</span>
+    </div>
+
     <!-- 状态页签（带计数） -->
     <div class="tabs-wrap">
       <div class="cc-tabs">
@@ -808,7 +921,7 @@ onUnmounted(() => {
           :class="{ on: activeStatus === index }"
           @click="setStatus(index)"
         >
-          {{ item.label }}<span class="n">{{ tabStat[item.value] || 0 }}</span>
+          {{ item.label }}<span class="n" :class="{ danger: item.value === 'FAILED' && failedCount > 0, warn: item.value === 'NEEDS_REVIEW' && reviewCount > 0 }">{{ tabStat[item.value] || 0 }}</span>
         </button>
       </div>
     </div>
@@ -868,8 +981,8 @@ onUnmounted(() => {
                 <span v-if="item.ocrCarModel">{{ item.ocrCarModel }}</span>
                 <span>基础资料 {{ ocrFilledCount(item) }} 项</span>
               </div>
-              <div v-if="item.matchRemark" class="img-remark">
-                {{ item.matchRemark }}
+              <div v-if="item.matchRemark || ocrState(item) === 'failed'" class="img-remark" :class="{ danger: ocrState(item) === 'failed' }">
+                {{ item.matchRemark || 'OCR 识别失败，请点击下方「重试识别」' }}
               </div>
               <div v-if="item.matchedOrderId && item.order" class="img-matched">
                 已归类：{{ item.order.orderNo || item.order.plateNumber || item.order.id }}
@@ -1195,6 +1308,90 @@ onUnmounted(() => {
   color: var(--text-secondary);
 }
 
+.alert-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 13px;
+  cursor: pointer;
+
+  &.danger {
+    background: var(--signal-danger-bg);
+    border: 1px solid rgba(220, 38, 38, 0.18);
+    color: var(--signal-danger-text);
+  }
+
+  &.info {
+    background: var(--signal-action-bg);
+    border: 1px solid rgba(21, 94, 239, 0.16);
+    color: var(--signal-action-press);
+  }
+
+  .alert-ico {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .alert-main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+
+    b {
+      font-size: 13px;
+      font-weight: 700;
+      line-height: 1.35;
+    }
+
+    span {
+      font-size: 11.5px;
+      opacity: 0.82;
+      line-height: 1.35;
+    }
+  }
+
+  .alert-btn {
+    flex: none;
+    height: 30px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 8px;
+    background: var(--signal-danger);
+    color: #fff;
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+
+    &:disabled {
+      opacity: 0.6;
+    }
+  }
+
+  .alert-arrow {
+    flex: none;
+    opacity: 0.7;
+  }
+}
+
+.recognize-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: var(--signal-action-bg);
+  color: var(--signal-action-press);
+  font-size: 12px;
+}
+
 .tabs-wrap {
   position: sticky;
   top: 0;
@@ -1205,6 +1402,16 @@ onUnmounted(() => {
 
   .cc-tabs {
     padding: 0 4px;
+  }
+
+  :deep(.cc-tab .n.danger) {
+    background: var(--signal-danger-bg) !important;
+    color: var(--signal-danger-text) !important;
+  }
+
+  :deep(.cc-tab .n.warn) {
+    background: var(--signal-pending-bg) !important;
+    color: var(--signal-pending-text) !important;
   }
 }
 
@@ -1338,6 +1545,14 @@ onUnmounted(() => {
   font-size: 12px;
   line-height: 1.45;
   color: var(--signal-pending-text);
+
+  &.danger {
+    padding: 5px 8px;
+    border-radius: 8px;
+    background: var(--signal-danger-bg);
+    color: var(--signal-danger-text);
+    font-weight: 500;
+  }
 }
 
 .img-matched {
