@@ -7,8 +7,10 @@ import { showToast } from 'vant'
 
 import type { EnhancedRouteLocation } from './types'
 import { useRouteCacheStore, useUserStore } from '@/stores'
+import { clearLocalSession } from '@/stores/modules/user'
 
-import { clearToken, isLogin, isTokenExpired } from '@/utils/auth'
+import { clearToken, getRefreshToken, isLogin, isTokenExpired } from '@/utils/auth'
+import { refreshAccessToken } from '@/utils/token-refresh'
 import { ensureMyPerms, hasPerm, isPermsReady, isSuperAdmin } from '@/utils/permission'
 import setPageTitle from '@/utils/set-page-title'
 
@@ -58,9 +60,37 @@ router.beforeEach(async (to: EnhancedRouteLocation) => {
   // Set page title
   setPageTitle(to.name)
 
-  if (isLogin() && !isTokenExpired()) {
-    if (!userStore.userInfo?.uid)
-      await userStore.info()
+  let authenticated = isLogin() && !isTokenExpired()
+
+  // access token 已过期（默认 30 分钟）但 refresh token 仍有效（默认 7 天）时先尝试续期：
+  // 以前这里直接 clearToken 跳登录页，导致空闲半小时后再打开/切页就被踢出登录
+  if (!authenticated && getRefreshToken()) {
+    const result = await refreshAccessToken()
+    if (result === 'ok') {
+      authenticated = true
+    }
+    else if (result === 'invalid') {
+      clearToken()
+      clearLocalSession()
+    }
+    else {
+      // 网络异常/服务临时不可用：保留登录态，不踢回登录页；放行本次导航，接口层会再次尝试续期
+      showToast({ message: '网络异常，稍后会自动重试', forbidClick: true })
+      return true
+    }
+  }
+
+  if (authenticated) {
+    if (!userStore.userInfo?.uid) {
+      try {
+        await userStore.info()
+      }
+      catch {
+        // 401 已由请求拦截器清理并跳转登录；网络异常保留登录态，页面自行重试
+        if (!isLogin())
+          return
+      }
+    }
 
     // 每次已登录导航都确保权限点已就绪：刷新后本地已持久化 userInfo 时不会重新走 info()，
     // 必须在这里补拉 my-perms，否则权限判断会退回角色码（管理端改权限后 H5 不生效）

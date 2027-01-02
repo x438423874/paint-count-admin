@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import type { LoginData, UserState } from '@/api/user'
-import { clearToken, getRefreshToken, setRefreshToken, setToken } from '@/utils/auth'
+import { clearLoginCredential, clearToken, getRefreshToken, setRefreshToken, setToken } from '@/utils/auth'
 import {
   getUserInfo,
   login as userLogin,
@@ -10,7 +10,6 @@ import useDictStore from './dict'
 import useRouteCacheStore from './routeCache'
 import { resetScopeCache } from '@/utils/tenure'
 import { resetPermsCache } from '@/utils/permission'
-import { clearLoginCredential } from '@/utils/auth'
 
 const InitUserInfo: UserState = {
   uid: 0,
@@ -40,24 +39,18 @@ export const useUserStore = defineStore('user', () => {
     }
   }
 
-  const info = async () => {
-    try {
-      const data = await getUserInfo()
-      setInfo({
-        uid: data.userId as any,
-        userId: data.userId,
-        username: data.userName || data.username,
-        nickname: data.userName || data.username || data.nickname,
-        roles: data.roles || [],
-      })
-      // 用户信息就绪后拉取权限点集合并等待完成（登录/刷新统一入口；动态 import 避免循环依赖）
-      const { fetchMyPerms } = await import('@/utils/permission')
-      await fetchMyPerms()
-    }
-    catch (error) {
-      clearToken()
-      throw error
-    }
+  async function info() {
+    const data = await getUserInfo()
+    setInfo({
+      uid: data.userId as any,
+      userId: data.userId,
+      username: data.userName || data.username,
+      nickname: data.userName || data.username || data.nickname,
+      roles: data.roles || [],
+    })
+    // 用户信息就绪后拉取权限点集合并等待完成（登录/刷新统一入口；动态 import 避免循环依赖）
+    const { fetchMyPerms } = await import('@/utils/permission')
+    await fetchMyPerms()
   }
 
   const logout = async () => {
