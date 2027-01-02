@@ -307,6 +307,31 @@ const editShopPriceCfg = computed<Record<string, any>>(() => {
   try { return raw ? JSON.parse(raw) : {} } catch { return {} }
 })
 const editAllowVinSuffixPlate = computed(() => Boolean(editShopPriceCfg.value.allowVinSuffixPlate))
+/** 当前工单是否可展示产值金额（仅超管且门店元价开启显示产值） */
+const canShowDetailAmount = computed(() => {
+  if (!order.value)
+    return false
+  return canViewShopAmount(order.value.shopId, shops.value)
+})
+/**
+ * 单个部位产值金额文案：
+ *  - 查看态优先用后端落库的 amount，缺失时按当前门店元价实时预览
+ *  - 编辑态按当前元价实时预览（数量为 0 不显示）
+ * 无权限/门店未开启显示产值时返回空串
+ */
+function itemAmountText(item: any, editing = false): string {
+  if (!canShowDetailAmount.value)
+    return ''
+  if (!editing && item?.amount !== null && item?.amount !== undefined && item?.amount !== '') {
+    return formatMoney(item.amount)
+  }
+  const cfg = editShopPriceCfg.value
+  if (!cfg?.enabled)
+    return ''
+  if (editing && Number(item?.quantity) <= 0)
+    return ''
+  return formatMoney(previewItemsAmount(cfg, [item], editing ? editForm.carModel : order.value?.carModel))
+}
 const editStandards = ref<PaintStandard[]>([])
 /** 正在进行的部位标准加载任务：编辑态加载中点「添加部位」时等它结束再自动打开 */
 let standardsLoadTask: Promise<void> | null = null
@@ -2153,6 +2178,7 @@ onMounted(async () => {
                 对照照片核对
               </button>
               <span class="sec-hint">部位 {{ viewPartCount }}</span>
+              <span v-if="detailAmountText" class="sec-sum sec-amount">{{ detailAmountText }}</span>
             </div>
           </div>
           <div v-if="order.items && order.items.length" class="cc-list-card item-list">
@@ -2165,7 +2191,10 @@ onMounted(async () => {
                   <span v-if="item.specialPaint?.name" class="sp">{{ viewSpecialPaintText(item) }}</span>
                 </span>
               </div>
-              <span class="v-item-count"><b>{{ Number(item.paintCount) }}</b><small>幅</small></span>
+              <div class="v-item-right">
+                <span class="v-item-count"><b>{{ Number(item.paintCount) }}</b><small>幅</small></span>
+                <span v-if="itemAmountText(item)" class="v-item-amount">{{ itemAmountText(item) }}</span>
+              </div>
             </div>
           </div>
           <AppEmpty v-else description="暂无喷漆项目" icon="notes-o" />
@@ -2177,6 +2206,7 @@ onMounted(async () => {
             <h2>
               喷漆项目<span class="cnt">{{ editForm.items.length }}</span>
               <span class="sec-sum">合计 {{ formatAutoPaintCount(editTotalPaintCount, editForm.items.some(i => i.specialPaintId)) }} 幅</span>
+              <span v-if="detailAmountText" class="sec-sum sec-amount">{{ detailAmountText }}</span>
             </h2>
           </div>
           <div v-if="editForm.items.length" class="edit-items">
@@ -2251,6 +2281,11 @@ onMounted(async () => {
                     <em>+{{ editItemNewPartAddition(item) }}</em>
                   </button>
                 </template>
+              </div>
+
+              <div v-if="itemAmountText(item, true)" class="ei-amount">
+                <span>产值</span>
+                <b>{{ itemAmountText(item, true) }}</b>
               </div>
 
               <div v-if="showEditItemFoot(item)" class="ei-foot">
@@ -3291,6 +3326,14 @@ onMounted(async () => {
   white-space: nowrap;
 }
 
+/* 喷漆部位区域的产值合计（仅超管且门店开启显示产值时出现） */
+.sec-amount {
+  color: var(--color-primary, #1989fa);
+  font-family: var(--font-number);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
 .more-btn-text {
   display: inline-flex;
   align-items: center;
@@ -3395,6 +3438,15 @@ onMounted(async () => {
   }
 }
 
+.v-item-right {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  white-space: nowrap;
+}
+
 .v-item-count {
   flex: none;
   white-space: nowrap;
@@ -3412,6 +3464,14 @@ onMounted(async () => {
     font-size: 12px;
     color: var(--text-secondary);
   }
+}
+
+.v-item-amount {
+  font-family: var(--font-number);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-primary, #1989fa);
 }
 
 /* 编辑态项目卡：部位 + 幅数结果在头部，数量/新件参数行，特殊漆/算式在脚部 */
@@ -3480,6 +3540,26 @@ onMounted(async () => {
   display: flex;
   align-items: center;
   gap: 6px;
+}
+
+/* 编辑态单个部位产值 */
+.ei-amount {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--neutral-100);
+  font-size: 12px;
+  color: var(--text-secondary);
+
+  b {
+    font-family: var(--font-number);
+    font-size: 13px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: var(--color-primary, #1989fa);
+  }
 }
 
 .ei-idx {
