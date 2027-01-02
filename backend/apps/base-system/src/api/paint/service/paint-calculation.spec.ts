@@ -8,6 +8,8 @@ import {
   shouldMigrateSettlementMonth,
   generateMergeGroupId,
   isDuplicateOrderNo,
+  clampText,
+  sanitizePhoneNumber,
 } from './paint-calculation';
 
 describe('paint-calculation', () => {
@@ -204,6 +206,38 @@ describe('paint-calculation', () => {
 
     it('去除前后空格后比较', () => {
       expect(isDuplicateOrderNo('  P202606170001  ', 'P202606170001')).toBe(true);
+    });
+  });
+
+  describe('sanitizePhoneNumber', () => {
+    it('提取 11 位手机号（兼容 +86 与分隔符）', () => {
+      expect(sanitizePhoneNumber('+86 138-0013-8000')).toBe('13800138000');
+    });
+
+    it('保留区号固话纯数字', () => {
+      expect(sanitizePhoneNumber('0757-8888 8888')).toBe('075788888888');
+    });
+
+    it('多号码拼接的超长乱码视为不可信返回空串', () => {
+      expect(sanitizePhoneNumber('075700000000/781983399')).toBe('');
+      expect(sanitizePhoneNumber('0757000000007819983399')).toBe('');
+    });
+
+    it('空值与占位符返回空串', () => {
+      expect(sanitizePhoneNumber(null)).toBe('');
+      expect(sanitizePhoneNumber('  ')).toBe('');
+    });
+  });
+
+  describe('clampText', () => {
+    it('超长文本按列宽截断', () => {
+      expect(clampText('abcdef', 3)).toBe('abc');
+    });
+
+    it('未超长与空值保持原样', () => {
+      expect(clampText('ab', 3)).toBe('ab');
+      expect(clampText(null, 3)).toBeNull();
+      expect(clampText(undefined, 3)).toBeUndefined();
     });
   });
 });

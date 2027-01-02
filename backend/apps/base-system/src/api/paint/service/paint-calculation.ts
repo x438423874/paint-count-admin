@@ -331,6 +331,33 @@ export function normalizePlateNumber(plate?: string | null): string {
     .toUpperCase();
 }
 
+/** 文本截断到指定长度（null/undefined 原样返回），避免超出数据库列宽导致写库失败 */
+export function clampText<T extends string | null | undefined>(value: T, max: number): T {
+  if (value === null || value === undefined) return value;
+  const s = String(value);
+  return (s.length > max ? s.slice(0, max) : s) as T;
+}
+
+/**
+ * 清洗电话号码，结果长度不超过 20（车辆/工单 phone 列 VarChar(20)）：
+ *  - 全角转半角，去掉空白/括号/连字符
+ *  - 优先提取 11 位手机号（兼容 +86 前缀）
+ *  - 其次保留 7~13 位纯数字（含区号固话）
+ *  - 多号码拼接或明显乱码（如 0757000000007819983399）视为不可信，返回空串
+ */
+export function sanitizePhoneNumber(value?: string | null): string {
+  if (!value) return '';
+  const p = value
+    .replace(/[\uFF01-\uFF5E]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
+    .replace(/[\s\-()（）]/g, '');
+  if (!p) return '';
+  const mobile = p.match(/1[3-9]\d{9}/);
+  if (mobile) return mobile[0];
+  const digits = p.replace(/[^\d]/g, '');
+  if (digits.length >= 7 && digits.length <= 13) return digits;
+  return '';
+}
+
 /** 月份字符串是否为合法 yyyy-MM */
 export function isValidMonthString(value: unknown): value is string {
   if (typeof value !== 'string') return false;

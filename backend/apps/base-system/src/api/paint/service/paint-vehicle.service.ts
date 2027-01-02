@@ -6,7 +6,7 @@ import { PrismaService } from '@lib/shared/prisma/prisma.service';
 
 import { CreateVehicleDto, UpdateVehicleDto, PageVehicleDto, UpsertVehicleByPlateDto } from '../vehicle/dto/vehicle.dto';
 
-import { normalizePlateNumber, toPaintCents } from './paint-calculation';
+import { clampText, normalizePlateNumber, sanitizePhoneNumber, toPaintCents } from './paint-calculation';
 
 /** 车辆主数据中可由工单回写的字段 */
 export type VehicleFieldKey = 'vin' | 'carModel' | 'brand' | 'customerName' | 'phone' | 'contactPerson';
@@ -304,6 +304,16 @@ export class PaintVehicleService {
     const plate = PaintVehicleService.normalizePlate(dto.plateNumber);
     if (!plate) throw new BadRequestException('车牌号不能为空');
 
+    // 按列宽截断并清洗电话（OCR 可能把多个号码拼成超长字符串，超出 VarChar(20) 会直接写库失败）
+    const clean = {
+      vin: clampText((dto.vin || '').trim(), 30) || undefined,
+      carModel: clampText((dto.carModel || '').trim(), 100) || undefined,
+      brand: clampText((dto.brand || '').trim(), 50) || undefined,
+      customerName: clampText((dto.customerName || '').trim(), 50) || undefined,
+      phone: clampText(sanitizePhoneNumber(dto.phone), 20) || undefined,
+      contactPerson: clampText((dto.contactPerson || '').trim(), 50) || undefined,
+    };
+
     // 先查找已有车辆，以便做智能合并（优先更完整的值）
     const existing = await tx.paintVehicle.findUnique({ where: { plateNumber: plate } });
 
@@ -355,31 +365,31 @@ export class PaintVehicleService {
     const preserveAttributes = existing != null && options?.preserveAttributesIfExisting === true;
     if (existing) {
       if (!preserveAttributes) {
-        const v = resolveField('carModel', existing.carModel, dto.carModel, smartUpdate); if (v) updateData.carModel = v;
-        const b = resolveField('brand', existing.brand, dto.brand, smartUpdate); if (b) updateData.brand = b;
-        const vi = resolveField('vin', existing.vin, dto.vin, fillIfEmpty); if (vi) updateData.vin = vi;
-        const cn = resolveField('customerName', existing.customerName, dto.customerName, fillIfEmpty); if (cn) updateData.customerName = cn;
-        const ph = resolveField('phone', existing.phone, dto.phone, fillIfEmpty); if (ph) updateData.phone = ph;
-        const cp = resolveField('contactPerson', existing.contactPerson, dto.contactPerson, fillIfEmpty); if (cp) updateData.contactPerson = cp;
+        const v = resolveField('carModel', existing.carModel, clean.carModel, smartUpdate); if (v) updateData.carModel = v;
+        const b = resolveField('brand', existing.brand, clean.brand, smartUpdate); if (b) updateData.brand = b;
+        const vi = resolveField('vin', existing.vin, clean.vin, fillIfEmpty); if (vi) updateData.vin = vi;
+        const cn = resolveField('customerName', existing.customerName, clean.customerName, fillIfEmpty); if (cn) updateData.customerName = cn;
+        const ph = resolveField('phone', existing.phone, clean.phone, fillIfEmpty); if (ph) updateData.phone = ph;
+        const cp = resolveField('contactPerson', existing.contactPerson, clean.contactPerson, fillIfEmpty); if (cp) updateData.contactPerson = cp;
       }
     } else {
       // 新建车辆：所有非空字段都写入
-      if (dto.carModel?.trim()) updateData.carModel = dto.carModel.trim();
-      if (dto.brand?.trim()) updateData.brand = dto.brand.trim();
-      if (dto.vin?.trim()) updateData.vin = dto.vin.trim();
-      if (dto.customerName?.trim()) updateData.customerName = dto.customerName.trim();
-      if (dto.phone?.trim()) updateData.phone = dto.phone.trim();
-      if (dto.contactPerson?.trim()) updateData.contactPerson = dto.contactPerson.trim();
+      if (clean.carModel) updateData.carModel = clean.carModel;
+      if (clean.brand) updateData.brand = clean.brand;
+      if (clean.vin) updateData.vin = clean.vin;
+      if (clean.customerName) updateData.customerName = clean.customerName;
+      if (clean.phone) updateData.phone = clean.phone;
+      if (clean.contactPerson) updateData.contactPerson = clean.contactPerson;
     }
 
     const createData: Prisma.PaintVehicleCreateInput = {
       plateNumber: plate,
-      vin: dto.vin?.trim() || null,
-      carModel: dto.carModel?.trim() || '',
-      brand: dto.brand?.trim() || null,
-      customerName: dto.customerName?.trim() || '',
-      phone: dto.phone?.trim() || null,
-      contactPerson: dto.contactPerson?.trim() || null,
+      vin: clean.vin || null,
+      carModel: clean.carModel || '',
+      brand: clean.brand || null,
+      customerName: clean.customerName || '',
+      phone: clean.phone || null,
+      contactPerson: clean.contactPerson || null,
       lastOrderAt: orderDate || new Date(),
       lastShopId: shopId,
     };

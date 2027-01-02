@@ -16,10 +16,12 @@ import { SealService } from '../seal/seal.service';
 import { OcrService } from './ocr.service';
 import { correctOrderNo, OrderNoRule } from './order-no-corrector';
 import {
+  clampText,
   isValidMonthString,
   monthFromDate,
   normalizePlateNumber,
   resolveOrderSettlementMonth,
+  sanitizePhoneNumber,
 } from './paint-calculation';
 import { PaintImageService } from './paint-image.service';
 import { PaintVehicleService } from './paint-vehicle.service';
@@ -147,14 +149,14 @@ export class PendingImageService implements OnApplicationBootstrap {
       await this.prisma.paintPendingImage.update({
         where: { id: pendingId },
         data: {
-          ocrOrderNo,
-          ocrPlateNumber: ocr.plateNumber || null,
-          ocrVin: ocr.vin || null,
-          ocrCarModel: ocr.carModel || null,
-          ocrBrand: ocr.brand || null,
-          ocrCustomerName: ocr.customerName || null,
-          ocrPhone: ocr.phone || null,
-          ocrDate: ocr.date || null,
+          ocrOrderNo: clampText(ocrOrderNo, 100) || null,
+          ocrPlateNumber: clampText(ocr.plateNumber, 50) || null,
+          ocrVin: clampText(ocr.vin, 30) || null,
+          ocrCarModel: clampText(ocr.carModel, 100) || null,
+          ocrBrand: clampText(ocr.brand, 50) || null,
+          ocrCustomerName: clampText(ocr.customerName, 50) || null,
+          ocrPhone: sanitizePhoneNumber(ocr.phone) || null,
+          ocrDate: clampText(ocr.date, 20) || null,
           ocrRawJson: JSON.stringify(ocr),
           ocrStatus: OcrStatus.DONE,
         },
@@ -163,11 +165,26 @@ export class PendingImageService implements OnApplicationBootstrap {
       // 识别完成后按来源分流：
       //  CREATE（新建工单时上传）→ 用创建时参数（shopId/settlementMonth）+ OCR 资料补建工单，图片直接归属新工单
       //  POOL（图片池直接上传）→ 匹配已有工单
+      // 注意：此阶段失败属于「识别成功但自动建单/匹配失败」，不能回写 ocrStatus=FAILED 覆盖已识别结果
       const fresh = await this.prisma.paintPendingImage.findUnique({ where: { id: pendingId } });
-      if (fresh?.source === 'CREATE') {
-        await this.createOrderFromPending(pendingId);
-      } else {
-        await this.autoMatch(pendingId);
+      try {
+        if (fresh?.source === 'CREATE') {
+          await this.createOrderFromPending(pendingId);
+        } else {
+          await this.autoMatch(pendingId);
+        }
+      } catch (postErr) {
+        const msg = postErr instanceof Error ? postErr.message : String(postErr);
+        this.logger.warn(`图片池 OCR 后处理失败 pendingId=${pendingId}: ${msg}`);
+        await this.prisma.paintPendingImage
+          .update({
+            where: { id: pendingId },
+            data: {
+              status: PendingImageStatus.PENDING,
+              matchRemark: clampText(`已识别，自动处理失败：${msg.split('\n')[0]}`, 500),
+            },
+          })
+          .catch(() => {});
       }
     } catch (e) {
       this.logger.warn(`图片池 OCR 失败 pendingId=${pendingId}: ${e instanceof Error ? e.message : e}`);
@@ -347,24 +364,24 @@ export class PendingImageService implements OnApplicationBootstrap {
     }
     const imageOnly = IMAGE_ONLY_STATUSES.includes(fullOrder.status);
 
-    // 只填空字段
-    const fillEmpty = (cur: string | null | undefined, ocrVal: string | null | undefined): string | undefined => {
+    // 只填空字段（按列宽截断，避免 OCR 脏值导致写库失败）
+    const fillEmpty = (cur: string | null | undefined, ocrVal: string | null | undefined, max: number): string | undefined => {
       const c = (cur ?? '').trim();
-      const n = (ocrVal ?? '').trim();
+      const n = clampText((ocrVal ?? '').trim(), max);
       if (!n) return undefined;
       if (!c) return n;
       return undefined;
     };
 
-    const newPlate = imageOnly ? undefined : fillEmpty(fullOrder.plateNumber, pending.ocrPlateNumber);
-    const newVin = imageOnly ? undefined : fillEmpty(fullOrder.vin, pending.ocrVin);
-    const newCarModel = imageOnly ? undefined : fillEmpty(fullOrder.carModel, pending.ocrCarModel);
-    const newBrand = imageOnly ? undefined : fillEmpty(fullOrder.brand, pending.ocrBrand);
-    const newCustomerName = imageOnly ? undefined : fillEmpty(fullOrder.customerName, pending.ocrCustomerName);
-    const newPhone = imageOnly ? undefined : fillEmpty(fullOrder.phone, pending.ocrPhone);
+    const newPlate = imageOnly ? undefined : fillEmpty(fullOrder.plateNumber, pending.ocrPlateNumber, 50);
+    const newVin = imageOnly ? undefined : fillEmpty(fullOrder.vin, pending.ocrVin, 30);
+    const newCarModel = imageOnly ? undefined : fillEmpty(fullOrder.carModel, pending.ocrCarModel, 100);
+    const newBrand = imageOnly ? undefined : fillEmpty(fullOrder.brand, pending.ocrBrand, 50);
+    const newCustomerName = imageOnly ? undefined : fillEmpty(fullOrder.customerName, pending.ocrCustomerName, 50);
+    const newPhone = imageOnly ? undefined : fillEmpty(fullOrder.phone, sanitizePhoneNumber(pending.ocrPhone), 20);
     const newOrderDateStr = imageOnly
       ? undefined
-      : fillEmpty(fullOrder.orderDate ? fullOrder.orderDate.toISOString().slice(0, 10) : null, pending.ocrDate);
+      : fillEmpty(fullOrder.orderDate ? fullOrder.orderDate.toISOString().slice(0, 10) : null, pending.ocrDate, 20);
 
     await this.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
       const updateData: Prisma.PaintWorkOrderUpdateInput = {};
@@ -503,13 +520,14 @@ export class PendingImageService implements OnApplicationBootstrap {
       }
     }
     const plate = normalizePlateNumber(pending.ocrPlateNumber || '');
+    const ocrPhone = sanitizePhoneNumber(pending.ocrPhone);
 
     // 车牌精确命中系统车辆时，工单的不变属性（VIN/车型/品牌/客户名）优先采用系统沉淀值
     const existingVehicle = plate ? await this.vehicleService.findExactByPlate(plate) : null;
-    const orderVin = existingVehicle?.vin || pending.ocrVin || '';
-    const orderCarModel = existingVehicle?.carModel || pending.ocrCarModel || '';
-    const orderBrand = existingVehicle?.brand || pending.ocrBrand || '';
-    const orderCustomerName = existingVehicle?.customerName || pending.ocrCustomerName || '';
+    const orderVin = clampText(existingVehicle?.vin || pending.ocrVin || '', 30);
+    const orderCarModel = clampText(existingVehicle?.carModel || pending.ocrCarModel || '', 100);
+    const orderBrand = clampText(existingVehicle?.brand || pending.ocrBrand || '', 50);
+    const orderCustomerName = clampText(existingVehicle?.customerName || pending.ocrCustomerName || '', 50);
 
     const order = await this.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
       // 沉淀车辆
@@ -523,7 +541,7 @@ export class PendingImageService implements OnApplicationBootstrap {
             carModel: pending.ocrCarModel || undefined,
             brand: pending.ocrBrand || undefined,
             customerName: pending.ocrCustomerName || undefined,
-            phone: pending.ocrPhone || undefined,
+            phone: ocrPhone || undefined,
           },
           pending.shopId,
           orderDate || undefined,
@@ -539,12 +557,12 @@ export class PendingImageService implements OnApplicationBootstrap {
           orderNo: pending.ocrOrderNo || null,
           shopId: pending.shopId,
           orderDate,
-          plateNumber: plate || '',
+          plateNumber: clampText(plate, 50) || '',
           carModel: orderCarModel,
           vin: orderVin,
           brand: orderBrand,
           customerName: orderCustomerName,
-          phone: pending.ocrPhone || '',
+          phone: ocrPhone,
           vehicleId: vehicleId || null,
           totalPaintCount: 0, // 无幅数
           status: 'PENDING',
@@ -614,14 +632,14 @@ export class PendingImageService implements OnApplicationBootstrap {
     };
 
     const merged = {
-      orderNo: dto.orderNo !== undefined ? norm(dto.orderNo) : pending.ocrOrderNo,
-      plateNumber: dto.plateNumber !== undefined ? norm(dto.plateNumber) : pending.ocrPlateNumber,
-      vin: dto.vin !== undefined ? norm(dto.vin) : pending.ocrVin,
-      carModel: dto.carModel !== undefined ? norm(dto.carModel) : pending.ocrCarModel,
-      brand: dto.brand !== undefined ? norm(dto.brand) : pending.ocrBrand,
-      customerName: dto.customerName !== undefined ? norm(dto.customerName) : pending.ocrCustomerName,
-      phone: dto.phone !== undefined ? norm(dto.phone) : pending.ocrPhone,
-      date: dto.date !== undefined ? norm(dto.date) : pending.ocrDate,
+      orderNo: dto.orderNo !== undefined ? norm(clampText(dto.orderNo, 100)) : pending.ocrOrderNo,
+      plateNumber: dto.plateNumber !== undefined ? norm(clampText(dto.plateNumber, 50)) : pending.ocrPlateNumber,
+      vin: dto.vin !== undefined ? norm(clampText(dto.vin, 30)) : pending.ocrVin,
+      carModel: dto.carModel !== undefined ? norm(clampText(dto.carModel, 100)) : pending.ocrCarModel,
+      brand: dto.brand !== undefined ? norm(clampText(dto.brand, 50)) : pending.ocrBrand,
+      customerName: dto.customerName !== undefined ? norm(clampText(dto.customerName, 50)) : pending.ocrCustomerName,
+      phone: dto.phone !== undefined ? norm(clampText(sanitizePhoneNumber(dto.phone), 20)) : pending.ocrPhone,
+      date: dto.date !== undefined ? norm(clampText(dto.date, 20)) : pending.ocrDate,
     };
 
     // 同步原始识别 JSON，保证其它读取方（候选查询、导出等）拿到修正后的值

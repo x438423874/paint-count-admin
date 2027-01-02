@@ -4,7 +4,7 @@ import { MetricsService } from '@lib/shared/metrics/metrics.service';
 import { PrismaService } from '@lib/shared/prisma/prisma.service';
 
 import { LlmOcrService } from './llm-ocr.service';
-import { normalizePlateNumber } from './paint-calculation';
+import { clampText, normalizePlateNumber, sanitizePhoneNumber } from './paint-calculation';
 import { PaintOcrLearningService } from './paint-ocr-learning.service';
 import { WorkOrderNoRuleService } from './work-order-no-rule.service';
 
@@ -358,9 +358,7 @@ export class OcrService {
       result.orderNo = cleaned.replace(/^(No\.?|单号)[:：]?/i, '').trim();
     }
     if (result.phone) {
-      let p = halfWidth(result.phone).replace(/[\s\-()（）]/g, '');
-      if (/^\+?86\d{11}$/.test(p)) p = p.slice(-11);
-      result.phone = p;
+      result.phone = sanitizePhoneNumber(result.phone);
     }
     if (result.customerName) {
       result.customerName = halfWidth(result.customerName).replace(/^(客户名称|客户姓名|客户|车主姓名|车主|送修人)\s*[:：]\s*/, '').trim();
@@ -368,9 +366,21 @@ export class OcrService {
     if (result.carModel) {
       result.carModel = halfWidth(result.carModel).replace(/^(车型名称|车型型号|车型)\s*[:：]\s*/, '').trim();
     }
-    if (result.vin) {
-      result.vin = halfWidth(result.vin).replace(/[\s-]/g, '').toUpperCase();
+    if (result.brand) {
+      result.brand = halfWidth(result.brand).trim();
     }
+    if (result.vin) {
+      result.vin = halfWidth(result.vin).replace(/[\s-]/g, '').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+    }
+
+    // 按数据库列宽截断，避免 OCR 脏值超出 VarChar 长度导致后续写库失败
+    result.plateNumber = clampText(result.plateNumber, 50);
+    result.orderNo = clampText(result.orderNo, 100);
+    result.customerName = clampText(result.customerName, 50);
+    result.phone = clampText(result.phone, 20);
+    result.carModel = clampText(result.carModel, 100);
+    result.vin = clampText(result.vin, 30);
+    result.brand = clampText(result.brand, 50);
     return result;
   }
 
