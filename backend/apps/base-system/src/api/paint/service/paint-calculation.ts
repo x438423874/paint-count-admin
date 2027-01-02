@@ -341,9 +341,10 @@ export function clampText<T extends string | null | undefined>(value: T, max: nu
 /**
  * 清洗电话号码，结果长度不超过 20（车辆/工单 phone 列 VarChar(20)）：
  *  - 全角转半角，去掉空白/括号/连字符
+ *  - 清洗后仍超过 20 位（多号码拼接、OCR 乱码等）直接丢弃返回空串，不截断、不猜测子串
  *  - 优先提取 11 位手机号（兼容 +86 前缀）
  *  - 其次保留 7~13 位纯数字（含区号固话）
- *  - 多号码拼接或明显乱码（如 0757000000007819983399）视为不可信，返回空串
+ *  - 其余格式视为不可信，返回空串
  */
 export function sanitizePhoneNumber(value?: string | null): string {
   if (!value) return '';
@@ -351,6 +352,8 @@ export function sanitizePhoneNumber(value?: string | null): string {
     .replace(/[\uFF01-\uFF5E]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
     .replace(/[\s\-()（）]/g, '');
   if (!p) return '';
+  // 超过数据库列宽：整个字段不写入系统
+  if (p.length > 20) return '';
   const mobile = p.match(/1[3-9]\d{9}/);
   if (mobile) return mobile[0];
   const digits = p.replace(/[^\d]/g, '');

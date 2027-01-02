@@ -223,6 +223,10 @@ describe('paint-calculation', () => {
       expect(sanitizePhoneNumber('0757000000007819983399')).toBe('');
     });
 
+    it('超过 20 位即使包含手机号也整体丢弃，不提取子串', () => {
+      expect(sanitizePhoneNumber('07570000000013800138000')).toBe('');
+    });
+
     it('空值与占位符返回空串', () => {
       expect(sanitizePhoneNumber(null)).toBe('');
       expect(sanitizePhoneNumber('  ')).toBe('');
