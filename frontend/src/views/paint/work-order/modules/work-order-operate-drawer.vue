@@ -86,8 +86,6 @@ const showAmountPreview = computed(
 const specialPaints = ref<{ id: string; name: string; multiplier: number }[]>([]);
 const loadingCategories = ref(false);
 const shopHasTemplate = ref(true);
-/** 点击「添加部位」后正在等待门店部位加载（按钮显示加载中，避免首次点击被吞） */
-const partPickerWaiting = ref(false);
 const orderNoRules = ref<OrderNoRule[]>([]);
 const ocrOrderNoCandidates = ref<string[]>([]);
 const ocrOrderNoOriginal = ref('');
@@ -563,23 +561,6 @@ const showPartPicker = ref(false);
 const partPickerMode = ref<'plain' | 'image'>('plain');
 const selectedCategoryIds = computed(() => model.items.map(i => i.categoryId).filter(Boolean) as string[]);
 
-/** 两个入口共用的前置校验 */
-function ensurePartPickerReady() {
-  if (!model.shopId) {
-    window.$message?.warning('请先选择门店');
-    return false;
-  }
-  if (loadingCategories.value) {
-    window.$message?.warning('部位加载中，请稍候');
-    return false;
-  }
-  if (!shopHasTemplate.value) {
-    window.$message?.warning('该门店未关联幅数标准模板，请先在门店管理中绑定');
-    return false;
-  }
-  return true;
-}
-
 function onPartPickerConfirm(selections: PickerSelection[]) {
   let addedCount = 0;
   let addedPaint = 0;
@@ -791,40 +772,16 @@ interface ImageItem {
 const images = ref<ImageItem[]>([]);
 const uploadingImage = ref(false);
 
-/** 等待门店部位加载结束（编辑初始化时部位仍在加载，先等它完成再打开弹层，避免首次点击被吞） */
-function waitCategoriesLoaded(): Promise<void> {
-  if (!loadingCategories.value) return Promise.resolve();
-  return new Promise<void>(resolve => {
-    let stop: (() => void) | null = null;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const finish = () => {
-      if (stop) stop();
-      if (timer) clearTimeout(timer);
-      resolve();
-    };
-    stop = watch(loadingCategories, loading => {
-      if (!loading) finish();
-    });
-    // 兜底：极端情况下 loading 未复位，最多等 8 秒后继续走正常校验提示
-    timer = setTimeout(finish, 8000);
-  });
-}
-
-async function openPartPicker() {
+function openPartPicker() {
   if (!model.shopId) {
     window.$message?.warning('请先选择门店');
     return;
   }
-  if (partPickerWaiting.value) return;
-  if (loadingCategories.value) {
-    partPickerWaiting.value = true;
-    try {
-      await waitCategoriesLoaded();
-    } finally {
-      partPickerWaiting.value = false;
-    }
+  // 编辑初始化时部位可能仍在加载：直接打开弹层（弹层内显示加载中，加载完自动出现部位），避免首次点击被拦截
+  if (!loadingCategories.value && !shopHasTemplate.value) {
+    window.$message?.warning('该门店未关联幅数标准模板，请先在门店管理中绑定');
+    return;
   }
-  if (!ensurePartPickerReady()) return;
   // 默认直接挑选，有工单图片时可在弹层内切到「对照图片」
   partPickerMode.value = 'plain';
   showPartPicker.value = true;
@@ -1573,17 +1530,14 @@ watch(
               <button
                 type="button"
                 class="is-primary wo-add-entry wo-add-single"
-                :disabled="!model.shopId || partPickerWaiting"
+                :disabled="!model.shopId"
                 @click="openPartPicker"
               >
                 <span class="wo-add-entry__ico">
-                  <SvgIcon
-                    :icon="partPickerWaiting ? 'mdi:loading' : 'mdi:plus'"
-                    :class="{ 'wo-spin': partPickerWaiting }"
-                  />
+                  <SvgIcon icon="mdi:plus" />
                 </span>
                 <span class="wo-add-entry__txt">
-                  <b>{{ partPickerWaiting ? '部位加载中…' : '添加部位' }}</b>
+                  <b>添加部位</b>
                   <small>弹层内可切换「直接挑选 / 对照图片」</small>
                 </span>
               </button>
@@ -1895,6 +1849,7 @@ watch(
     <PartPickerModal
       v-model:visible="showPartPicker"
       :mode="partPickerMode"
+      :loading="loadingCategories"
       :images="pickerImages"
       :categories="categories"
       :car-model="model.carModel"

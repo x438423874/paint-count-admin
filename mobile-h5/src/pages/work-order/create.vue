@@ -838,7 +838,22 @@ function formSignature() {
 
 const baseline = ref('')
 const saved = ref(false)
-const isDirty = computed(() => !saved.value && baseline.value !== '' && formSignature() !== baseline.value)
+/** 是否已实际填写内容（仅切换门店/结算月份不算，避免误触发「放弃新建工单」提示） */
+function hasUserContent(): boolean {
+  return Boolean(
+    form.orderNo.trim()
+    || form.plateNumber.trim()
+    || form.orderDate
+    || form.carModel.trim()
+    || form.vin.trim()
+    || form.brand.trim()
+    || form.customerName.trim()
+    || form.phone.trim()
+    || form.remark.trim()
+    || form.items.some(i => i.quantity > 0 || (i.overridePaintCount !== undefined && i.overridePaintCount !== null) || i.specialPaintId),
+  )
+}
+const isDirty = computed(() => !saved.value && baseline.value !== '' && formSignature() !== baseline.value && hasUserContent())
 
 useLeaveGuard({
   isDirty: () => isDirty.value,

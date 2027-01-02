@@ -47,13 +47,16 @@ const props = withDefaults(
     frequencies?: Record<string, number>;
     /** 当前车型（用于车型专属系数预览，如全车包干） */
     carModel?: string;
+    /** 部位列表是否加载中（加载中打开时展示加载提示） */
+    loading?: boolean;
   }>(),
   {
     mode: 'plain',
     images: () => [],
     selectedIds: () => [],
     frequencies: () => ({}),
-    carModel: ''
+    carModel: '',
+    loading: false
   }
 );
 
@@ -126,6 +129,7 @@ const existingHitName = computed(() => {
 });
 
 const emptyText = computed(() => {
+  if (props.loading) return '部位加载中，请稍候…';
   if (existingHitName.value) return `「${existingHitName.value}」已在工单中，改数量请回项目表格`;
   if (search.value.trim()) return '没有匹配的部位，换个关键词试试';
   return '可添加的部位都已选过了，直接在项目表格里调整数量即可';

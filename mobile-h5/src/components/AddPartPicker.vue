@@ -24,10 +24,13 @@ const props = withDefaults(defineProps<{
   frequencies?: Record<string, number>
   /** 默认打开模式；不传时默认列表挑选（有照片可在弹层内切到对照照片） */
   defaultMode?: 'list' | 'image'
+  /** 部位标准是否加载中（加载中打开弹层时展示加载提示，加载完自动出现部位） */
+  loading?: boolean
 }>(), {
   carModel: '',
   frequencies: undefined,
   defaultMode: undefined,
+  loading: false,
 })
 
 const emit = defineEmits<{
@@ -754,7 +757,11 @@ function onConfirm() {
                 </button>
               </div>
               <div v-if="filteredStandards.length === 0" class="empty-tip grid-empty">
-                <template v-if="existingHitName">
+                <template v-if="loading">
+                  <van-loading size="16" />
+                  <span>部位标准加载中，请稍候…</span>
+                </template>
+                <template v-else-if="existingHitName">
                   「{{ existingHitName }}」已在工单中，直接在项目卡里改数量即可
                 </template>
                 <template v-else-if="search.trim()">
